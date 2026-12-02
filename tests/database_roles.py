@@ -43,6 +43,8 @@ def check_runtime_permissions():
     actor, source = make_user(), make_import()
     organization = make_organization("Синтетическая проверка прикладных прав")
     people = make_employees(source, organization=organization)
+    denied("DELETE FROM workwear_employee WHERE id=%s", [people[0].pk])
+    assert type(people[0]).objects.filter(pk=people[0].pk).exists()
     items = make_items()
     req = services.create_request(organization_id=organization.pk, actor=actor)
     # Состав и завершение проходят через единый сервис синхронизации.
