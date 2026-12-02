@@ -368,10 +368,3 @@ def repeat_scan(request, request_id):
         for (employee_id, item_id), warning in sorted(warnings.items())
     ]})
 
-
-@endpoint("POST")
-def reopen_with_reason(request, request_id):
-    obj = payload(request, "expected_version", "reason")
-    req = services.reopen_request(request_id=request_id, actor=request.user,
-        expected_version=version(obj), reason=obj["reason"])
-    return respond({"request": as_request(req)})

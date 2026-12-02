@@ -220,7 +220,11 @@ def complete(request, request_id):
 
 @endpoint("POST")
 def reopen(request, request_id):
-    obj = payload(request, "expected_version")
-    req = services.reopen_request(request_id=request_id, actor=request.user,
-                                  expected_version=version(obj))
+    obj = payload(request, "expected_version", optional_fields=("reason",))
+    req = services.reopen_request(
+        request_id=request_id,
+        actor=request.user,
+        expected_version=version(obj),
+        reason=obj.get("reason", ""),
+    )
     return respond({"request": as_request(req)})

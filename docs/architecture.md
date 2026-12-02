@@ -74,7 +74,7 @@ PostgreSQL заполняет `snapshot_*` при вставке, включая
 | `requests/<id>/` | GET всей заявки со снимками, DELETE черновика |
 | `requests/<id>/members/` и `requests/<id>/assignments/` | POST отдельного включения и назначения |
 | `requests/<id>/members/<member_id>/` и `requests/<id>/assignments/<assignment_id>/` | DELETE отдельного участника и назначения |
-| `requests/<id>/complete/` и `requests/<id>/reopen/` | POST завершения и возврата |
+| `requests/<id>/complete/` и `requests/<id>/reopen/` | POST завершения и возврата. Необязательное поле `reason` — причина возврата до 500 символов |
 | `ui/metadata/` | GET справочников, даты импорта, прав и технических лимитов |
 | `ui/requests/` и `ui/employees/` | GET реестра и поиска с пагинацией до 100 и 40 строк соответственно |
 | `ui/resolve/` | POST массового подбора до 100 строк |
@@ -82,7 +82,6 @@ PostgreSQL заполняет `snapshot_*` при вставке, включая
 | `ui/requests/<id>/sync/` | POST полного состава `members`, версии и флага `finish` |
 | `ui/requests/<id>/repeat-scan/` | POST проверки до 1200 пар сотрудник–позиция |
 | `ui/requests/<id>/events/` и `ui/requests/<id>/employees/<employee_id>/history/` | GET журнала и истории назначений сотрудника |
-| `ui/requests/<id>/reopen/` | POST возврата. Поле `reason` принимает строку до 500 символов, в том числе пустую |
 
 Метаданные различают `organizations` для новых заявок и `registry_organizations` для фильтра всех заявок. Каталог в метаданных зависит от `view_workwearitem`. Снимки назначений читаются вместе с заявкой.
 

@@ -205,7 +205,7 @@ export function installController(ctx) {
                 case 'apply-reopen':
                     if (settings.ack) {
                         setBusy(true);
-                        await api(`ui/requests/${settings.request.id}/reopen/`, { method: 'POST', data: { expected_version: settings.request.version, reason: settings.reopenReason } });
+                        await api(`requests/${settings.request.id}/reopen/`, { method: 'POST', data: { expected_version: settings.request.version, reason: settings.reopenReason } });
                         settings.modal = null;
                         await openRequest(settings.request.id, { route: false });
                         notice('Заявка возвращена в работу');

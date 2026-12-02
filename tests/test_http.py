@@ -12,7 +12,7 @@ from django.test import Client, TestCase, override_settings
 from workwear import services
 from workwear.api import payload
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
-from workwear.models import EmployeeImport, Request
+from workwear.models import EmployeeImport, Request, WorkwearEvent
 from workwear.sync import save_draft
 
 from .factories import make_user, make_import, make_employees, make_items, make_organization
@@ -146,6 +146,8 @@ class HttpTests(TestCase):
                                     content_type="application/json")
         self.assertEqual(reopened.status_code, 200)
         version = reopened.json()["request"]["version"]
+        event = WorkwearEvent.objects.get(request_number=request_id, event_type="reopened")
+        self.assertEqual(event.details["reason"], "")
         removed = self.client.delete(url + f"members/{member_id}/", {
             "expected_version": version,
         }, content_type="application/json")
@@ -265,11 +267,13 @@ class HttpTests(TestCase):
             with self.subTest(parameters=parameters):
                 self.assertEqual(self.client.get("/workwear/api/ui/requests/",
                                                  parameters).status_code, 400)
-        reopened = self.client.post(f"/workwear/api/ui/requests/{prior.pk}/reopen/", {
+        reopened = self.client.post(f"/workwear/api/requests/{prior.pk}/reopen/", {
             "expected_version": completed.version, "reason": "Исправление тестовой заявки",
         }, content_type="application/json")
         self.assertEqual(reopened.status_code, 200)
         self.assertEqual(reopened.json()["request"]["status"], "draft")
+        event = WorkwearEvent.objects.get(request_number=prior.pk, event_type="reopened")
+        self.assertEqual(event.details["reason"], "Исправление тестовой заявки")
 
     def test_request_list_filters_and_missing_request(self):
         organization = self.people[0].organization
@@ -398,7 +402,7 @@ class HttpTests(TestCase):
         result = save_draft(request_id=draft.pk, actor=self.actor, expected_version=draft.version,
                             members=[{"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]}],
                             finish=True)
-        url = f"/workwear/api/ui/requests/{draft.pk}/reopen/"
+        url = f"/workwear/api/requests/{draft.pk}/reopen/"
         for reason in ("Причина\x00", "Причина\ud800"):
             with self.subTest(reason=reason):
                 data = json.dumps({"expected_version": result.version, "reason": reason})
