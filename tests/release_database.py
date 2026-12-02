@@ -333,7 +333,7 @@ def check_workwear_catalog_drift(contour, owner):
         owner.execute("""
             ALTER TABLE public.workwear_employee
             ADD CONSTRAINT ww_employee_required_ck
-            CHECK (personnel_number <> '' AND full_name <> '')
+            CHECK (NOT (personnel_number = '') AND NOT (full_name = ''))
         """)
 
     owner.execute("ALTER TABLE public.workwear_requestemployee DROP CONSTRAINT ww_member_request_emp_uniq")
