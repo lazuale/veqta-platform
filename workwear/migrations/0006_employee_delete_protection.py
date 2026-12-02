@@ -20,10 +20,11 @@ def _set_employee_delete_access(schema_editor, *, allowed):
         if cursor.fetchone() != (True,):
             raise RuntimeError("Изменение прав сотрудников требует владельца таблицы")
 
-        command = sql.SQL("GRANT") if allowed else sql.SQL("REVOKE")
-        cursor.execute(sql.SQL("{} DELETE ON TABLE public.workwear_employee FROM {}").format(
-            command, sql.Identifier(runtime),
-        ))
+        command = (
+            "GRANT DELETE ON TABLE public.workwear_employee TO {}"
+            if allowed else "REVOKE DELETE ON TABLE public.workwear_employee FROM {}"
+        )
+        cursor.execute(sql.SQL(command).format(sql.Identifier(runtime)))
 
 
 def restrict_employee_delete(apps, schema_editor):
