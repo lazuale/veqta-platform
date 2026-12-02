@@ -15,7 +15,7 @@ from config.database import database_role, require_target, revoke_relation_grant
 VERIFY_SQL = Path(__file__).resolve().parents[1] / "deploy" / "postgresql" / "verify.sql"
 
 
-def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_keys, functions):
+def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_keys, functions, triggers):
     """Сверяем фактическую схему Workwear с моделями и явными защитами."""
     workwear_models = tuple(apps.get_app_config("workwear").get_models())
     expected_tables = {model._meta.db_table for model in workwear_models}
@@ -36,6 +36,8 @@ def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_ke
 
     expected_checks, expected_unique, expected_nonunique = set(), set(), set()
     expected_named_indexes, expected_constraints = {}, set()
+    expected_primary = {}
+    automatic_checks = {}
     for model in workwear_models:
         table = model._meta.db_table
         for constraint in model._meta.constraints:
@@ -55,10 +57,20 @@ def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_ke
                 problems.append(f"Неподдерживаемое ограничение модели: public.{table}.{constraint.name}")
 
         for field in model._meta.local_fields:
-            if field.unique and not field.primary_key:
+            if field.primary_key:
+                expected_primary[table] = (field.column,)
+            elif field.unique:
                 expected_unique.add((table, (field.column,)))
-            elif field.db_index and not field.primary_key:
+            elif field.db_index:
                 expected_nonunique.add((table, (field.column,), (False,)))
+
+            # PostgreSQL создаёт дополнительные индексы для LIKE и CHECK полей PositiveIntegerField.
+            if (field.unique or field.db_index) and field.get_internal_type() in ("CharField", "TextField"):
+                expected_nonunique.add((table, (field.column,), (False,)))
+            if field.get_internal_type() in ("PositiveSmallIntegerField", "PositiveIntegerField", "PositiveBigIntegerField"):
+                name = f"{table}_{field.column}_check"
+                expected_checks.add((table, name))
+                automatic_checks[(table, name)] = field.column
 
         for index in model._meta.indexes:
             if not index.fields or getattr(index, "expressions", ()):
@@ -75,17 +87,20 @@ def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_ke
 
     cursor.execute("""
         SELECT relation.relname, con.conname,
-               con.convalidated, con.conenforced
+               con.convalidated, con.conenforced, pg_get_constraintdef(con.oid)
         FROM pg_constraint AS con
         JOIN pg_class AS relation ON relation.oid = con.conrelid
         WHERE relation.relnamespace = 'public'::regnamespace
           AND left(relation.relname, 9) = 'workwear_' AND con.contype = 'c'
     """)
     actual_checks = set()
-    for table, name, validated, enforced in cursor.fetchall():
+    for table, name, validated, enforced, definition in cursor.fetchall():
         actual_checks.add((table, name))
         if not validated or not enforced:
             problems.append(f"непроверенное ограничение CHECK: public.{table}.{name}")
+        column = automatic_checks.get((table, name))
+        if column and (column not in definition or ">= 0" not in definition):
+            problems.append(f"неверное определение ограничения: public.{table}.{name}")
     for table, name in sorted(expected_checks - actual_checks):
         problems.append(f"нет обязательного ограничения CHECK: public.{table}.{name}")
     for table, name in sorted(actual_checks - expected_checks):
@@ -115,7 +130,7 @@ def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_ke
         WHERE relation.relnamespace = 'public'::regnamespace
           AND relation.relname = ANY(%s)
     """, [sorted(expected_tables)])
-    actual_unique, actual_nonunique, actual_primary, actual_named = set(), set(), set(), {}
+    actual_unique, actual_nonunique, actual_primary, actual_named = set(), set(), {}, {}
     for (table, name, unique, primary, valid, ready, partial, expression,
          total_columns, key_columns, access_method, columns, descending) in cursor.fetchall():
         columns, descending = tuple(columns), tuple(descending)
@@ -123,11 +138,13 @@ def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_ke
             unique, primary, valid, ready, partial, expression, total_columns,
             key_columns, access_method, columns, descending,
         )
-        if primary:
-            actual_primary.add(table)
-            continue
         if not valid or not ready or partial or expression or total_columns != key_columns or access_method != "btree":
             problems.append(f"неверное определение индекса: public.{name}")
+        if primary:
+            actual_primary[table] = columns
+            if not unique:
+                problems.append(f"неуникальный первичный индекс: public.{name}")
+            continue
         if unique:
             shape = (table, columns)
             if shape in actual_unique:
@@ -139,7 +156,7 @@ def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_ke
                 problems.append(f"повторный индекс: public.{name}")
             actual_nonunique.add(shape)
 
-    if actual_primary != expected_tables:
+    if actual_primary != expected_primary:
         problems.append("Неверный состав первичных ключей Workwear")
     for table, columns in sorted(expected_unique - actual_unique):
         problems.append(f"нет уникального индекса: public.{table}({', '.join(columns)})")
@@ -218,7 +235,7 @@ def verify_workwear_catalog(cursor, *, tables, constraints, composite_foreign_ke
         JOIN pg_class AS source ON source.oid = con.conrelid
         WHERE source.relnamespace = 'public'::regnamespace
           AND left(source.relname, 9) = 'workwear_'
-          AND con.contype NOT IN ('p', 'u', 'c', 'f')
+          AND con.contype NOT IN ('p', 'u', 'c', 'f', 'n')
     """)
     for table, name, kind in cursor.fetchall():
         problems.append(f"неожиданный тип ограничения Workwear: public.{table}.{name} ({kind})")
@@ -355,6 +372,7 @@ def verify_database(environment, *, append_tables=(), delete_restricted_tables=(
                 constraints=constraints,
                 composite_foreign_keys=composite_foreign_keys,
                 functions=functions or {},
+                triggers=triggers,
             ))
 
     if problems:
