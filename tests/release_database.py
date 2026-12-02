@@ -321,51 +321,42 @@ def check_employee_delete_drift(contour, owner):
 
 def check_workwear_catalog_drift(contour, owner):
     """Проверяем отсутствующие и посторонние ограничения, индексы и объекты."""
-    def rejected(message):
-        audit = migrator(contour, "-m", "scripts.database_access")
-        assert audit.returncode != 0, audit.stdout
-        assert message in audit.stderr, audit.stderr
+    def check_missing_constraint(table, name, messages):
+        definition, = owner.execute("""
+            SELECT pg_get_constraintdef(oid)
+            FROM pg_constraint
+            WHERE conrelid = %s::regclass AND conname = %s
+        """, [f"public.{table}", name]).fetchone()
+        relation = sql.Identifier("public", table)
+        constraint = sql.Identifier(name)
+        owner.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(relation, constraint))
+        try:
+            audit = migrator(contour, "-m", "scripts.database_access")
+            assert audit.returncode != 0, audit.stdout
+            for message in messages:
+                assert message in audit.stderr, audit.stderr
+        finally:
+            owner.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
+                relation, constraint, sql.SQL(definition),
+            ))
 
-    owner.execute("ALTER TABLE public.workwear_employee DROP CONSTRAINT ww_employee_required_ck")
-    try:
-        rejected("нет обязательного ограничения CHECK: public.workwear_employee.ww_employee_required_ck")
-    finally:
-        owner.execute("""
-            ALTER TABLE public.workwear_employee
-            ADD CONSTRAINT ww_employee_required_ck
-            CHECK (NOT (personnel_number = '') AND NOT (full_name = ''))
-        """)
-
-    owner.execute("ALTER TABLE public.workwear_requestemployee DROP CONSTRAINT ww_member_request_emp_uniq")
-    try:
-        rejected("нет обязательного ограничения")
-        # Проверяем также структурную проверку уникального индекса.
-        audit = migrator(contour, "-m", "scripts.database_access")
-        assert "нет уникального индекса: public.workwear_requestemployee(request_id, employee_id)" in audit.stderr
-    finally:
-        owner.execute("""
-            ALTER TABLE public.workwear_requestemployee
-            ADD CONSTRAINT ww_member_request_emp_uniq UNIQUE (request_id, employee_id)
-        """)
-
-    fk_name = owner.execute("""
+    check_missing_constraint("workwear_employee", "ww_employee_required_ck", (
+        "нет обязательного ограничения CHECK: public.workwear_employee.ww_employee_required_ck",
+    ))
+    check_missing_constraint("workwear_requestemployee", "ww_member_request_emp_uniq", (
+        "нет обязательного ограничения: public.workwear_requestemployee.ww_member_request_emp_uniq",
+        "нет уникального индекса: public.workwear_requestemployee(request_id, employee_id)",
+    ))
+    fk_name, = owner.execute("""
         SELECT conname
         FROM pg_constraint
         WHERE conrelid = 'public.workwear_employee'::regclass
           AND contype = 'f'
           AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (organization_id)%'
-    """).fetchone()[0]
-    owner.execute(sql.SQL(
-        "ALTER TABLE public.workwear_employee DROP CONSTRAINT {}"
-    ).format(sql.Identifier(fk_name)))
-    try:
-        rejected("нет обязательного внешнего ключа: public.workwear_employee(organization_id)")
-    finally:
-        owner.execute(sql.SQL("""
-            ALTER TABLE public.workwear_employee
-            ADD CONSTRAINT {} FOREIGN KEY (organization_id)
-            REFERENCES public.workwear_organization (id)
-        """).format(sql.Identifier(fk_name)))
+    """).fetchone()
+    check_missing_constraint("workwear_employee", fk_name, (
+        "нет обязательного внешнего ключа: public.workwear_employee(organization_id)",
+    ))
 
     owner.execute("""
         ALTER TABLE public.workwear_employee
