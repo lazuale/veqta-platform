@@ -367,4 +367,3 @@ def repeat_scan(request, request_id):
         }
         for (employee_id, item_id), warning in sorted(warnings.items())
     ]})
-
