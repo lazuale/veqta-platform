@@ -2,6 +2,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 from time import perf_counter
+from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection
 from django.test import TestCase
@@ -118,6 +119,30 @@ class LifecycleTests(TestCase):
         self.assertEqual(reopened.status, "draft")
         self.assertIsNone(reopened.completed_at)
         self.assertEqual(WorkwearEvent.objects.first().event_type, "reopened")
+
+    def test_reopen_is_allowed_for_group_member_with_permission(self):
+        result = self.save(finish=True)
+        analyst = make_user(administrator=False)
+        permission = Permission.objects.get(
+            content_type__app_label="workwear",
+            content_type__model="request",
+            codename="reopen_request",
+        )
+        group = Group.objects.create(name="Ведущий аналитик")
+        group.permissions.add(permission)
+        analyst.groups.add(group)
+
+        reopened = services.reopen_request(
+            request_id=self.req.pk,
+            actor=analyst,
+            expected_version=result.version,
+            reason="Возврат ведущим аналитиком",
+        )
+
+        self.assertEqual((reopened.status, reopened.version), ("draft", result.version + 1))
+        event = WorkwearEvent.objects.get(request_number=self.req.pk, event_type="reopened")
+        self.assertEqual(event.actor_id, analyst.pk)
+        self.assertEqual(event.details["reason"], "Возврат ведущим аналитиком")
 
     def test_assignment_changes_do_not_lock_employee_import(self):
         self.save(people=[self.people[0]], items=[self.items[0]])
