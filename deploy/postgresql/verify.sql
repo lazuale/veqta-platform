@@ -10,6 +10,7 @@ WITH target AS (
                WHEN c.relname IN ('django_migrations', 'django_migrations_id_seq') THEN ARRAY[]::text[]
                WHEN c.relkind = 'S' THEN ARRAY['USAGE']
                WHEN c.relname::text = ANY(%(append_tables)s::text[]) THEN ARRAY['INSERT', 'SELECT']
+               WHEN c.relname::text = ANY(%(delete_restricted_tables)s::text[]) THEN ARRAY['INSERT', 'SELECT', 'UPDATE']
                ELSE ARRAY['DELETE', 'INSERT', 'SELECT', 'UPDATE']
            END AS allowed
     FROM pg_class AS c, target
