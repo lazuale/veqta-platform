@@ -78,7 +78,9 @@ def seed_matrix(actor):
         result = save_draft(request_id=journal.pk, actor=actor, expected_version=version,
             members=[{"employee_id":people[0].pk,"item_ids":[items[0].pk]+([items[2].pk] if index % 2 else [])}])
         version = result.version
-    completed = services.complete_request(request_id=journal.pk, actor=actor, expected_version=version)
+    completed = save_draft(request_id=journal.pk, actor=actor, expected_version=version,
+        members=[{"employee_id": people[0].pk, "item_ids": [items[0].pk, items[2].pk]}],
+        finish=True)
     journal_reason = 'Проверка <img src=x onerror="window.rcAuditXss=1">'
     services.reopen_request(request_id=journal.pk, actor=actor, expected_version=completed.version, reason=journal_reason)
     extra['journal'] = journal.pk

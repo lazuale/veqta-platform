@@ -107,60 +107,56 @@ class HttpTests(TestCase):
         self.assertEqual(data["limits"]["request_members"], 1000)
         self.assertEqual(data["limits"]["items_per_member"], 30)
 
-    def test_individual_api_lifecycle_and_preserved_events(self):
+    def test_single_sync_contract_lifecycle_and_preserved_events(self):
         organization = self.people[0].organization
         base = "/workwear/api/requests/"
         created = self.client.post(base, {"organization_id": organization.pk}, content_type="application/json")
         self.assertEqual(created.status_code, 201)
         request_id = created.json()["request"]["id"]
-        url = f"{base}{request_id}/"
-        self.assertEqual(self.client.get(url).json()["request"]["members"], [])
+        detail_url = f"{base}{request_id}/"
+        sync_url = f"/workwear/api/ui/requests/{request_id}/sync/"
+        self.assertEqual(self.client.get(detail_url).json()["request"]["members"], [])
 
-        added = self.client.post(url + "members/", {
-            "employee_id": self.people[0].pk, "expected_version": 1,
+        members = [
+            {"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]},
+            {"employee_id": self.people[1].pk, "item_ids": []},
+        ]
+        saved = self.client.post(sync_url, {
+            "expected_version": 1, "finish": False, "members": members,
         }, content_type="application/json")
-        self.assertEqual(added.status_code, 201)
-        member_id, version = added.json()["member_id"], added.json()["version"]
-        assignment = self.client.post(url + "assignments/", {
-            "member_id": member_id, "item_id": self.items[0].pk, "expected_version": version,
-        }, content_type="application/json")
-        self.assertEqual(assignment.status_code, 201)
-        assignment_id, version = assignment.json()["assignment_id"], assignment.json()["version"]
-        removed = self.client.delete(url + f"assignments/{assignment_id}/", {
-            "expected_version": version,
-        }, content_type="application/json")
-        self.assertEqual(removed.status_code, 200)
-        version = removed.json()["version"]
-        assignment = self.client.post(url + "assignments/", {
-            "member_id": member_id, "item_id": self.items[0].pk, "expected_version": version,
-        }, content_type="application/json")
-        self.assertEqual(assignment.status_code, 201)
-        version = assignment.json()["version"]
-        self.assertEqual(len(self.client.get(url).json()["request"]["members"][0]["assignments"]), 1)
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved.json()["changed"])
+        self.assertEqual(saved.json()["version"], 2)
 
-        completed = self.client.post(url + "complete/", {"expected_version": version},
-                                     content_type="application/json")
+        completed = self.client.post(sync_url, {
+            "expected_version": saved.json()["version"], "finish": True, "members": members,
+        }, content_type="application/json")
         self.assertEqual(completed.status_code, 200)
-        version = completed.json()["completion"]["version"]
-        reopened = self.client.post(url + "reopen/", {"expected_version": version},
-                                    content_type="application/json")
+        self.assertEqual(completed.json()["completion"]["final_members"], 1)
+        self.assertEqual(completed.json()["completion"]["final_assignments"], 1)
+
+        reopened = self.client.post(f"{base}{request_id}/reopen/", {
+            "expected_version": completed.json()["version"], "reason": "",
+        }, content_type="application/json")
         self.assertEqual(reopened.status_code, 200)
-        version = reopened.json()["request"]["version"]
+        self.assertEqual(reopened.json()["request"]["status"], "draft")
         event = WorkwearEvent.objects.get(request_number=request_id, event_type="reopened")
         self.assertEqual(event.details["reason"], "")
-        removed = self.client.delete(url + f"members/{member_id}/", {
-            "expected_version": version,
+
+        removed = self.client.post(sync_url, {
+            "expected_version": reopened.json()["request"]["version"],
+            "finish": False, "members": [],
         }, content_type="application/json")
         self.assertEqual(removed.status_code, 200)
-        deleted = self.client.delete(url, {"expected_version": removed.json()["version"]},
+        deleted = self.client.delete(detail_url, {"expected_version": removed.json()["version"]},
                                      content_type="application/json")
         self.assertEqual(deleted.status_code, 200)
         self.assertFalse(Request.objects.filter(pk=request_id).exists())
         events = self.client.get(f"/workwear/api/ui/requests/{request_id}/events/")
         self.assertEqual(events.status_code, 200)
-        self.assertGreaterEqual(events.json()["count"], 6)
+        self.assertEqual(events.json()["count"], 6)
 
-    def test_resolve_bulk_add_and_search_states(self):
+    def test_resolve_bulk_add_uses_single_sync_contract(self):
         organization = self.people[0].organization
         foreign_org = make_organization("Другая тестовая организация")
         foreign = make_employees(self.people[0].last_seen_import, count=1, organization=foreign_org)[0]
@@ -177,17 +173,20 @@ class HttpTests(TestCase):
         self.assertEqual([entry["status"] for entry in result.json()["results"]],
                          ["matched", "duplicate", "included", "other_organization", "not_found"])
 
-        bulk = self.client.post(f"/workwear/api/ui/requests/{request.pk}/bulk-add/", {
-            "employee_ids": [self.people[0].pk, self.people[1].pk],
-            "expected_version": request.version,
+        sync_url = f"/workwear/api/ui/requests/{request.pk}/sync/"
+        members = [
+            {"employee_id": self.people[0].pk, "item_ids": []},
+            {"employee_id": self.people[1].pk, "item_ids": []},
+        ]
+        saved = self.client.post(sync_url, {
+            "expected_version": request.version, "finish": False, "members": members,
         }, content_type="application/json")
-        self.assertEqual(bulk.status_code, 201)
-        self.assertEqual(len(bulk.json()["added"]), 2)
-        self.assertEqual(len(self.client.get(f"/workwear/api/requests/{request.pk}/").json()
-                             ["request"]["members"]), 2)
-        duplicate = self.client.post(f"/workwear/api/ui/requests/{request.pk}/bulk-add/", {
-            "employee_ids": [self.people[0].pk, self.people[0].pk],
-            "expected_version": bulk.json()["version"],
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(len(self.client.get(f"/workwear/api/requests/{request.pk}/")
+                             .json()["request"]["members"]), 2)
+        duplicate = self.client.post(sync_url, {
+            "expected_version": saved.json()["version"], "finish": False,
+            "members": [members[0], members[0]],
         }, content_type="application/json")
         self.assertEqual(duplicate.status_code, 400)
 
@@ -275,19 +274,9 @@ class HttpTests(TestCase):
         event = WorkwearEvent.objects.get(request_number=prior.pk, event_type="reopened")
         self.assertEqual(event.details["reason"], "Исправление тестовой заявки")
 
-    def test_request_list_filters_and_missing_request(self):
-        organization = self.people[0].organization
-        requested = services.create_request(organization_id=organization.pk, actor=self.actor)
-        services.create_request(organization_id=make_organization("Другой объект").pk, actor=self.actor)
-        result = self.client.get("/workwear/api/requests/", {
-            "status": "draft", "organization_id": str(organization.pk),
-        })
-        self.assertEqual(result.status_code, 200)
-        self.assertEqual([row["id"] for row in result.json()["results"]], [requested.pk])
-        for query in ({"status": "invalid"}, {"organization_id": "abc"},
-                      {"organization_id": "0"}, {"organization_id": "9999999999"}):
-            with self.subTest(query=query):
-                self.assertEqual(self.client.get("/workwear/api/requests/", query).status_code, 400)
+    def test_request_collection_is_create_only(self):
+        self.assertEqual(self.client.get("/workwear/api/requests/").status_code, 405)
+        self.assertEqual(self.client.get("/workwear/api/ui/requests/").status_code, 200)
         self.assertEqual(self.client.get("/workwear/api/requests/999999999/").status_code, 404)
 
     def test_http_validation_and_accessible_errors(self):
@@ -297,22 +286,24 @@ class HttpTests(TestCase):
         self.assertEqual(self.client.post(path, {"organization_id": org.pk}, content_type="text/plain").status_code, 400)
         self.assertEqual(self.client.post(path, "invalid-json", content_type="application/json").status_code, 400)
         req = services.create_request(organization_id=org.pk, actor=self.actor)
-        self.assertEqual(self.client.post(f"{path}{req.pk}/members/", {
-            "employee_id": self.people[0].pk, "expected_version": -1,
-        }, content_type="application/json").status_code, 400)
-        self.assertEqual(self.client.post(f"{path}{req.pk}/members/", {
-            "employee_id": self.people[0].pk, "expected_version": 1,
-        }, content_type="application/json").status_code, 201)
-        req.refresh_from_db()
-        self.assertEqual(self.client.post(f"{path}{req.pk}/members/", {
-            "employee_id": self.people[0].pk, "expected_version": req.version,
-        }, content_type="application/json").status_code, 400)
-        first_member = req.members.first()
+        sync_url = f"/workwear/api/ui/requests/{req.pk}/sync/"
+        invalid_version = self.client.post(sync_url, {
+            "expected_version": -1, "finish": False,
+            "members": [{"employee_id": self.people[0].pk, "item_ids": []}],
+        }, content_type="application/json")
+        self.assertEqual(invalid_version.status_code, 400)
         self.items[0].is_active = False
         self.items[0].save(update_fields=["is_active"])
-        self.assertEqual(self.client.post(f"{path}{req.pk}/assignments/", {
-            "member_id": first_member.pk, "item_id": self.items[0].pk, "expected_version": req.version,
-        }, content_type="application/json").status_code, 400)
+        invalid_assignment = self.client.post(sync_url, {
+            "expected_version": 1, "finish": False,
+            "members": [{"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]}],
+        }, content_type="application/json")
+        self.assertEqual(invalid_assignment.status_code, 400)
+        self.assertEqual(self.client.post(f"{path}{req.pk}/members/", {},
+                                          content_type="application/json").status_code, 404)
+        self.assertEqual(self.client.post(f"{path}{req.pk}/complete/", {
+            "expected_version": 1,
+        }, content_type="application/json").status_code, 404)
 
     def test_registry_date_number_and_permission_guards(self):
         org = self.people[0].organization
@@ -371,8 +362,8 @@ class HttpTests(TestCase):
     def test_bulk_search_respects_local_removal_before_save(self):
         employee = self.people[0]
         draft = services.create_request(organization_id=employee.organization_id, actor=self.actor)
-        services.add_employee(request_id=draft.pk, employee_id=employee.pk,
-                              actor=self.actor, expected_version=draft.version)
+        save_draft(request_id=draft.pk, actor=self.actor, expected_version=draft.version,
+                   members=[{"employee_id": employee.pk, "item_ids": []}])
         data = {"request_id": draft.pk, "organization_id": employee.organization_id,
                 "lines": [employee.personnel_number, employee.personnel_number]}
         url = "/workwear/api/ui/resolve/"
@@ -468,10 +459,8 @@ class HttpTests(TestCase):
         foreign = services.create_request(
             organization_id=make_organization("Чужая организация").pk, actor=self.actor,
         )
-        self.assertEqual(self.client.get("/workwear/api/requests/").status_code, 200)
-        self.assertEqual(self.client.get("/workwear/api/requests/", {
-            "organization_id": str(organization.pk),
-        }).status_code, 200)
+        self.assertEqual(self.client.get("/workwear/api/requests/").status_code, 405)
+        self.assertEqual(self.client.get("/workwear/api/ui/requests/").status_code, 200)
         self.assertEqual(self.client.get("/workwear/api/ui/requests/", {
             "q": "9223372036854775808",
         }).status_code, 200)
@@ -486,14 +475,10 @@ class HttpTests(TestCase):
             "lines": ["TEST-00000"],
         }, content_type="application/json")
         self.assertEqual(result.status_code, 400)
-        for ids in ([], [True], "not-a-list"):
-            with self.subTest(ids=ids):
-                result = self.client.post(
-                    f"/workwear/api/ui/requests/{request.pk}/bulk-add/",
-                    {"employee_ids": ids, "expected_version": request.version},
-                    content_type="application/json",
-                )
-                self.assertEqual(result.status_code, 400)
+        self.assertEqual(self.client.post(
+            f"/workwear/api/ui/requests/{request.pk}/bulk-add/", {},
+            content_type="application/json",
+        ).status_code, 404)
 
     def test_logout_requires_post(self):
         self.assertEqual(self.client.get("/logout/").status_code, 405)

@@ -92,8 +92,8 @@ class DirectoryTests(TestCase):
             external_id=str(uuid4()), requests_enabled=True)
         outsider = make_employees(self.people[0].last_seen_import, 1, other)[0]
         with self.assertRaises(ValidationError):
-            services.add_employee(request_id=self.req.pk, employee_id=outsider.pk,
-                actor=self.actor, expected_version=1)
+            save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
+                       members=[{"employee_id": outsider.pk, "item_ids": []}])
         self.rejects(lambda: RequestEmployee.objects.create(request=self.req, employee=outsider,
             organization=self.organization), "ww_member_emp_org_fk")
 
@@ -145,8 +145,8 @@ class DirectoryTests(TestCase):
                          {"employee_id": self.people[1].pk, "item_ids": [item.pk]}])
         assignment = self.req.members.get().assignments.get()
         self.req.refresh_from_db()
-        services.remove_assignment(request_id=self.req.pk, assignment_id=assignment.pk,
-            actor=self.actor, expected_version=self.req.version)
+        save_draft(request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
+                   members=[{"employee_id": self.people[0].pk, "item_ids": []}])
         self.assertFalse(RequestAssignment.objects.filter(pk=assignment.pk).exists())
 
     def test_two_assignments_keep_individual_snapshots_after_admin_changes(self):
@@ -180,8 +180,9 @@ class DirectoryTests(TestCase):
                          ("Изменённое имя", "Изменённая категория", 90, False))
 
     def test_postgresql_fills_snapshot_instead_of_trusting_insert_values(self):
-        member = services.add_employee(request_id=self.req.pk, employee_id=self.people[0].pk,
-            actor=self.actor, expected_version=1)
+        save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
+                   members=[{"employee_id": self.people[0].pk, "item_ids": []}])
+        member = self.req.members.get()
         assignment = RequestAssignment.objects.create(request_employee=member, item=self.items[0],
             snapshot_item_name="Подменённое имя", snapshot_validity_days=-1)
         assignment.refresh_from_db()
@@ -191,8 +192,9 @@ class DirectoryTests(TestCase):
                      "ww_assignment_identity_immutable")
 
     def test_postgresql_rejects_inactive_assignment_and_changed_item_code(self):
-        member = services.add_employee(request_id=self.req.pk, employee_id=self.people[0].pk,
-            actor=self.actor, expected_version=1)
+        save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
+                   members=[{"employee_id": self.people[0].pk, "item_ids": []}])
+        member = self.req.members.get()
         WorkwearItem.objects.filter(pk=self.items[0].pk).update(is_active=False)
         self.rejects(lambda: RequestAssignment.objects.create(request_employee=member, item=self.items[0]),
                      "ww_assignment_active_guard")

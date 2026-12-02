@@ -1,16 +1,15 @@
 """Проверяем методы, сессию и CSRF. Ошибки БД не раскрываем в ответах."""
 import json
-from dataclasses import asdict
 from functools import wraps
 
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, RequestDataTooBig, ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_protect
 
 from . import services
-from .models import Organization, Request, RequestStatus
+from .models import Organization, Request
 
 from .limits import MAX_JSON_BYTES
 
@@ -123,24 +122,11 @@ def session(request):
     return respond({"csrf_token": get_token(request), "username": request.user.get_username()})
 
 
-@endpoint("GET", "POST")
+@endpoint("POST")
 def request_collection(request):
-    if request.method == "POST":
-        obj = payload(request, "organization_id")
-        req = services.create_request(organization_id=positive_int(obj["organization_id"], "organization_id"), actor=request.user)
-        return respond({"request": as_request(req)}, 201)
-    require_permission(request, "view_request")
-    organization, status = request.GET.get("organization_id"), request.GET.get("status")
-    if organization is not None:
-        organization = query_organization_id(organization)
-    if status is not None and status not in RequestStatus.values:
-        raise ValidationError("Недопустимый статус")
-    qs = Request.objects.order_by("-created_at", "-pk")
-    if organization:
-        qs = qs.filter(organization_id=organization)
-    if status:
-        qs = qs.filter(status=status)
-    return respond({"results": [as_request(r) for r in qs[:50]], "limit": 50})
+    obj = payload(request, "organization_id")
+    req = services.create_request(organization_id=positive_int(obj["organization_id"], "organization_id"), actor=request.user)
+    return respond({"request": as_request(req)}, 201)
 
 
 @endpoint("GET", "DELETE")
@@ -167,55 +153,6 @@ def request_detail(request, request_id):
         for m in members
     ]
     return respond({"request": result})
-
-
-# Удерживаем блокировку заявки до чтения версии для ответа.
-@endpoint("POST")
-@transaction.atomic
-def member_add(request, request_id):
-    obj = payload(request, "employee_id", "expected_version")
-    member = services.add_employee(request_id=request_id,
-        employee_id=positive_int(obj["employee_id"], "employee_id"),
-        expected_version=version(obj), actor=request.user)
-    return respond({"member_id": member.pk,
-                    "version": Request.objects.values_list("version", flat=True).get(pk=request_id)}, 201)
-
-
-@endpoint("DELETE")
-def member_remove(request, request_id, member_id):
-    obj = payload(request, "expected_version")
-    result = services.remove_employee(request_id=request_id, member_id=member_id,
-                                      actor=request.user, expected_version=version(obj))
-    return respond({"deleted": True, "version": result})
-
-
-# Удерживаем блокировку заявки до чтения версии для ответа.
-@endpoint("POST")
-@transaction.atomic
-def assignment_add(request, request_id):
-    obj = payload(request, "member_id", "item_id", "expected_version")
-    a = services.add_assignment(request_id=request_id,
-        member_id=positive_int(obj["member_id"], "member_id"),
-        item_id=positive_int(obj["item_id"], "item_id"),
-        expected_version=version(obj), actor=request.user)
-    return respond({"assignment_id": a.pk,
-                    "version": Request.objects.values_list("version", flat=True).get(pk=request_id)}, 201)
-
-
-@endpoint("DELETE")
-def assignment_remove(request, request_id, assignment_id):
-    obj = payload(request, "expected_version")
-    result = services.remove_assignment(request_id=request_id, assignment_id=assignment_id,
-                                        actor=request.user, expected_version=version(obj))
-    return respond({"deleted": True, "version": result})
-
-
-@endpoint("POST")
-def complete(request, request_id):
-    obj = payload(request, "expected_version")
-    result = services.complete_request(request_id=request_id, actor=request.user,
-                                       expected_version=version(obj))
-    return respond({"completion": asdict(result)})
 
 
 @endpoint("POST")

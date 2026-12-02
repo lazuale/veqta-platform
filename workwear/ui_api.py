@@ -9,7 +9,6 @@ from django.db.models import Case, CharField, Count, F, Func, IntegerField, Q, V
 from django.utils import timezone
 
 from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
-from . import services
 from .api import as_request, endpoint, payload, positive_int, require_permission, respond, version, query_organization_id
 from .sync import save_draft
 from .models import (
@@ -246,17 +245,6 @@ def resolve(request):
         latest=latest,
         already=already,
     )})
-
-
-@endpoint("POST")
-def bulk_add(request, request_id):
-    obj = payload(request, "employee_ids", "expected_version")
-    ids = obj["employee_ids"]
-    members, next_version = services.add_employees(
-        request_id=request_id, employee_ids=ids, expected_version=version(obj), actor=request.user,
-    )
-    added = [{"member_id": member.pk, "employee_id": member.employee_id} for member in members]
-    return respond({"added": added, "version": next_version}, 201)
 
 
 @endpoint("GET")

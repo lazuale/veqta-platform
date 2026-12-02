@@ -6,19 +6,15 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from .eligibility import latest_import, require_current
-from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, WRITE_BATCH_SIZE
 from .ingest_lock import lock_for_membership
 
 from .models import (
-    Employee,
     Organization,
     Request,
     RequestAssignment,
     RequestEmployee,
     RequestStatus,
     WorkwearEvent,
-    WorkwearItem,
 )
 from .validators import validate_text
 
@@ -100,106 +96,6 @@ def create_request(*, organization_id, actor):
     _audit(req.pk, actor, "created", organization_id=organization.pk, snapshot_organization_name=organization.name)
     req.refresh_from_db()
     return req
-
-
-@transaction.atomic
-def add_employees(*, request_id, employee_ids, actor, expected_version):
-    """Добавляем сотрудников только из последней выгрузки нужной организации. Ошибка откатывает весь список."""
-    _authorize(actor, "change_request")
-    if (not isinstance(employee_ids, list) or not 1 <= len(employee_ids) <= MAX_REQUEST_MEMBERS
-            or any(type(value) is not int or value <= 0 for value in employee_ids)
-            or len(set(employee_ids)) != len(employee_ids)):
-        raise ValidationError("Требуется от 1 до 1000 уникальных идентификаторов сотрудников")
-    req = _lock_request(request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=True)
-    people = Employee.objects.in_bulk(employee_ids)
-    if len(people) != len(employee_ids):
-        raise Employee.DoesNotExist("Сотрудник отсутствует в справочнике")
-    latest = latest_import()
-    for employee_id in employee_ids:
-        require_current(people[employee_id], organization_id=req.organization_id, latest=latest)
-    existing_ids = set(RequestEmployee.objects.filter(request_id=req.pk).values_list("employee_id", flat=True))
-    if existing_ids.intersection(employee_ids):
-        raise ValidationError("Сотрудник уже включён в заявку")
-    if len(existing_ids) + len(employee_ids) > MAX_REQUEST_MEMBERS:
-        raise ValidationError("В одной заявке допускается до 1000 сотрудников")
-    members = RequestEmployee.objects.bulk_create([RequestEmployee(
-        request=req,
-        employee=people[employee_id],
-        organization_id=req.organization_id,
-    ) for employee_id in employee_ids], batch_size=WRITE_BATCH_SIZE)
-    _bump_draft_version(req, len(members))
-    WorkwearEvent.objects.bulk_create([
-        _audit_entry(req.pk, actor, "member_added", member_id=member.pk, employee_id=member.employee_id)
-        for member in members
-    ], batch_size=WRITE_BATCH_SIZE)
-    return members, req.version
-
-
-def add_employee(*, request_id, employee_id, actor, expected_version):
-    members, _ = add_employees(request_id=request_id, employee_ids=[employee_id],
-        actor=actor, expected_version=expected_version)
-    return members[0]
-
-
-@transaction.atomic
-def remove_employee(*, request_id, member_id, actor, expected_version):
-    _authorize(actor, "change_request")
-    req = _lock_request(request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=False)
-    member = RequestEmployee.objects.get(pk=member_id, request_id=req.pk)
-
-    employee_id = member.employee_id
-    member.delete()
-    _bump_draft_version(req)
-    _audit(req.pk, actor, "member_removed", member_id=member_id, employee_id=employee_id)
-    return req.version
-
-
-@transaction.atomic
-def add_assignment(*, request_id, member_id, item_id, actor, expected_version):
-    """Предупреждение о прошлой выдаче не запрещает новое назначение."""
-    _authorize(actor, "change_request")
-    req = _lock_request(request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=False)
-    member = RequestEmployee.objects.get(pk=member_id, request_id=req.pk)
-    item = WorkwearItem.objects.get(pk=item_id)
-    if not item.is_active:
-        raise ValidationError("Позиция спецодежды неактивна")
-    assigned_item_ids = set(member.assignments.values_list("item_id", flat=True))
-    if item_id in assigned_item_ids:
-        raise ValidationError("Позиция уже назначена сотруднику")
-    if len(assigned_item_ids) >= MAX_ITEMS_PER_MEMBER:
-        raise ValidationError("У сотрудника уже назначено максимальное число позиций")
-    assignment = RequestAssignment.objects.create(request_employee=member, item=item)
-    assignment.refresh_from_db()
-    _bump_draft_version(req)
-    _audit(
-        req.pk, actor, "assignment_added",
-        member_id=member.pk, assignment_id=assignment.pk, item_id=item_id,
-    )
-    return assignment
-
-
-@transaction.atomic
-def remove_assignment(*, request_id, assignment_id, actor, expected_version):
-    _authorize(actor, "change_request")
-    req = _lock_request(request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=False)
-    assignment = RequestAssignment.objects.get(
-        pk=assignment_id, request_employee__request_id=req.pk,
-    )
-    member_id, item_id = assignment.request_employee_id, assignment.item_id
-    assignment.delete()
-    _bump_draft_version(req)
-    _audit(
-        req.pk, actor, "assignment_removed",
-        member_id=member_id, assignment_id=assignment_id, item_id=item_id,
-    )
-    return req.version
-
-
-@transaction.atomic
-def complete_request(*, request_id, actor, expected_version):
-    _authorize(actor, "change_request")
-    req = _lock_request(request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=False)
-    return _complete_locked_draft(req, actor)
 
 
 def _complete_locked_draft(req, actor):

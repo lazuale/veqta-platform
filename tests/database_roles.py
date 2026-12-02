@@ -45,10 +45,8 @@ def check_runtime_permissions():
     people = make_employees(source, organization=organization)
     items = make_items()
     req = services.create_request(organization_id=organization.pk, actor=actor)
-    services.add_employee(request_id=req.pk, employee_id=people[0].pk, actor=actor, expected_version=1)
-    # Запись проверяем через тот же сервис, что использует интерфейс.
+    # Состав и завершение проходят через единый сервис синхронизации.
     from workwear.sync import save_draft
-    req.refresh_from_db()
     save_draft(request_id=req.pk, actor=actor, expected_version=req.version,
         members=[{"employee_id": people[0].pk, "item_ids": [items[0].pk]}], finish=True)
     assert Request.objects.get(pk=req.pk).status == "closed"

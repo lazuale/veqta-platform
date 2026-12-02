@@ -44,16 +44,18 @@ class LifecycleTests(TestCase):
     def test_wrong_organization_rolls_back_whole_batch(self):
         other = make_employees(self.snapshot, 1, make_organization("Тестовая организация Б"))[0]
         with self.assertRaises(ValidationError):
-            services.add_employees(request_id=self.req.pk, employee_ids=[self.people[0].pk, other.pk],
-                                   actor=self.actor, expected_version=1)
+            save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1, members=[
+                {"employee_id": self.people[0].pk, "item_ids": []},
+                {"employee_id": other.pk, "item_ids": []},
+            ])
         self.assertEqual(self.req.members.count(), 0)
         self.assertEqual(WorkwearEvent.objects.count(), 1)
 
     def test_outdated_employee_rejected(self):
         make_import()
         with self.assertRaises(ValidationError):
-            services.add_employee(request_id=self.req.pk, employee_id=self.people[0].pk,
-                                  actor=self.actor, expected_version=1)
+            save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
+                       members=[{"employee_id": self.people[0].pk, "item_ids": []}])
 
     def test_save_and_complete(self):
         result = self.save(finish=True)
@@ -80,11 +82,12 @@ class LifecycleTests(TestCase):
             self.save()
 
     def test_empty_completion_rolls_back_removed_members(self):
-        services.add_employees(request_id=self.req.pk, employee_ids=[p.pk for p in self.people],
-                               actor=self.actor, expected_version=1)
+        initial = save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
+                             members=[{"employee_id": person.pk, "item_ids": []} for person in self.people])
         self.req.refresh_from_db()
         with self.assertRaises(ValidationError):
-            services.complete_request(request_id=self.req.pk, actor=self.actor, expected_version=self.req.version)
+            save_draft(request_id=self.req.pk, actor=self.actor, expected_version=initial.version,
+                       members=[], finish=True)
         self.assertEqual(self.req.members.count(), 2)
 
     def test_completion_excludes_only_empty_members(self):
@@ -144,30 +147,10 @@ class LifecycleTests(TestCase):
         self.assertEqual(event.actor_id, analyst.pk)
         self.assertEqual(event.details["reason"], "Возврат ведущим аналитиком")
 
-    def test_assignment_changes_do_not_lock_employee_import(self):
-        self.save(people=[self.people[0]], items=[self.items[0]])
-        self.req.refresh_from_db()
-        member = self.req.members.get()
-        assignment = member.assignments.get()
-        with patch("workwear.services.lock_for_membership") as membership_lock:
-            added = services.add_assignment(
-                request_id=self.req.pk, member_id=member.pk, item_id=self.items[1].pk,
-                actor=self.actor, expected_version=self.req.version,
-            )
-            self.req.refresh_from_db()
-            services.remove_assignment(
-                request_id=self.req.pk, assignment_id=added.pk,
-                actor=self.actor, expected_version=self.req.version,
-            )
-            membership_lock.assert_not_called()
-        self.assertTrue(RequestAssignment.objects.filter(pk=assignment.pk).exists())
-
     def test_membership_changes_keep_import_lock(self):
         with patch("workwear.services.lock_for_membership") as membership_lock:
-            services.add_employee(
-                request_id=self.req.pk, employee_id=self.people[0].pk,
-                actor=self.actor, expected_version=self.req.version,
-            )
+            save_draft(request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
+                       members=[{"employee_id": self.people[0].pk, "item_ids": []}])
             membership_lock.assert_called_once_with()
 
     def test_reopening_does_not_lock_employee_import(self):
@@ -179,26 +162,16 @@ class LifecycleTests(TestCase):
             )
             membership_lock.assert_not_called()
 
-    def test_removing_employee_does_not_lock_employee_import(self):
+    def test_completion_uses_sync_transaction_and_import_lock(self):
         self.save()
         self.req.refresh_from_db()
-        member = self.req.members.first()
+        members = [{"employee_id": person.pk, "item_ids": [item.pk for item in self.items]}
+                   for person in self.people]
         with patch("workwear.services.lock_for_membership") as membership_lock:
-            services.remove_employee(
-                request_id=self.req.pk, member_id=member.pk,
-                actor=self.actor, expected_version=self.req.version,
-            )
-            membership_lock.assert_not_called()
-
-    def test_completing_request_does_not_lock_employee_import(self):
-        self.save()
-        self.req.refresh_from_db()
-        with patch("workwear.services.lock_for_membership") as membership_lock:
-            result = services.complete_request(
-                request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
-            )
-            membership_lock.assert_not_called()
-        self.assertEqual(result.final_members, 2)
+            result = save_draft(request_id=self.req.pk, actor=self.actor,
+                                expected_version=self.req.version, members=members, finish=True)
+            membership_lock.assert_called_once_with()
+        self.assertEqual(result.completion["final_members"], 2)
 
     def test_deleting_draft_does_not_lock_employee_import(self):
         self.save()

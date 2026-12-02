@@ -129,23 +129,17 @@ class BoundaryPathsTests(TestCase):
         self.assertEqual(self.request.members.count(), 1)
         self.assertEqual(self.request.members.get().assignments.count(), 1)
 
-    def test_services_reject_invalid_versions_and_members(self):
+    def test_services_and_sync_reject_invalid_versions_and_members(self):
         with self.assertRaises(ValidationError):
             services.create_request(organization_id=True, actor=self.actor)
         with self.assertRaises(ValidationError):
-            services.add_employees(
-                request_id=self.request.pk, employee_ids=[True],
-                actor=self.actor, expected_version=1,
-            )
-        with self.assertRaises(Employee.DoesNotExist):
-            services.add_employees(
-                request_id=self.request.pk, employee_ids=[99999999],
-                actor=self.actor, expected_version=1,
-            )
+            save_draft(request_id=self.request.pk, actor=self.actor, expected_version=1,
+                       members=[{"employee_id": True, "item_ids": []}])
         with self.assertRaises(ValidationError):
-            services.complete_request(
-                request_id=self.request.pk, actor=self.actor, expected_version=0,
-            )
+            save_draft(request_id=self.request.pk, actor=self.actor, expected_version=1,
+                       members=[{"employee_id": 99999999, "item_ids": []}])
+        with self.assertRaises(ValidationError):
+            save_draft(request_id=self.request.pk, actor=self.actor, expected_version=0, members=[])
 
     def test_sync_validates_missing_employee_item_and_finish_type(self):
         cases = (
@@ -192,17 +186,14 @@ class BoundaryPathsTests(TestCase):
             members=[{"employee_id": self.people[0].pk,
                       "item_ids": [item.pk for item in all_allowed]}],
         )
-        member_id = self.request.members.get().pk
         with self.assertRaises(ValidationError):
-            services.add_assignment(
-                request_id=self.request.pk, member_id=member_id,
-                item_id=all_allowed[0].pk, actor=self.actor, expected_version=result.version,
-            )
+            save_draft(request_id=self.request.pk, actor=self.actor, expected_version=result.version,
+                       members=[{"employee_id": self.people[0].pk,
+                                 "item_ids": [all_allowed[0].pk, all_allowed[0].pk]}])
         with self.assertRaises(ValidationError):
-            services.add_assignment(
-                request_id=self.request.pk, member_id=member_id,
-                item_id=extra_items[-1].pk, actor=self.actor, expected_version=result.version,
-            )
+            save_draft(request_id=self.request.pk, actor=self.actor, expected_version=result.version,
+                       members=[{"employee_id": self.people[0].pk,
+                                 "item_ids": [item.pk for item in all_allowed + [extra_items[-1]]]}])
         self.assertEqual(self.request.members.get().assignments.count(), 30)
 
     def test_short_personnel_number_is_not_indexed_by_suffix(self):
@@ -214,20 +205,14 @@ class BoundaryPathsTests(TestCase):
         )
         self.assertEqual(matched[0]["status"], "matched")
 
-    def test_member_count_limit_applies_to_existing_members(self):
-        with patch("workwear.services.MAX_REQUEST_MEMBERS", 2):
-            first = services.add_employees(
-                request_id=self.request.pk,
-                employee_ids=[person.pk for person in self.people],
-                actor=self.actor, expected_version=1,
-            )
-            self.assertEqual(len(first[0]), 2)
+    def test_member_count_limit_applies_to_full_composition(self):
+        first_members = [{"employee_id": person.pk, "item_ids": []} for person in self.people]
+        with patch("workwear.sync.MAX_REQUEST_MEMBERS", 2):
+            first = save_draft(request_id=self.request.pk, actor=self.actor,
+                               expected_version=1, members=first_members)
             additional = make_employees(self.import_record, count=1, organization=self.organization)[0]
-            with self.assertRaisesRegex(ValidationError, "до 1000 сотрудников"):
-                services.add_employees(
-                    request_id=self.request.pk, employee_ids=[additional.pk],
-                    actor=self.actor, expected_version=first[1],
-                )
-
-    def test_employee_str_includes_personnel_number(self):
-        self.assertIn(self.people[0].personnel_number, str(self.people[0]))
+            with self.assertRaises(ValidationError):
+                save_draft(request_id=self.request.pk, actor=self.actor,
+                           expected_version=first.version,
+                           members=first_members + [{"employee_id": additional.pk, "item_ids": []}])
+        self.assertEqual(self.request.members.count(), 2)

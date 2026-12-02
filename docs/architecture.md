@@ -70,16 +70,13 @@ PostgreSQL заполняет `snapshot_*` при вставке, включая
 | Маршрут относительно API | Назначение |
 |---|---|
 | `session/` | GET имени вошедшего пользователя и токена CSRF |
-| `requests/` | GET краткого списка до 50 записей, POST нового черновика по `organization_id` |
+| `requests/` | POST нового черновика по `organization_id` |
 | `requests/<id>/` | GET всей заявки со снимками, DELETE черновика |
-| `requests/<id>/members/` и `requests/<id>/assignments/` | POST отдельного включения и назначения |
-| `requests/<id>/members/<member_id>/` и `requests/<id>/assignments/<assignment_id>/` | DELETE отдельного участника и назначения |
-| `requests/<id>/complete/` и `requests/<id>/reopen/` | POST завершения и возврата. Необязательное поле `reason` — причина возврата до 500 символов |
+| `requests/<id>/reopen/` | POST возврата завершённой заявки. Необязательное поле `reason` — причина до 500 символов |
 | `ui/metadata/` | GET справочников, даты импорта, прав и технических лимитов |
 | `ui/requests/` и `ui/employees/` | GET реестра и поиска с пагинацией до 100 и 40 строк соответственно |
 | `ui/resolve/` | POST массового подбора до 100 строк |
-| `ui/requests/<id>/bulk-add/` | POST одновременного включения нескольких сотрудников в сохранённый состав |
-| `ui/requests/<id>/sync/` | POST полного состава `members`, версии и флага `finish` |
+| `ui/requests/<id>/sync/` | Единственная операция изменения состава: полный набор `members`, версия и флаг `finish`. Добавление и удаление сотрудников и назначений, сохранение и завершение выполняются одной транзакцией |
 | `ui/requests/<id>/repeat-scan/` | POST проверки до 1200 пар сотрудник–позиция |
 | `ui/requests/<id>/events/` и `ui/requests/<id>/employees/<employee_id>/history/` | GET журнала и истории назначений сотрудника |
 

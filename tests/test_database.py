@@ -35,7 +35,10 @@ class DatabaseGuardsTests(TestCase):
             cursor.execute(sql)
 
     def close(self):
-        services.complete_request(request_id=self.req.pk, actor=self.actor, expected_version=self.req.version)
+        self.req.refresh_from_db()
+        save_draft(request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
+                   members=[{"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]}],
+                   finish=True)
         self.req.refresh_from_db()
 
     def test_employee_guid_and_organization_immutable(self):
