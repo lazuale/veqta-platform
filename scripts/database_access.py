@@ -395,7 +395,7 @@ def main():
                 )
             else:
                 verify_database(environment)
-            print("PostgreSQL: роли, права, триггеры, функции и ограничения проверены")
+            print("PostgreSQL: роли, права, таблицы, ограничения, связи, индексы, триггеры и функции проверены")
     except CommandError as error:
         parser.exit(1, f"{error}\n")
 
