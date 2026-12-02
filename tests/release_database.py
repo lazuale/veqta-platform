@@ -182,7 +182,7 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     previous_relations = {row[0]: row for row in before["таблицы, последовательности, индексы"]}
     current_relations = {row[0]: row for row in after["таблицы, последовательности, индексы"]}
     assert previous_relations.keys() == current_relations.keys(), "Изменился состав таблиц, последовательностей или индексов"
-    acl_relations = {"django_migrations", "django_migrations_id_seq", "workwear_employeeimport"}
+    acl_relations = {"django_migrations", "django_migrations_id_seq", "workwear_employeeimport", "workwear_employee"}
     if contour == "dev":
         # Миграция 0002 также ограничивает журнал событий и права последовательностей.
         acl_relations.add("workwear_workwearevent")
@@ -300,6 +300,103 @@ def check_foreign_key_drift():
     print("Проверка схемы выявляет отсутствующий и непроверенный составные FK Workwear")
 
 
+
+def check_employee_delete_drift(contour, owner):
+    """Проверяем, что аудит замечает повторную выдачу DELETE кадровому справочнику."""
+    runtime_role = f"svc_platform_{contour}"
+    owner.execute(sql.SQL(
+        "GRANT DELETE ON TABLE public.workwear_employee TO {}"
+    ).format(sql.Identifier(runtime_role)))
+    try:
+        audit = migrator(contour, "-m", "scripts.database_access")
+        assert audit.returncode != 0, audit.stdout
+        assert "неверные ACL: public.workwear_employee" in audit.stderr, audit.stderr
+    finally:
+        owner.execute(sql.SQL(
+            "REVOKE DELETE ON TABLE public.workwear_employee FROM {}"
+        ).format(sql.Identifier(runtime_role)))
+    audit = migrator(contour, "-m", "scripts.database_access")
+    assert audit.returncode == 0, audit.stdout + audit.stderr
+
+
+def check_workwear_catalog_drift(contour, owner):
+    """Проверяем отсутствующие и посторонние ограничения, индексы и объекты."""
+    def rejected(message):
+        audit = migrator(contour, "-m", "scripts.database_access")
+        assert audit.returncode != 0, audit.stdout
+        assert message in audit.stderr, audit.stderr
+
+    owner.execute("ALTER TABLE public.workwear_employee DROP CONSTRAINT ww_employee_required_ck")
+    try:
+        rejected("нет обязательного ограничения CHECK: public.workwear_employee.ww_employee_required_ck")
+    finally:
+        owner.execute("""
+            ALTER TABLE public.workwear_employee
+            ADD CONSTRAINT ww_employee_required_ck
+            CHECK (personnel_number <> '' AND full_name <> '')
+        """)
+
+    owner.execute("ALTER TABLE public.workwear_requestemployee DROP CONSTRAINT ww_member_request_emp_uniq")
+    try:
+        rejected("нет обязательного ограничения")
+        # Проверяем также структурную проверку уникального индекса.
+        audit = migrator(contour, "-m", "scripts.database_access")
+        assert "нет уникального индекса: public.workwear_requestemployee(request_id, employee_id)" in audit.stderr
+    finally:
+        owner.execute("""
+            ALTER TABLE public.workwear_requestemployee
+            ADD CONSTRAINT ww_member_request_emp_uniq UNIQUE (request_id, employee_id)
+        """)
+
+    fk_name = owner.execute("""
+        SELECT conname
+        FROM pg_constraint
+        WHERE conrelid = 'public.workwear_employee'::regclass
+          AND contype = 'f'
+          AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (organization_id)%'
+    """).fetchone()[0]
+    owner.execute(sql.SQL(
+        "ALTER TABLE public.workwear_employee DROP CONSTRAINT {}"
+    ).format(sql.Identifier(fk_name)))
+    try:
+        rejected("нет обязательного внешнего ключа: public.workwear_employee(organization_id)")
+    finally:
+        owner.execute(sql.SQL("""
+            ALTER TABLE public.workwear_employee
+            ADD CONSTRAINT {} FOREIGN KEY (organization_id)
+            REFERENCES public.workwear_organization (id)
+        """).format(sql.Identifier(fk_name)))
+
+    owner.execute("""
+        ALTER TABLE public.workwear_employee
+            ADD CONSTRAINT ww_unexpected_probe_ck CHECK (id > 0);
+        CREATE INDEX ww_unexpected_probe_idx ON public.workwear_employee (full_name);
+        CREATE TABLE public.workwear_unexpected_probe (id bigint PRIMARY KEY);
+        CREATE FUNCTION public.ww_unexpected_probe()
+            RETURNS integer LANGUAGE sql AS 'SELECT 1';
+    """)
+    try:
+        audit = migrator(contour, "-m", "scripts.database_access")
+        assert audit.returncode != 0, audit.stdout
+        for expected in (
+            "неожиданное ограничение CHECK: public.workwear_employee.ww_unexpected_probe_ck",
+            "неожиданный индекс: public.workwear_employee(full_name)",
+            "неожиданная таблица Workwear: public.workwear_unexpected_probe",
+            "неожиданная функция: public.ww_unexpected_probe",
+        ):
+            assert expected in audit.stderr, audit.stderr
+    finally:
+        owner.execute("""
+            DROP FUNCTION public.ww_unexpected_probe();
+            DROP TABLE public.workwear_unexpected_probe;
+            DROP INDEX public.ww_unexpected_probe_idx;
+            ALTER TABLE public.workwear_employee
+                DROP CONSTRAINT ww_unexpected_probe_ck;
+        """)
+    audit = migrator(contour, "-m", "scripts.database_access")
+    assert audit.returncode == 0, audit.stdout + audit.stderr
+
+
 def check_upgrade(contour):
     audit_args = ("-m", "scripts.database_access")
     with connect(contour, migration=True) as owner:
@@ -333,10 +430,14 @@ def check_upgrade(contour):
             ("0003_event_access",),
             ("0004_import_history_append_only",),
             ("0005_russian_guard_messages",),
+            ("0006_employee_delete_protection",),
         ]
         assert workwear_migrations(owner) == expected_history
         after = inventory(owner)
         check_upgrade_delta(before, after, identities, object_ids(owner), contour)
+        check_employee_delete_drift(contour, owner)
+        check_workwear_catalog_drift(contour, owner)
+        assert after == inventory(owner), "Проверка отклонений не восстановила исходную схему"
 
         for arguments in (("manage.py", "migrate", "--noinput"), (*audit_args, "--protect-migrations"), audit_args):
             result = migrator(contour, *arguments)
@@ -345,6 +446,18 @@ def check_upgrade(contour):
 
     with connect(contour) as runtime:
         assert runtime.execute("SELECT count(*) FROM public.workwear_workwearevent").fetchone() == before["workwear_workwearevent"][0][:1]
+        assert runtime.execute("""
+            SELECT has_table_privilege(current_user, 'public.workwear_employee', 'SELECT'),
+                   has_table_privilege(current_user, 'public.workwear_employee', 'INSERT'),
+                   has_table_privilege(current_user, 'public.workwear_employee', 'UPDATE'),
+                   has_table_privilege(current_user, 'public.workwear_employee', 'DELETE')
+        """).fetchone() == (True, True, True, False)
+        try:
+            runtime.execute("DELETE FROM public.workwear_employee WHERE false")
+        except psycopg.errors.InsufficientPrivilege:
+            pass
+        else:
+            raise AssertionError("Runtime может удалять сотрудников из кадрового справочника")
         for statement in (
             "SELECT id FROM public.django_migrations WHERE false",
             "SELECT name FROM public.django_migrations WHERE false",
