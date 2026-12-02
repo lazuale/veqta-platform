@@ -366,6 +366,13 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         require_target(options["environment"], options["database_name"])
+        manual_review_numbers = set()
+        for value in options["manual_review_number"]:
+            number = value.strip()
+            if not number or len(number) > 64 or number[:2] not in ORGANIZATIONS:
+                raise CommandError("Передайте полный табельный номер с известным префиксом")
+            manual_review_numbers.add(number)
+
         rows, source_count, duplicates, digest, normalized_digest = read_source(options["source"])
         if options["apply"]:
             if options["expected_sha256"] != digest:
@@ -385,7 +392,7 @@ class Command(BaseCommand):
                 lock()
                 plan = build_plan(
                     rows, source_count, duplicates, digest, normalized_digest,
-                    set(options["manual_review_number"]),
+                    manual_review_numbers,
                 )
                 if options["apply"]:
                     result = publish(
