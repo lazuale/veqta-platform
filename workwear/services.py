@@ -42,20 +42,14 @@ def _authorize(actor, permission):
         raise PermissionDenied("Недостаточно прав для операции со спецодеждой")
 
 
-def _audit_entry(request_id, actor, event_type, **details):
-    return WorkwearEvent(
+def _audit(request_id, actor, event_type, **details):
+    return WorkwearEvent.objects.create(
         request_number=request_id,
         actor=actor,
         actor_username=actor.get_username(),
         event_type=event_type,
         details=details,
     )
-
-
-def _audit(request_id, actor, event_type, **details):
-    event = _audit_entry(request_id, actor, event_type, **details)
-    event.save(force_insert=True)
-    return event
 
 
 def _lock_request(request_id, expected_version, *, status, membership_lock):
@@ -75,9 +69,9 @@ def _lock_request(request_id, expected_version, *, status, membership_lock):
     return req
 
 
-def _bump_draft_version(req, step=1):
-    Request.objects.filter(pk=req.pk).update(version=F("version") + step)
-    req.version += step
+def _bump_draft_version(req):
+    Request.objects.filter(pk=req.pk).update(version=F("version") + 1)
+    req.version += 1
 
 
 @transaction.atomic
@@ -132,7 +126,6 @@ def _complete_locked_draft(req, actor):
 
 @transaction.atomic
 def reopen_request(*, request_id, actor, expected_version, reason=""):
-
     """Возврат требует отдельного права и актуальной версии заявки."""
     _authorize(actor, "reopen_request")
     if not isinstance(reason, str) or len(reason) > 500:
