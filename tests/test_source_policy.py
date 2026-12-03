@@ -1,5 +1,6 @@
 """Проверяем состав индекса Git и ограничения публикуемых SVG."""
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,32 @@ from scripts.check_source import inspect, inspect_index
 
 class SvgSourcePolicyTests(SimpleTestCase):
     """Разрешаем только простой SVG в каталогах статических ресурсов."""
+
+    def test_every_registered_icon_has_a_real_use(self):
+        """Не оставляем в общем SVG-наборе неиспользуемые значки."""
+        root = Path(__file__).resolve().parents[1]
+        icon_source = (root / "portal/static/portal/icons.js").read_text(encoding="utf-8")
+        match = re.search(r"const ICONS = \\{(.*?)\\n\\};", icon_source, re.S)
+        self.assertIsNotNone(match)
+        defined = {
+            next(value for value in pair if value)
+            for pair in re.findall(r"^\\s*(?:'([^']+)'|([A-Za-z][A-Za-z0-9-]*)):\\s*'",
+                                   match.group(1), re.M)
+        }
+        paths = [
+            *root.joinpath("workwear/static/workwear/js").glob("*.js"),
+            root / "portal/templates/portal/password_change.html",
+            root / "config/base.py",
+        ]
+        sources = "\\n".join(path.read_text(encoding="utf-8") for path in paths)
+        sources += icon_source
+        used = set(re.findall(r"\\bicon\\(\\s*['\\"]([^'\\"]+)['\\"]", sources))
+        used.update(re.findall(r"data-vq-icon=['\\"]([^'\\"]+)['\\"]", sources))
+        used.update(re.findall(r"['\\"]icon['\\"]\\s*:\\s*['\\"]([^'\\"]+)['\\"]", sources))
+        token_icons = re.search(r"for \\(const name of \\[(.*?)\\]\\)", icon_source, re.S)
+        self.assertIsNotNone(token_icons)
+        used.update(re.findall(r"['\\"]([^'\\"]+)['\\"]", token_icons.group(1)))
+        self.assertEqual(defined, used)
 
     def test_simple_svg_is_allowed_in_static_resources(self):
         content = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20"/></svg>'
