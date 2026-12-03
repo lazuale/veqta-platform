@@ -16,26 +16,28 @@ class SvgSourcePolicyTests(SimpleTestCase):
         """Не оставляем в общем SVG-наборе неиспользуемые значки."""
         root = Path(__file__).resolve().parents[1]
         icon_source = (root / "portal/static/portal/icons.js").read_text(encoding="utf-8")
-        match = re.search(r"const ICONS = \\{(.*?)\\n\\};", icon_source, re.S)
+        match = re.search(r"""const ICONS = \{(.*?)\n\};""", icon_source, re.S)
         self.assertIsNotNone(match)
         defined = {
             next(value for value in pair if value)
-            for pair in re.findall(r"^\\s*(?:'([^']+)'|([A-Za-z][A-Za-z0-9-]*)):\\s*'",
-                                   match.group(1), re.M)
+            for pair in re.findall(
+                r"""^\s*(?:'([^']+)'|([A-Za-z][A-Za-z0-9-]*)):\s*'""",
+                match.group(1), re.M,
+            )
         }
         paths = [
             *root.joinpath("workwear/static/workwear/js").glob("*.js"),
             root / "portal/templates/portal/password_change.html",
             root / "config/base.py",
         ]
-        sources = "\\n".join(path.read_text(encoding="utf-8") for path in paths)
+        sources = "\n".join(path.read_text(encoding="utf-8") for path in paths)
         sources += icon_source
-        used = set(re.findall(r"\\bicon\\(\\s*['\\"]([^'\\"]+)['\\"]", sources))
-        used.update(re.findall(r"data-vq-icon=['\\"]([^'\\"]+)['\\"]", sources))
-        used.update(re.findall(r"['\\"]icon['\\"]\\s*:\\s*['\\"]([^'\\"]+)['\\"]", sources))
-        token_icons = re.search(r"for \\(const name of \\[(.*?)\\]\\)", icon_source, re.S)
+        used = set(re.findall(r"""(?:icon|iconSvg)\(\s*['"]([^'"]+)['"]""", sources))
+        used.update(re.findall(r"""data-vq-icon=["']([^"']+)["']""", sources))
+        used.update(re.findall(r"""['"]icon['"]\s*:\s*['"]([^'"]+)['"]""", sources))
+        token_icons = re.search(r"""for \(const name of \[(.*?)\]\)""", icon_source, re.S)
         self.assertIsNotNone(token_icons)
-        used.update(re.findall(r"['\\"]([^'\\"]+)['\\"]", token_icons.group(1)))
+        used.update(re.findall(r"""['"]([^'"]+)['"]""", token_icons.group(1)))
         self.assertEqual(defined, used)
 
     def test_simple_svg_is_allowed_in_static_resources(self):
