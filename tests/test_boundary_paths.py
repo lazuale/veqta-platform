@@ -126,7 +126,7 @@ class BoundaryPathsTests(TestCase):
         direct_count = Employee.objects.filter(
             organization_id=self.organization.pk,
             last_seen_import_id=snapshot.pk,
-            full_name__icontains="тестовый",
+            full_name__contains="Тестовый",
         ).count()
         self.assertEqual(direct_count, 2)
         with CaptureQueriesContext(connection) as candidate_queries:
