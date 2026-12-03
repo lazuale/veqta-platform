@@ -132,6 +132,21 @@ class PerformanceTests(TestCase):
             self.assertEqual([entry["status"] for entry in results], ["matched"] * count)
             self.assertEqual([entry["candidates"][0]["personnel_number"] for entry in results], lines)
 
+        mixed_lines = ["Контрольный И.И.", *[
+            f"LOAD-{i * 2:08d}" for i in range(1, 100)
+        ]]
+        mixed_result = measure(
+            "смешанный массовый подбор",
+            lambda: resolve_many(
+                lines=mixed_lines,
+                organization_id=organization.pk, latest=snapshot, already=set(),
+            ),
+            table="workwear_employee", employees=size, input_count=len(mixed_lines),
+            max_plan_rows=len(mixed_lines), forbid_sort=True,
+        )
+        self.assertEqual([entry["status"] for entry in mixed_result], ["matched"] * len(mixed_lines))
+        self.assertEqual(mixed_result[0]["candidates"][0]["full_name"], "Контрольный Иван Иванович")
+
         self.client.force_login(actor)
         response = measure("поиск в интерфейсе", lambda: self.client.get(
             "/workwear/api/ui/employees/",

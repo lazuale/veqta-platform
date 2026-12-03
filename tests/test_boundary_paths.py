@@ -164,6 +164,62 @@ class BoundaryPathsTests(TestCase):
         self.assertEqual(results[3]["candidates"][0]["id"], people[2].pk)
         self.assertLessEqual(len(captured), 2)
 
+    def test_hyphenated_surname_is_independent_of_neighboring_lookup(self):
+        snapshot = make_import(employee_count=1)
+        person = Employee.objects.create(
+            employee_guid=uuid4(), personnel_number="SYN-9001",
+            full_name="Семёнов–Ежев Иван Иванович",
+            organization=self.organization, last_seen_import=snapshot,
+        )
+        full_name = "Семенов-Ежев Иван Иванович"
+        single = resolve_many(
+            lines=[full_name], organization_id=self.organization.pk,
+            latest=snapshot, already=set(),
+        )[0]
+        self.assertEqual(single["status"], "matched")
+        self.assertEqual(single["candidates"][0]["id"], person.pk)
+
+        for lines, index in (
+            ([full_name, "SYN-9001"], 0),
+            (["SYN-9001", full_name], 1),
+        ):
+            with self.subTest(lines=lines):
+                result = resolve_many(
+                    lines=lines, organization_id=self.organization.pk,
+                    latest=snapshot, already=set(),
+                )
+                self.assertEqual(result[index]["candidates"][0]["id"], person.pk)
+
+    def test_exact_short_personnel_number_precedes_suffix_matches(self):
+        snapshot = make_import(employee_count=2)
+        exact = Employee.objects.create(
+            employee_guid=uuid4(), personnel_number="1234",
+            full_name="Точный Номер Сотрудник",
+            organization=self.organization, last_seen_import=snapshot,
+        )
+        Employee.objects.create(
+            employee_guid=uuid4(), personnel_number="TEST-01234",
+            full_name="Совпадение По Окончанию",
+            organization=self.organization, last_seen_import=snapshot,
+        )
+        result = resolve_many(
+            lines=["1234"], organization_id=self.organization.pk,
+            latest=snapshot, already=set(),
+        )[0]
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["candidate_count"], 1)
+        self.assertEqual(result["candidates"][0]["id"], exact.pk)
+
+    def test_surname_query_size_grows_linearly(self):
+        with CaptureQueriesContext(connection) as captured:
+            _candidate_rows(
+                [_lookup("е" * 12)],
+                organization_id=self.organization.pk,
+                latest_id=self.import_record.pk,
+            )
+        self.assertEqual(len(captured), 1)
+        self.assertLess(len(captured[0]["sql"]), 10_000)
+
     def test_history_filters_unrequested_pairs_and_handles_max_date(self):
         people, items = self.people, self.items
         save_draft(

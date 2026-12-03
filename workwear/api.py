@@ -136,22 +136,67 @@ def request_detail(request, request_id):
         services.delete_draft(request_id=request_id, actor=request.user, expected_version=version(obj))
         return respond({"deleted": True})
     require_permission(request, "view_request")
-    req = Request.objects.get(pk=request_id)
-    members = req.members.prefetch_related("assignments").order_by("pk")
-    result = as_request(req)
-    result["members"] = [
-        {"id": m.pk, "employee_id": m.employee_id,
-         "full_name": m.snapshot_full_name,
-         "personnel_number": m.snapshot_personnel_number,
-         "snapshot_organization_name": m.snapshot_organization_name, "organization_id": m.organization_id,
-         "position_name": m.snapshot_position_name,
-         "department_name": m.snapshot_department_name,
-         "assignments": [{"id": a.pk, "item_id": a.item_id,
-                          "code": a.snapshot_item_code, "name": a.snapshot_item_name,
-                          "category": a.snapshot_item_category, "validity_days": a.snapshot_validity_days}
-                         for a in sorted(m.assignments.all(), key=lambda x: x.pk)]}
-        for m in members
-    ]
+    # Один SQL-снимок не смешивает заголовок заявки и состав при параллельной записи.
+    rows = list(
+        Request.objects.filter(pk=request_id).values(
+            "id", "organization_id", "snapshot_organization_name", "status",
+            "version", "created_at", "completed_at", "created_by_id", "completed_by_id",
+            "members__id", "members__employee_id", "members__snapshot_full_name",
+            "members__snapshot_personnel_number", "members__snapshot_organization_name",
+            "members__organization_id", "members__snapshot_position_name",
+            "members__snapshot_department_name",
+            "members__assignments__id", "members__assignments__item_id",
+            "members__assignments__snapshot_item_code",
+            "members__assignments__snapshot_item_name",
+            "members__assignments__snapshot_item_category",
+            "members__assignments__snapshot_validity_days",
+        ).order_by("members__pk", "members__assignments__pk")
+    )
+    if not rows:
+        raise Request.DoesNotExist
+    header = rows[0]
+    result = {
+        "id": header["id"],
+        "organization_id": header["organization_id"],
+        "snapshot_organization_name": header["snapshot_organization_name"],
+        "status": header["status"],
+        "version": header["version"],
+        "created_at": header["created_at"].isoformat(),
+        "completed_at": header["completed_at"].isoformat() if header["completed_at"] else None,
+        "created_by_id": header["created_by_id"],
+        "completed_by_id": header["completed_by_id"],
+        "members": [],
+    }
+    members = {}
+    for row in rows:
+        member_id = row["members__id"]
+        if member_id is None:
+            continue
+        member = members.get(member_id)
+        if member is None:
+            member = {
+                "id": member_id,
+                "employee_id": row["members__employee_id"],
+                "full_name": row["members__snapshot_full_name"],
+                "personnel_number": row["members__snapshot_personnel_number"],
+                "snapshot_organization_name": row["members__snapshot_organization_name"],
+                "organization_id": row["members__organization_id"],
+                "position_name": row["members__snapshot_position_name"],
+                "department_name": row["members__snapshot_department_name"],
+                "assignments": [],
+            }
+            members[member_id] = member
+        assignment_id = row["members__assignments__id"]
+        if assignment_id is not None:
+            member["assignments"].append({
+                "id": assignment_id,
+                "item_id": row["members__assignments__item_id"],
+                "code": row["members__assignments__snapshot_item_code"],
+                "name": row["members__assignments__snapshot_item_name"],
+                "category": row["members__assignments__snapshot_item_category"],
+                "validity_days": row["members__assignments__snapshot_validity_days"],
+            })
+    result["members"] = list(members.values())
     return respond({"request": result})
 
 

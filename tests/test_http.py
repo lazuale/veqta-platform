@@ -167,6 +167,13 @@ class HttpTests(TestCase):
         }, content_type="application/json")
         self.assertEqual(reopened.status_code, 200)
         self.assertEqual(reopened.json()["request"]["status"], "draft")
+        reopened_members = self.client.get(detail_url).json()["request"]["members"]
+        self.assertEqual(
+            [member["employee_id"] for member in reopened_members],
+            [self.people[0].pk],
+        )
+        completed_event = WorkwearEvent.objects.get(request_number=request_id, event_type="completed")
+        self.assertEqual(completed_event.details["excluded_members"], 1)
         event = WorkwearEvent.objects.get(request_number=request_id, event_type="reopened")
         self.assertEqual(event.details["reason"], "")
 
@@ -299,6 +306,11 @@ class HttpTests(TestCase):
         self.assertEqual(reopened.json()["request"]["status"], "draft")
         event = WorkwearEvent.objects.get(request_number=prior.pk, event_type="reopened")
         self.assertEqual(event.details["reason"], "Исправление тестовой заявки")
+        after_reopen = self.client.post(base + "repeat-scan/", {
+            "pairs": [{"employee_id": self.people[0].pk, "item_id": self.items[0].pk}],
+        }, content_type="application/json")
+        self.assertEqual(after_reopen.status_code, 200)
+        self.assertEqual(after_reopen.json()["warnings"], [])
 
     def test_request_collection_is_create_only(self):
         self.assertEqual(self.client.get("/workwear/api/requests/").status_code, 405)

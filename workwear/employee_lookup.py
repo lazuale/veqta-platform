@@ -1,7 +1,8 @@
 """Поиск сотрудников по ФИО и табельному номеру без изменения данных."""
 import re
 
-from django.db.models import F, Q
+from django.db.models import CharField, F, Func, Q, Value
+from django.db.models.functions import Lower
 
 from .models import Employee
 
@@ -21,7 +22,8 @@ def employee_data(employee, latest_id=None):
 
 def normalize_name(value):
     """Для поиска приравниваем «ё» к «е», не меняя сохранённое ФИО."""
-    return re.sub(r"\s+", " ", str(value).strip()).casefold().replace("ё", "е")
+    return (re.sub(r"\s+", " ", str(value).strip()).casefold()
+            .replace("ё", "е").replace("–", "-").replace("—", "-"))
 
 
 def normalize_number(value):
@@ -47,7 +49,7 @@ def _lookup(line):
         }
 
     raw_parts = normalize_name(text).split()
-    surname = re.sub(r"[^a-zа-я]", "", raw_parts[0]) if raw_parts else ""
+    surname = re.sub(r"[^a-zа-я-]", "", raw_parts[0]).strip("-") if raw_parts else ""
     name_parts = []
     for token in raw_parts[1:]:
         letters = re.findall(r"[a-zа-я]", token)
@@ -91,21 +93,7 @@ def _candidate_condition(lookups):
             )
             surname = item["surname"]
             if len(surname) >= 2:
-                normalized_variants = {surname}
-                for index, character in enumerate(surname):
-                    if character == "е":
-                        normalized_variants.update(
-                            value[:index] + "ё" + value[index + 1:]
-                            for value in tuple(normalized_variants)
-                        )
-                variants = {
-                    variant
-                    for value in normalized_variants
-                    for variant in (value, value.title(), value.upper())
-                }
-                for value in variants:
-                    term |= Q(full_name__contains=value)
-                term |= Q(full_name__icontains=surname)
+                term |= Q(_normalized_full_name__contains=surname)
         condition = term if condition is None else condition | term
     return condition if condition is not None else Q(pk__in=[])
 
@@ -117,7 +105,18 @@ def _candidate_rows(
     """Читаем только найденных SQL-кандидатов, без перебора кадрового справочника."""
     if not lookups:
         return []
-    queryset = Employee.objects.order_by().filter(_candidate_condition(lookups))
+    queryset = Employee.objects.order_by()
+    if any(not item["is_number"] for item in lookups):
+        queryset = queryset.annotate(
+            _normalized_full_name=Func(
+                Lower("full_name"),
+                Value("ё–—"),
+                Value("е--"),
+                function="translate",
+                output_field=CharField(),
+            )
+        )
+    queryset = queryset.filter(_candidate_condition(lookups))
     if organization_id is not None:
         queryset = queryset.filter(organization_id=organization_id)
     if exclude_organization_id is not None:
@@ -136,16 +135,18 @@ def _candidate_rows(
 def _matching_candidates(rows, item):
     if item["is_number"]:
         number = item["number"]
-        if number.isascii() and number.isdecimal() and len(number) == 4:
-            return [
-                row for row in rows
-                if normalize_number(row["personnel_number"]) == number
-                or normalize_number(row["personnel_number"]).endswith(number)
-            ]
-        return [
+        exact = [
             row for row in rows
             if normalize_number(row["personnel_number"]) == number
         ]
+        if exact:
+            return exact
+        if number.isascii() and number.isdecimal() and len(number) == 4:
+            return [
+                row for row in rows
+                if normalize_number(row["personnel_number"]).endswith(number)
+            ]
+        return []
 
     exact = [
         row for row in rows
