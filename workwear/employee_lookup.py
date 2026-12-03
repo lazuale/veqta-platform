@@ -1,7 +1,7 @@
 """Поиск по ФИО и номеру 1С не меняет данные. Ключ сотрудника — GUID, а не совпадение имени."""
 import re
 
-from .eligibility import is_current
+from django.db.models import F
 from .models import Employee
 
 
@@ -42,17 +42,20 @@ def resolve_many(*, lines, organization_id, latest, already):
     number_map = {number: [] for _, _, number in lookups}
     suffix_map = {number: [] for number in number_map
                   if len(number) == 4 and number.isascii() and number.isdecimal()}
-    queryset = Employee.objects.select_related("organization").only(
-        "id", "full_name", "personnel_number", "organization__name", "organization_id",
+    # Читаем словари без создания ORM-объекта сотрудника и связанной организации.
+    # Порядок модели и единый снимок SQL сохраняют порядок и состав кандидатов.
+    queryset = Employee.objects.values(
+        "id", "full_name", "personnel_number", "organization_id",
         "last_seen_import_id", "position_name", "department_name",
+        organization_name=F("organization__name"),
     )
     # Сохраняем только совпадения со строками запроса. Для статуса «Другая организация»
     # проверяем весь справочник, включая сотрудников предыдущих выгрузок.
     for employee in queryset.iterator(chunk_size=2000):
-        name = normalize_name(employee.full_name)
+        name = normalize_name(employee["full_name"])
         if name in name_map:
             name_map[name].append(employee)
-        number = normalize_number(employee.personnel_number)
+        number = normalize_number(employee["personnel_number"])
         if number in number_map:
             number_map[number].append(employee)
         suffix = number[-4:]
@@ -63,14 +66,12 @@ def resolve_many(*, lines, organization_id, latest, already):
     results = []
     for text, name, number in lookups:
         candidates = name_map[name] or number_map[number] or suffix_map.get(number, [])
-        relevant = [x for x in candidates if x.organization_id == organization_id]
-        current = [x for x in relevant if is_current(
-            x, organization_id=organization_id, latest=latest
-        )]
+        relevant = [x for x in candidates if x["organization_id"] == organization_id]
+        current = [x for x in relevant if x["last_seen_import_id"] == latest.pk]
         if len(current) > 1:
             state = "ambiguous"
         elif len(current) == 1:
-            employee_id = current[0].pk
+            employee_id = current[0]["id"]
             state = ("included" if employee_id in already else
                      "duplicate" if employee_id in used_ids else "matched")
             used_ids.add(employee_id)
@@ -80,10 +81,16 @@ def resolve_many(*, lines, organization_id, latest, already):
             state = "other_organization"
         else:
             state = "not_found"
+        selected = []
+        for candidate in current[:10]:
+            data = candidate.copy()
+            del data["last_seen_import_id"]
+            data["is_current"] = True
+            selected.append(data)
         results.append({
             "input": text,
             "status": state,
-            "candidates": [employee_data(x, latest.pk) for x in current[:10]],
+            "candidates": selected,
             "candidate_count": len(current),
         })
     return results
