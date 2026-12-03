@@ -3,6 +3,8 @@ import os
 import secrets
 import subprocess
 import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from unittest.mock import Mock, patch
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
@@ -22,14 +24,26 @@ class ConfigurationTests(SimpleTestCase):
                    DJANGO_DEBUG="1", DJANGO_TRUST_PROXY="0", DJANGO_CSRF_TRUSTED_ORIGINS="")
         env.update(changes)
         code = f"from importlib import import_module; settings = import_module({module!r}); " + assertions
-        command = [sys.executable]
+        root = Path(__file__).resolve().parents[1]
         if env.get("COVERAGE_FILE"):
-            command.extend([
-                "-m", "coverage", "run", "--parallel-mode", "--branch",
-                "--source=config,portal,workwear", "--omit=*/migrations/*",
-            ])
-        command.extend(["-c", code])
-        return subprocess.run(command, env=env, capture_output=True, timeout=10).returncode
+            script_path = None
+            try:
+                with NamedTemporaryFile("w", encoding="utf-8", suffix=".py",
+                                        dir=root, delete=False) as script:
+                    script.write(code)
+                    script_path = Path(script.name)
+                command = [
+                    sys.executable, "-m", "coverage", "run", "--parallel-mode",
+                    "--branch", "--source=config,portal,workwear",
+                    "--omit=*/migrations/*", str(script_path),
+                ]
+                return subprocess.run(command, env=env, cwd=root,
+                                      capture_output=True, timeout=10).returncode
+            finally:
+                if script_path is not None:
+                    script_path.unlink(missing_ok=True)
+        return subprocess.run([sys.executable, "-c", code], env=env, cwd=root,
+                              capture_output=True, timeout=10).returncode
 
     def test_valid_dev_configuration(self):
         self.assertEqual(self.settings_process(), 0)
