@@ -105,9 +105,24 @@ class PerformanceTests(TestCase):
                 )
                 for i in range(offset, min(offset + 1000, size))
             ], batch_size=1000)
+        Employee.objects.filter(personnel_number="LOAD-00000000").update(
+            full_name="Контрольный Иван Иванович",
+        )
         with connection.cursor() as cursor:
             cursor.execute("ANALYZE public.workwear_employee")
         self.assertEqual(Employee.objects.count(), size)
+
+        name_result = measure(
+            "массовый подбор по фамилии и инициалам",
+            lambda: resolve_many(
+                lines=["Контрольный И.И."],
+                organization_id=organization.pk, latest=snapshot, already=set(),
+            ),
+            table="workwear_employee", employees=size, input_count=1,
+            max_plan_rows=1, forbid_sort=True,
+        )
+        self.assertEqual([entry["status"] for entry in name_result], ["matched"])
+        self.assertEqual(name_result[0]["candidates"][0]["full_name"], "Контрольный Иван Иванович")
 
         for count in (1, 100):
             lines = [f"LOAD-{i * 2:08d}" for i in range(count)]
