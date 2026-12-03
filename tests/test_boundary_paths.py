@@ -10,12 +10,12 @@ from django.test.utils import CaptureQueriesContext
 
 from workwear import services
 from workwear.eligibility import require_current
-from workwear.employee_lookup import resolve_many
+from workwear.employee_lookup import employee_data, resolve_many
 from workwear.models import Employee, WorkwearItem
 from workwear.repeats import scan_repeats
 from workwear.sync import save_draft
 
-from .factories import make_employees, make_import, make_items, make_user
+from .factories import make_employees, make_import, make_items, make_organization, make_user
 
 
 class BoundaryPathsTests(TestCase):
@@ -57,6 +57,42 @@ class BoundaryPathsTests(TestCase):
         self.assertEqual(results[1]["candidates"][0]["id"], self.people[0].pk)
         self.assertEqual(results[2]["candidates"], [])
         self.assertEqual(stale.last_seen_import_id, older.pk)
+
+    def test_resolve_keeps_normalization_order_limit_and_status(self):
+        people = Employee.objects.bulk_create([
+            Employee(
+                employee_guid=uuid4(), personnel_number=f"LOAD-{index:05d}",
+                full_name="Семён  Тестовый" if index % 2 else "Семен Тестовый",
+                organization=self.organization, last_seen_import=self.import_record,
+                position_name="Должность", department_name="Подразделение",
+            )
+            for index in range(12)
+        ])
+        ordered = list(Employee.objects.filter(pk__in=[p.pk for p in people]).select_related("organization"))
+        other = make_organization("Другая организация")
+        Employee.objects.create(
+            employee_guid=uuid4(), personnel_number="ZZ-00999",
+            full_name="Другой сотрудник", organization=other,
+            last_seen_import=self.import_record,
+        )
+        chosen = people[0]
+        results = resolve_many(
+            lines=["  СЕМЕН ТЕСТОВЫЙ ", chosen.personnel_number, chosen.personnel_number,
+                   "ZZ999", "Нет совпадения"],
+            organization_id=self.organization.pk, latest=self.import_record, already=set(),
+        )
+        self.assertEqual([r["status"] for r in results],
+                         ["ambiguous", "matched", "duplicate", "other_organization", "not_found"])
+        self.assertEqual(results[0]["candidate_count"], 12)
+        self.assertEqual(results[0]["candidates"],
+                         [employee_data(p, self.import_record.pk) for p in ordered[:10]])
+        self.assertEqual(results[1]["candidates"], [employee_data(
+            Employee.objects.select_related("organization").get(pk=chosen.pk), self.import_record.pk
+        )])
+        self.assertEqual(resolve_many(
+            lines=[chosen.personnel_number], organization_id=self.organization.pk,
+            latest=self.import_record, already={chosen.pk},
+        )[0]["status"], "included")
 
     def test_history_filters_unrequested_pairs_and_handles_max_date(self):
         people, items = self.people, self.items
