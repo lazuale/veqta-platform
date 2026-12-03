@@ -1,5 +1,5 @@
 /* Ответ закрытого диалога не должен открывать его снова. История не даёт права изменять заявку. */
-import { syncModalInert } from '../../portal/ui.js';
+import { syncModalInert } from '../../portal/accessibility.js';
 
 export function installOverlays(ctx) {
     const {
