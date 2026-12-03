@@ -44,8 +44,7 @@ def resolve_many(*, lines, organization_id, latest, already):
                   if len(number) == 4 and number.isascii() and number.isdecimal()}
     # Читаем словари без создания ORM-объекта сотрудника и связанной организации.
     # Порядок модели и единый снимок SQL сохраняют порядок и состав кандидатов.
-    # Снимаем сортировку модели: для поиска она не нужна и заставляет БД сортировать весь справочник.
-    queryset = Employee.objects.order_by().values(
+    queryset = Employee.objects.values(
         "id", "full_name", "personnel_number", "organization_id",
         "last_seen_import_id", "position_name", "department_name",
         organization_name=F("organization__name"),
@@ -64,15 +63,13 @@ def resolve_many(*, lines, organization_id, latest, already):
             suffix_map[suffix].append(employee)
 
     used_ids = set()
-    ambiguous_ids = set()
-    pending = []
+    results = []
     for text, name, number in lookups:
         candidates = name_map[name] or number_map[number] or suffix_map.get(number, [])
         relevant = [x for x in candidates if x["organization_id"] == organization_id]
         current = [x for x in relevant if x["last_seen_import_id"] == latest.pk]
         if len(current) > 1:
             state = "ambiguous"
-            ambiguous_ids.update(x["id"] for x in current)
         elif len(current) == 1:
             employee_id = current[0]["id"]
             state = ("included" if employee_id in already else
@@ -84,26 +81,6 @@ def resolve_many(*, lines, organization_id, latest, already):
             state = "other_organization"
         else:
             state = "not_found"
-        pending.append({
-            "input": text,
-            "status": state,
-            "current": current,
-            "candidate_count": len(current),
-        })
-
-    # Сортируем только неоднозначные совпадения, сохраняя порядок и локаль PostgreSQL.
-    candidate_order = {}
-    if ambiguous_ids:
-        ordered_ids = Employee.objects.filter(pk__in=ambiguous_ids).order_by(
-            "full_name", "pk",
-        ).values_list("pk", flat=True)
-        candidate_order = {employee_id: index for index, employee_id in enumerate(ordered_ids)}
-
-    results = []
-    for entry in pending:
-        current = entry.pop("current")
-        if len(current) > 1:
-            current.sort(key=lambda item: candidate_order[item["id"]])
         selected = []
         for candidate in current[:10]:
             data = candidate.copy()
@@ -111,9 +88,9 @@ def resolve_many(*, lines, organization_id, latest, already):
             data["is_current"] = True
             selected.append(data)
         results.append({
-            "input": entry["input"],
-            "status": entry["status"],
+            "input": text,
+            "status": state,
             "candidates": selected,
-            "candidate_count": entry["candidate_count"],
+            "candidate_count": len(current),
         })
     return results
