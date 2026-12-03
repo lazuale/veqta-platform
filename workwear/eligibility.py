@@ -8,15 +8,6 @@ def latest_import():
     return EmployeeImport.objects.order_by("-accepted_at", "-pk").first()
 
 
-def is_current(employee, *, organization_id, latest):
-    """Сверяем сотрудника с уже выбранной выгрузкой, не перечитывая справочник."""
-    return (
-        latest is not None
-        and employee.organization_id == organization_id
-        and employee.last_seen_import_id == latest.pk
-    )
-
-
 def require_current(employee, *, organization_id, latest=None):
     # Сервис передаёт данные из своей транзакции.
     # Отсутствие выгрузки не требует повторного чтения БД.
