@@ -35,9 +35,9 @@ class DatabaseGuardsTests(TestCase):
         if constraint:
             self.assertEqual(caught.exception.__cause__.diag.constraint_name, constraint)
 
-    def sql(self, sql):
+    def sql(self, statement, params=()):
         with connection.cursor() as cursor:
-            cursor.execute(sql)
+            cursor.execute(statement, params)
 
     def close(self):
         self.req.refresh_from_db()
@@ -88,7 +88,9 @@ class DatabaseGuardsTests(TestCase):
             "ww_import_append_only",
         )
         self.rejected(
-            lambda: EmployeeImport.objects.filter(pk=record.pk).delete(),
+            lambda: self.sql(
+                "DELETE FROM workwear_employeeimport WHERE id = %s", [record.pk],
+            ),
             "ww_import_append_only",
         )
 
