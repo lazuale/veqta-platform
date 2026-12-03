@@ -1,8 +1,10 @@
 """Предупреждаем о повторной выдаче, но не запрещаем её."""
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.utils import timezone
 
 from .limits import MAX_REPEAT_PAIRS
@@ -35,18 +37,24 @@ def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
     ):
         raise ValidationError("Некорректные пары для проверки повторов")
 
-    people = {employee for employee, _ in wanted}
     items = {item for _, item in wanted}
     known_items = set(WorkwearItem.objects.filter(pk__in=items).order_by().values_list("pk", flat=True))
     if known_items != items:
         raise ValidationError("Неизвестная позиция спецодежды")
 
-    history = (
-        RequestAssignment.objects.filter(
-            request_employee__employee_id__in=people,
-            item_id__in=items,
-            request_employee__request__status=RequestStatus.CLOSED,
-        )
+    # Объединяем позиции с одинаковым набором сотрудников. Плотная матрица
+    # остаётся одним условием IN, разреженная не выбирает посторонние пары.
+    by_item = defaultdict(list)
+    for employee_id, item_id in sorted(wanted):
+        by_item[item_id].append(employee_id)
+    by_people = defaultdict(list)
+    for item_id, employee_ids in by_item.items():
+        by_people[tuple(employee_ids)].append(item_id)
+    pair_filter = Q()
+    for employee_ids, item_ids in by_people.items():
+        pair_filter |= Q(request_employee__employee_id__in=employee_ids, item_id__in=item_ids)
+    history = RequestAssignment.objects.filter(
+        pair_filter, request_employee__request__status=RequestStatus.CLOSED,
     )
     if exclude_request_id is not None:
         history = history.exclude(request_employee__request_id=exclude_request_id)
@@ -68,8 +76,6 @@ def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
     warnings = {}
     for employee_id, item_id, request_id, completed_at, validity in history.iterator(chunk_size=1000):
         key = (employee_id, item_id)
-        if key not in wanted:
-            continue
         completion_date = timezone.localtime(completed_at).date()
         elapsed = (reference - completion_date).days
         if elapsed < validity:
