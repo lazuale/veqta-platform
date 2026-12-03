@@ -10,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 
 from workwear import services
 from workwear.eligibility import require_current
-from workwear.employee_lookup import employee_data, resolve_many
+from workwear.employee_lookup import _candidate_rows, _lookup, _matching_candidates, employee_data, resolve_many
 from workwear.models import Employee, WorkwearItem
 from workwear.repeats import scan_repeats
 from workwear.sync import save_draft
@@ -119,9 +119,23 @@ class BoundaryPathsTests(TestCase):
             ),
         ])
 
+        lines = ["Тестовый", "Тестовый И.И.", "Тестовый П.П.", "Проверочный"]
+        lookups = [_lookup(line) for line in lines]
+        self.assertEqual([item["surname"] for item in lookups],
+                         ["тестовый", "тестовый", "тестовый", "проверочный"])
+        candidates = _candidate_rows(
+            lookups, organization_id=self.organization.pk, latest_id=snapshot.pk,
+        )
+        self.assertEqual(len(candidates), 3, repr(lookups))
+        self.assertEqual(
+            [len(_matching_candidates(candidates, item)) for item in lookups],
+            [2, 1, 1, 1],
+            repr(lookups),
+        )
+
         with CaptureQueriesContext(connection) as captured:
             results = resolve_many(
-                lines=["Тестовый", "Тестовый И.И.", "Тестовый П.П.", "Проверочный"],
+                lines=lines,
                 organization_id=self.organization.pk, latest=snapshot, already=set(),
             )
 
