@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Проверяем исходники на секреты, приватные ключи и адреса внутренних сетей."""
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -48,13 +49,18 @@ def inspect_svg(path, text):
     return list(dict.fromkeys(problems))
 
 
-def inspect(path, data):
-    """Не читаем исключённые файлы при проверке публикации."""
+def inspect_path(path):
     problems = []
     if path.suffix not in ALLOWED_SUFFIXES and path.name not in ALLOWED_NAMES:
         problems.append("Недопустимый тип публикуемого файла")
     if any(part in EXCLUDED for part in path.parts) or path.name.startswith(".env"):
         problems.append("В публикацию включён локальный файл")
+    return problems
+
+
+def inspect(path, data):
+    """Проверяем содержимое публикуемого текстового файла."""
+    problems = inspect_path(path)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -72,32 +78,51 @@ def inspect(path, data):
     return problems
 
 
+def inspect_index(root, *, staged=False):
+    """Проверяем именно индекс Git, включая случайно добавленные локальные файлы."""
+    selected = None
+    if staged:
+        changes = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z", "--"],
+            cwd=root,
+        )
+        selected = set(changes.split(b"\0")) - {b""}
+    entries = subprocess.check_output(["git", "ls-files", "--stage", "-z"], cwd=root)
+    for record in entries.split(b"\0"):
+        if not record:
+            continue
+        metadata, name = record.split(b"\t", 1)
+        mode, oid, stage = metadata.split()
+        path = Path(os.fsdecode(name))
+        if stage != b"0":
+            yield path, ["Неразрешённый конфликт в индексе Git"]
+            continue
+        if selected is not None and name not in selected:
+            continue
+        if mode not in (b"100644", b"100755"):
+            yield path, ["Допускаются только обычные файлы Git"]
+            continue
+        problems = inspect_path(path)
+        if problems:
+            # Запрещённый путь уже достаточен для отказа; файл не читаем.
+            yield path, problems
+            continue
+        data = subprocess.check_output(["git", "cat-file", "blob", oid.decode("ascii")], cwd=root)
+        yield path, inspect(path, data)
+
+
 def main():
-    """Проверяем индекс Git, а до первого коммита — рабочий каталог."""
+    """Проверяем весь индекс Git или только подготовленные изменения."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staged", action="store_true")
     args = parser.parse_args()
-    if args.staged:
-        result = subprocess.check_output(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], cwd=ROOT)
-        paths = [Path(name) for name in result.decode().split("\0") if name]
-        contents = [(p, subprocess.check_output(["git", "show", f":{p.as_posix()}"], cwd=ROOT)) for p in paths]
-    else:
-        contents = []
-        for path in sorted(ROOT.rglob("*")):
-            relative = path.relative_to(ROOT)
-            if any(part in EXCLUDED for part in relative.parts) or path.name.startswith(".env"):
-                continue
-            if path.is_symlink():
-                raise SystemExit(f"Символическая ссылка не допускается: {relative}")
-            if path.is_file():
-                contents.append((relative, path.read_bytes()))
-    failed = 0
-    for path, data in contents:
-        problems = inspect(path, data)
+    checked = failed = 0
+    for path, problems in inspect_index(ROOT, staged=args.staged):
+        checked += 1
         if problems:
             failed += 1
             print(f"{path}: {'; '.join(problems)}")
-    print(f"Проверено файлов: {len(contents)}; ошибок состава: {failed}")
+    print(f"Проверено файлов: {checked}; ошибок состава: {failed}")
     return bool(failed)
 
 
