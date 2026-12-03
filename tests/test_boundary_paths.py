@@ -81,14 +81,15 @@ class BoundaryPathsTests(TestCase):
             last_seen_import=snapshot,
         )
         chosen = people[0]
-        results = resolve_many(
-            lines=["  СЕМЕН ТЕСТОВЫЙ ", chosen.personnel_number, chosen.personnel_number,
-                   "ZZ999", "Нет совпадения"],
-            organization_id=self.organization.pk, latest=snapshot, already=set(),
-        )
+        with CaptureQueriesContext(connection) as captured:
+            results = resolve_many(
+                lines=["  СЕМЕН ТЕСТОВЫЙ ", chosen.personnel_number, chosen.personnel_number,
+                       "ZZ999", "Нет совпадения"],
+                organization_id=self.organization.pk, latest=snapshot, already=set(),
+            )
         self.assertEqual([r["status"] for r in results],
                          ["ambiguous", "matched", "duplicate", "other_organization", "not_found"])
-        self.assertEqual(results[0]["candidate_count"], 12)
+        self.assertEqual(results[0]["candidate_count"], 12, repr(captured.captured_queries))
         self.assertEqual(results[0]["candidates"],
                          [employee_data(p, snapshot.pk) for p in ordered[:10]])
         self.assertEqual(results[1]["candidates"], [employee_data(
