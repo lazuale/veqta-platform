@@ -220,6 +220,9 @@ export DJANGO_SETTINGS_MODULE=tests.settings
 psql -Xw -f tests/postgresql.sql
 "${python_command[@]}" manage.py test tests --keepdb --noinput --verbosity 2
 
+# Измеряем нагрузку отдельно от покрытия, чтобы не искажать время операций.
+python manage.py test tests.performance --keepdb --noinput --verbosity 2
+
 if [[ ${1:-} == --browser ]]; then
   export DB_RUNTIME_PASSWORD="$VEQTA_TEST_DEV_RUNTIME"
   options=(--browser --matrix)
