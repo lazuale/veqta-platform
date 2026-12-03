@@ -22,8 +22,14 @@ class ConfigurationTests(SimpleTestCase):
                    DJANGO_DEBUG="1", DJANGO_TRUST_PROXY="0", DJANGO_CSRF_TRUSTED_ORIGINS="")
         env.update(changes)
         code = f"from importlib import import_module; settings = import_module({module!r}); " + assertions
-        return subprocess.run([sys.executable, "-c", code], env=env,
-                              capture_output=True, timeout=10).returncode
+        command = [sys.executable]
+        if env.get("COVERAGE_FILE"):
+            command.extend([
+                "-m", "coverage", "run", "--parallel-mode", "--branch",
+                "--source=config,portal,workwear", "--omit=*/migrations/*",
+            ])
+        command.extend(["-c", code])
+        return subprocess.run(command, env=env, capture_output=True, timeout=10).returncode
 
     def test_valid_dev_configuration(self):
         self.assertEqual(self.settings_process(), 0)
