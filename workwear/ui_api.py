@@ -1,7 +1,4 @@
 """API интерфейса использует общие сервисы для записи и предупреждений. Читать заявки могут аналитики всех организаций."""
-from .eligibility import latest_import
-from .repeats import scan_repeats
-from .employee_lookup import employee_data, resolve_many
 from datetime import date
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
@@ -9,7 +6,10 @@ from django.db.models import Case, CharField, Count, F, Func, IntegerField, Q, V
 from django.utils import timezone
 
 from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
-from .api import as_request, endpoint, payload, positive_int, require_permission, respond, version, query_organization_id
+from .api import endpoint, payload, positive_int, query_organization_id, require_permission, respond, version
+from .eligibility import latest_import
+from .employee_lookup import employee_data, resolve_many
+from .repeats import scan_repeats
 from .sync import save_draft
 from .models import (
     Employee, Organization, Request, RequestEmployee,
