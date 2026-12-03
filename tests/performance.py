@@ -23,7 +23,7 @@ from .factories import make_employees, make_import, make_items, make_organizatio
 from .test_import import make_sources
 
 
-def measure(label, operation, *, table=None, **profile):
+def measure(label, operation, *, table=None, max_plan_rows=None, **profile):
     """Считаем вызовы SQL без накопления текстов запросов записи."""
     calls = 0
     selects = []
@@ -58,6 +58,10 @@ def measure(label, operation, *, table=None, **profile):
                 plan = json.loads(plan)
             info = plan[0]
             root = info["Plan"]
+            if max_plan_rows is not None:
+                assert root["Actual Rows"] * root["Actual Loops"] <= max_plan_rows, (
+                    label, root["Actual Rows"], max_plan_rows,
+                )
             plans.append({
                 "node": root["Node Type"], "rows": root["Actual Rows"],
                 "loops": root["Actual Loops"], "execution_ms": info["Execution Time"],
@@ -138,7 +142,7 @@ class PerformanceTests(TestCase):
         for label, pairs in (("плотные пары", dense), ("разреженные пары", sparse)):
             warnings = measure(label, lambda: scan_repeats(pairs=pairs),
                                table="workwear_requestassignment", requested_pairs=len(pairs),
-                               historical_assignments=9000)
+                               historical_assignments=9000, max_plan_rows=len(pairs))
             self.assertEqual(set(warnings), pairs)
             self.assertTrue(all(w.previous_request_id == req.pk for w in warnings.values()))
 
