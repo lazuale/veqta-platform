@@ -1,5 +1,7 @@
 """Проверяем, что карточка заявки возвращает один снимок при параллельной записи."""
-from django.db import connection
+from concurrent.futures import ThreadPoolExecutor
+
+from django.db import close_old_connections, connection
 from django.test import Client, TransactionTestCase, override_settings
 
 from workwear import services
@@ -28,24 +30,24 @@ class RequestDetailSnapshotTests(TransactionTestCase):
         client.force_login(actor)
         changed = False
 
+        def update_concurrently():
+            close_old_connections()
+            try:
+                save_draft(
+                    request_id=request.pk, actor=actor, expected_version=2,
+                    members=[{"employee_id": people[1].pk, "item_ids": [item.pk]}],
+                    finish=False,
+                )
+            finally:
+                close_old_connections()
+
         def update_after_detail_query(execute, sql, params, many, context):
             nonlocal changed
             result = execute(sql, params, many, context)
             if not changed and "workwear_requestemployee" in sql and "workwear_requestassignment" in sql:
                 changed = True
-                other = connection.copy()
-                try:
-                    with other.cursor() as cursor:
-                        cursor.execute(
-                            "UPDATE workwear_request SET version = version + 1 WHERE id = %s",
-                            [request.pk],
-                        )
-                        cursor.execute(
-                            "UPDATE workwear_requestemployee SET snapshot_full_name = %s WHERE request_id = %s",
-                            ["Новое ФИО", request.pk],
-                        )
-                finally:
-                    other.close()
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    executor.submit(update_concurrently).result()
             return result
 
         with connection.execute_wrapper(update_after_detail_query):
@@ -55,8 +57,9 @@ class RequestDetailSnapshotTests(TransactionTestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()["request"]
         self.assertEqual(body["version"], 2)
+        self.assertEqual(body["members"][0]["employee_id"], people[0].pk)
         self.assertEqual(body["members"][0]["full_name"], people[0].full_name)
         current = RequestEmployee.objects.get(request_id=request.pk)
         request.refresh_from_db()
         self.assertEqual(request.version, 3)
-        self.assertEqual(current.snapshot_full_name, "Новое ФИО")
+        self.assertEqual(current.employee_id, people[1].pk)
