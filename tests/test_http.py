@@ -11,8 +11,9 @@ from django.test import Client, TestCase, override_settings
 
 from workwear import services
 from workwear.api import payload, query_organization_id
+from workwear.employee_lookup import resolve_many
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
-from workwear.models import EmployeeImport, Request, WorkwearEvent
+from workwear.models import Employee, EmployeeImport, Request, WorkwearEvent
 from workwear.sync import save_draft
 
 from .factories import make_user, make_import, make_employees, make_items, make_organization
@@ -62,6 +63,19 @@ class HttpTests(TestCase):
         self.assertEqual(query_organization_id(str(organization_id)), organization_id)
         with self.assertRaisesRegex(ValidationError, "Недопустимая организация"):
             query_organization_id("9223372036854775807")
+
+    def test_bulk_lookup_orders_only_ambiguous_matches_deterministically(self):
+        employee_ids = [person.pk for person in self.people[:2]]
+        Employee.objects.filter(pk__in=employee_ids).update(full_name="Совпадающий сотрудник")
+        result = resolve_many(
+            lines=["Совпадающий сотрудник"],
+            organization_id=self.people[0].organization_id,
+            latest=EmployeeImport.objects.get(),
+            already=set(),
+        )[0]
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertEqual(result["candidate_count"], 2)
+        self.assertEqual([item["id"] for item in result["candidates"]], sorted(employee_ids))
 
     def test_search_by_partial_current_personnel_number(self):
         result = self.client.get("/workwear/api/ui/employees/", {"q": "00000", "organization_id": make_organization().pk})
