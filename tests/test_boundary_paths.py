@@ -99,6 +99,46 @@ class BoundaryPathsTests(TestCase):
             latest=snapshot, already={chosen.pk},
         )[0]["status"], "included")
 
+    def test_bulk_lookup_supports_surname_and_initials(self):
+        snapshot = make_import(employee_count=3)
+        people = Employee.objects.bulk_create([
+            Employee(
+                employee_guid=uuid4(), personnel_number="SYN-0001",
+                full_name="Тестовый Иван Иванович",
+                organization=self.organization, last_seen_import=snapshot,
+            ),
+            Employee(
+                employee_guid=uuid4(), personnel_number="SYN-0002",
+                full_name="Тестовый Пётр Петрович",
+                organization=self.organization, last_seen_import=snapshot,
+            ),
+            Employee(
+                employee_guid=uuid4(), personnel_number="SYN-0003",
+                full_name="Проверочный Павел Петрович",
+                organization=self.organization, last_seen_import=snapshot,
+            ),
+        ])
+
+        with CaptureQueriesContext(connection) as captured:
+            results = resolve_many(
+                lines=["Тестовый", "Тестовый И.И.", "Тестовый П.П.", "Проверочный"],
+                organization_id=self.organization.pk, latest=snapshot, already=set(),
+            )
+
+        self.assertEqual(
+            [result["status"] for result in results],
+            ["ambiguous", "matched", "matched", "matched"],
+        )
+        self.assertEqual(results[0]["candidate_count"], 2)
+        self.assertEqual(
+            {candidate["id"] for candidate in results[0]["candidates"]},
+            {people[0].pk, people[1].pk},
+        )
+        self.assertEqual(results[1]["candidates"][0]["id"], people[0].pk)
+        self.assertEqual(results[2]["candidates"][0]["id"], people[1].pk)
+        self.assertEqual(results[3]["candidates"][0]["id"], people[2].pk)
+        self.assertLessEqual(len(captured), 2)
+
     def test_history_filters_unrequested_pairs_and_handles_max_date(self):
         people, items = self.people, self.items
         save_draft(
