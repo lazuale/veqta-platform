@@ -34,7 +34,11 @@ def _lookup(line):
     text = str(line).strip()
     number = normalize_number(text)
     digits = re.sub(r"\D", "", number)
-    if digits:
+    is_number = bool(digits) and (
+        not re.search(r"\\s", text)
+        or not re.search(r"[A-Za-zА-Яа-яЁё]", text)
+    )
+    if is_number:
         return {
             "text": text,
             "is_number": True,
@@ -73,7 +77,8 @@ def _candidate_condition(lookups):
                 | Q(personnel_number__iexact=item["number"])
             )
             digits = item["digits"]
-            if len(digits) >= 4 or (not item["number"].isascii() and digits):
+            has_prefix = bool(re.search(r"[A-ZА-Я]", item["number"]))
+            if len(digits) >= 4 or has_prefix:
                 term |= Q(personnel_number__icontains=digits)
             if (
                 item["number"].isascii()
