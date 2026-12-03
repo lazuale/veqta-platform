@@ -26,8 +26,9 @@ class SvgSourcePolicyTests(SimpleTestCase):
             )
         }
         paths = [
-            *root.joinpath("workwear/static/workwear/js").glob("*.js"),
-            root / "portal/templates/portal/password_change.html",
+            *root.joinpath("workwear/static/workwear/js").rglob("*.js"),
+            *root.joinpath("portal/static/portal").rglob("*.js"),
+            *root.joinpath("portal/templates").rglob("*.html"),
             root / "config/base.py",
         ]
         sources = "\n".join(path.read_text(encoding="utf-8") for path in paths)
