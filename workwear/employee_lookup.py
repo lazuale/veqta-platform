@@ -91,9 +91,18 @@ def _candidate_condition(lookups):
             )
             surname = item["surname"]
             if len(surname) >= 2:
-                variants = set()
-                for value in (surname, surname.replace("е", "ё")):
-                    variants.update((value, value.title(), value.upper()))
+                normalized_variants = {surname}
+                for index, character in enumerate(surname):
+                    if character == "е":
+                        normalized_variants.update(
+                            value[:index] + "ё" + value[index + 1:]
+                            for value in tuple(normalized_variants)
+                        )
+                variants = {
+                    variant
+                    for value in normalized_variants
+                    for variant in (value, value.title(), value.upper())
+                }
                 for value in variants:
                     term |= Q(full_name__contains=value)
                 term |= Q(full_name__icontains=surname)
