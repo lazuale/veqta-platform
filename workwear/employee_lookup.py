@@ -44,7 +44,8 @@ def resolve_many(*, lines, organization_id, latest, already):
                   if len(number) == 4 and number.isascii() and number.isdecimal()}
     # Читаем словари без создания ORM-объекта сотрудника и связанной организации.
     # Порядок модели и единый снимок SQL сохраняют порядок и состав кандидатов.
-    queryset = Employee.objects.values(
+    # Снимаем сортировку модели: для поиска она не нужна и заставляет БД сортировать весь справочник.
+    queryset = Employee.objects.order_by().values(
         "id", "full_name", "personnel_number", "organization_id",
         "last_seen_import_id", "position_name", "department_name",
         organization_name=F("organization__name"),
@@ -82,7 +83,7 @@ def resolve_many(*, lines, organization_id, latest, already):
         else:
             state = "not_found"
         selected = []
-        for candidate in current[:10]:
+        for candidate in sorted(current, key=lambda item: (normalize_name(item["full_name"]), item["id"]))[:10]:
             data = candidate.copy()
             del data["last_seen_import_id"]
             data["is_current"] = True
