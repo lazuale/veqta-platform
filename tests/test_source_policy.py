@@ -34,7 +34,10 @@ class SvgSourcePolicyTests(SimpleTestCase):
         sources = "\n".join(path.read_text(encoding="utf-8") for path in paths)
         sources += icon_source
         used = set(re.findall(r"""(?:icon|iconSvg)\(\s*['"]([^'"]+)['"]""", sources))
-        used.update(re.findall(r"""data-vq-icon=["']([^"']+)["']""", sources))
+        used.update(
+            name for name in re.findall(r"""data-vq-icon=["']([^"']+)["']""", sources)
+            if "{" not in name and "}" not in name
+        )
         used.update(re.findall(r"""['"]icon['"]\s*:\s*['"]([^'"]+)['"]""", sources))
         token_icons = re.search(r"""for \(const name of \[(.*?)\]\)""", icon_source, re.S)
         self.assertIsNotNone(token_icons)
