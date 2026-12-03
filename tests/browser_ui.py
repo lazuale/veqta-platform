@@ -125,10 +125,11 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
                 assert caption.inner_text().count("Справочник 1С") == 1
                 arrows = page.evaluate(r"""() => {
                     const readSvg = image => {
-                        const url = image.match(/^url\\(["']?(data:image\\/svg\\+xml,[^"']+)["']?\\)$/);
-                        if (!url) return null;
+                        const prefix = 'url("data:image/svg+xml,';
+                        if (!image.startsWith(prefix) || !image.endsWith('")')) return null;
+                        const encoded = image.slice(prefix.length, -2);
                         const svg = new DOMParser().parseFromString(
-                            decodeURIComponent(url[1].slice('data:image/svg+xml,'.length)),
+                            decodeURIComponent(encoded),
                             'image/svg+xml'
                         ).documentElement;
                         if (svg.localName !== 'svg') return null;
