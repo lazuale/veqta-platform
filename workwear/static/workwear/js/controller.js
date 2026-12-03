@@ -1,5 +1,5 @@
 /* События делегируем контейнеру, чтобы не менять обработчики при замене строк. В матрице оставляем один активный tabindex. */
-import { cycleFocus } from '../../portal/ui.js';
+import { cycleFocus } from '../../portal/accessibility.js';
 
 export function installController(ctx) {
     const {
