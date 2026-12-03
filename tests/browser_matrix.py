@@ -968,6 +968,9 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
                     "batch_seconds":round(batch,3),"batch_employees":min(size,100),"save_seconds":round(saving,3),"requests":len(requests)-before,"api_requests":len([r for r in requests[before:] if "/workwear/api/" in r["url"]]),"dom_cells":min(100,size)*30,"dom_elements":page.locator("#veq-app *").count(),"server_sql_queries":sum(sql_samples[before_sql:]),
                     "request_counts":dict(Counter(r["method"]+" "+urlsplit(r["url"]).path for r in requests[before:]))})
                 print(f"Нагрузка матрицы: {size} × 30 — " + str({k:v for k,v in measurements[-1].items() if k!='request_counts'}),flush=True)
+                print("Запросы матрицы: " + json.dumps(
+                    measurements[-1]["request_counts"], ensure_ascii=False, sort_keys=True,
+                ), flush=True)
             (artifacts/'matrix-performance.json').write_text(json.dumps(measurements,ensure_ascii=False,indent=2))
             return {"measurements":measurements}
 
