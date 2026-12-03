@@ -3,10 +3,10 @@ import os
 import secrets
 import subprocess
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
-from config.database import require_target
+from config.database import require_target, revoke_relation_grants
 from workwear.ingest_lock import lock_for_acceptance, lock_for_membership
 
 
@@ -186,6 +186,27 @@ class RuntimeGuardTests(SimpleTestCase):
             database.vendor = "sqlite"
             with self.assertRaisesRegex(RuntimeError, "PostgreSQL"):
                 lock_for_acceptance()
+
+    def test_relation_grant_revocation_requires_owned_object(self):
+        cursor = Mock()
+        cursor.fetchone.return_value = None
+        with self.assertRaisesRegex(CommandError, "отсутствует"):
+            revoke_relation_grants(cursor, "missing_table")
+
+        cursor.reset_mock()
+        cursor.fetchone.return_value = (False, [])
+        with self.assertRaisesRegex(CommandError, "не принадлежит"):
+            revoke_relation_grants(cursor, "foreign_table")
+
+        cursor.reset_mock()
+        cursor.fetchone.return_value = (True, [])
+        revoke_relation_grants(cursor, "owned_table")
+        cursor.execute.assert_called_once()
+
+        cursor.reset_mock()
+        cursor.fetchone.return_value = (True, ["svc_excel", None])
+        revoke_relation_grants(cursor, "owned_table")
+        self.assertEqual(cursor.execute.call_count, 2)
 
     def test_connection_closes_on_unexpected_identity(self):
         from config.database import check_connection
