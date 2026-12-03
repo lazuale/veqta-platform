@@ -26,7 +26,12 @@ class HttpTests(TestCase):
     def setUp(self):
         self.actor = make_user()
         self.client.force_login(self.actor)
-        self.people = make_employees(make_import())
+        snapshot = make_import(employee_count=3)
+        self.people = make_employees(snapshot, count=2)
+        self.foreign_person = make_employees(
+            snapshot, count=1,
+            organization=make_organization("Другая тестовая организация"),
+        )[0]
         self.items = make_items()
 
     def test_portal_and_workwear_pages(self):
@@ -180,8 +185,7 @@ class HttpTests(TestCase):
 
     def test_resolve_bulk_add_uses_single_sync_contract(self):
         organization = self.people[0].organization
-        foreign_org = make_organization("Другая тестовая организация")
-        foreign = make_employees(self.people[0].last_seen_import, count=1, organization=foreign_org)[0]
+        foreign = self.foreign_person
         foreign.full_name = "Чужой сотрудник"
         foreign.save(update_fields=["full_name"])
         request = services.create_request(organization_id=organization.pk, actor=self.actor)
@@ -438,8 +442,7 @@ class HttpTests(TestCase):
         org = self.people[0].organization
         req = services.create_request(organization_id=org.pk, actor=self.actor)
         path = f"/workwear/api/ui/requests/{req.pk}/repeat-scan/"
-        other = make_employees(self.people[0].last_seen_import, count=1,
-                               organization=make_organization("Чужая организация"))[0]
+        other = self.foreign_person
         for pairs in (
             [{"employee_id": other.pk, "item_id": self.items[0].pk}],
             [{"employee_id": self.people[0].pk}],
