@@ -220,6 +220,11 @@ export DJANGO_SETTINGS_MODULE=tests.settings
 psql -Xw -f tests/postgresql.sql
 "${python_command[@]}" manage.py test tests --keepdb --noinput --verbosity 2
 
+# Добавляем измерения дочерних процессов, в которых проверяются настройки и точки входа.
+if [[ -n "${COVERAGE_FILE:-}" ]]; then
+  python -m coverage combine
+fi
+
 # Измеряем нагрузку отдельно от покрытия, чтобы не искажать время операций.
 python manage.py test tests.performance --keepdb --noinput --verbosity 2
 
