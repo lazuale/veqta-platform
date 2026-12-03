@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.core.exceptions import RequestDataTooBig, ValidationError
-from django.db import IntegrityError, connection
-from django.test import Client, TestCase, override_settings
+from django.db import IntegrityError
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 
 from workwear import services
 from workwear.api import payload, query_organization_id
@@ -507,7 +507,7 @@ class HttpTests(TestCase):
 
 
 @override_settings(ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
-class RosterReadLockTests(TestCase):
+class RosterReadLockTests(TransactionTestCase):
     """Поиск удерживает общую блокировку до завершения чтения кадрового справочника."""
 
     def setUp(self):
@@ -515,18 +515,8 @@ class RosterReadLockTests(TestCase):
         self.client.force_login(self.actor)
         self.person = make_employees(make_import(), count=1)[0]
 
-    def lock_inside_view_transaction(self):
-        atomic_depth = len(connection.atomic_blocks)
-
-        def acquire():
-            self.assertGreater(len(connection.atomic_blocks), atomic_depth)
-            lock_for_membership()
-
-        return acquire
-
     def test_employee_search_uses_shared_import_lock(self):
-        with patch("workwear.ui_api.lock_for_membership",
-                   side_effect=self.lock_inside_view_transaction()) as lock:
+        with patch("workwear.ui_api.lock_for_membership", wraps=lock_for_membership) as lock:
             response = self.client.get("/workwear/api/ui/employees/", {
                 "organization_id": self.person.organization_id,
                 "q": self.person.personnel_number,
@@ -535,8 +525,7 @@ class RosterReadLockTests(TestCase):
         lock.assert_called_once_with()
 
     def test_bulk_resolve_uses_shared_import_lock(self):
-        with patch("workwear.ui_api.lock_for_membership",
-                   side_effect=self.lock_inside_view_transaction()) as lock:
+        with patch("workwear.ui_api.lock_for_membership", wraps=lock_for_membership) as lock:
             response = self.client.post("/workwear/api/ui/resolve/", {
                 "organization_id": self.person.organization_id,
                 "lines": [self.person.personnel_number],

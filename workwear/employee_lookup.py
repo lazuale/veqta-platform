@@ -62,13 +62,18 @@ def resolve_many(*, lines, organization_id, latest, already):
         if suffix in suffix_map:
             suffix_map[suffix].append(employee)
 
-    used_ids = set()
-    ambiguous_ids = set()
-    pending = []
-    for text, name, number in lookups:
+    def matching_employees(name, number):
         candidates = name_map[name] or number_map[number] or suffix_map.get(number, [])
         relevant = [x for x in candidates if x["organization_id"] == organization_id]
         current = [x for x in relevant if x["last_seen_import_id"] == latest.pk]
+        return candidates, relevant, current
+
+    used_ids = set()
+    ambiguous_ids = set()
+    states = []
+    candidate_counts = []
+    for _, name, number in lookups:
+        candidates, relevant, current = matching_employees(name, number)
         if len(current) > 1:
             state = "ambiguous"
             ambiguous_ids.update(x["id"] for x in current)
@@ -83,12 +88,8 @@ def resolve_many(*, lines, organization_id, latest, already):
             state = "other_organization"
         else:
             state = "not_found"
-        pending.append({
-            "input": text,
-            "status": state,
-            "current": current,
-            "candidate_count": len(current),
-        })
+        states.append(state)
+        candidate_counts.append(len(current))
 
     # Сохраняем локаль PostgreSQL, сортируя только неоднозначные совпадения.
     candidate_order = {}
@@ -99,8 +100,10 @@ def resolve_many(*, lines, organization_id, latest, already):
         candidate_order = {employee_id: index for index, employee_id in enumerate(ordered_ids)}
 
     results = []
-    for entry in pending:
-        current = entry.pop("current")
+    for (text, name, number), state, candidate_count in zip(
+        lookups, states, candidate_counts,
+    ):
+        _, _, current = matching_employees(name, number)
         if len(current) > 1:
             current.sort(key=lambda item: candidate_order[item["id"]])
         selected = []
@@ -110,9 +113,9 @@ def resolve_many(*, lines, organization_id, latest, already):
             data["is_current"] = True
             selected.append(data)
         results.append({
-            "input": entry["input"],
-            "status": entry["status"],
+            "input": text,
+            "status": state,
             "candidates": selected,
-            "candidate_count": entry["candidate_count"],
+            "candidate_count": candidate_count,
         })
     return results
