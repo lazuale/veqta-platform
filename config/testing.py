@@ -1,4 +1,6 @@
 """Браузерные тесты запускаем только с настройками DEV."""
+from django.core.exceptions import ImproperlyConfigured
+
 from .settings import *
 
 if VEQTA_ENV != "dev":
