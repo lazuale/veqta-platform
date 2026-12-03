@@ -123,10 +123,20 @@ class BoundaryPathsTests(TestCase):
         lookups = [_lookup(line) for line in lines]
         self.assertEqual([item["surname"] for item in lookups],
                          ["тестовый", "тестовый", "тестовый", "проверочный"])
-        candidates = _candidate_rows(
-            lookups, organization_id=self.organization.pk, latest_id=snapshot.pk,
+        direct_count = Employee.objects.filter(
+            organization_id=self.organization.pk,
+            last_seen_import_id=snapshot.pk,
+            full_name__icontains="тестовый",
+        ).count()
+        self.assertEqual(direct_count, 2)
+        with CaptureQueriesContext(connection) as candidate_queries:
+            candidates = _candidate_rows(
+                lookups, organization_id=self.organization.pk, latest_id=snapshot.pk,
+            )
+        self.assertEqual(
+            len(candidates), 3,
+            f"{lookups!r}\n{candidate_queries.captured_queries!r}",
         )
-        self.assertEqual(len(candidates), 3, repr(lookups))
         self.assertEqual(
             [len(_matching_candidates(candidates, item)) for item in lookups],
             [2, 1, 1, 1],
