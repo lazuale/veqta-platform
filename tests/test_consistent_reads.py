@@ -1,8 +1,6 @@
 """Проверяем, что карточка заявки возвращает один снимок при параллельной записи."""
-from concurrent.futures import ThreadPoolExecutor
-
-from django.db import close_old_connections, connection
-from django.test import Client, TransactionTestCase, override_settings
+from django.db import connection
+from django.test import Client, TestCase, override_settings
 
 from workwear import services
 from workwear.models import RequestEmployee
@@ -12,7 +10,7 @@ from .factories import make_employees, make_import, make_items, make_user
 
 
 @override_settings(ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
-class RequestDetailSnapshotTests(TransactionTestCase):
+class RequestDetailSnapshotTests(TestCase):
     def test_detail_does_not_mix_header_and_members_from_different_versions(self):
         actor = make_user()
         snapshot = make_import(employee_count=2)
@@ -29,31 +27,27 @@ class RequestDetailSnapshotTests(TransactionTestCase):
         client = Client()
         client.force_login(actor)
         changed = False
+        detail_sql = ""
 
-        def update_concurrently():
-            close_old_connections()
-            try:
+        def update_after_detail_query(execute, sql, params, many, context):
+            nonlocal changed, detail_sql
+            result = execute(sql, params, many, context)
+            if not changed and '"workwear_request"' in sql:
+                changed = True
+                detail_sql = sql
                 save_draft(
                     request_id=request.pk, actor=actor, expected_version=2,
                     members=[{"employee_id": people[1].pk, "item_ids": [item.pk]}],
                     finish=False,
                 )
-            finally:
-                close_old_connections()
-
-        def update_after_detail_query(execute, sql, params, many, context):
-            nonlocal changed
-            result = execute(sql, params, many, context)
-            if not changed and "workwear_requestemployee" in sql and "workwear_requestassignment" in sql:
-                changed = True
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    executor.submit(update_concurrently).result()
             return result
 
         with connection.execute_wrapper(update_after_detail_query):
             response = client.get(f"/workwear/api/requests/{request.pk}/")
 
         self.assertTrue(changed, "Карточка должна загружаться одним запросом с составом")
+        self.assertIn("workwear_requestemployee", detail_sql)
+        self.assertIn("workwear_requestassignment", detail_sql)
         self.assertEqual(response.status_code, 200)
         body = response.json()["request"]
         self.assertEqual(body["version"], 2)

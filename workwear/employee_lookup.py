@@ -2,9 +2,11 @@
 import re
 
 from django.db.models import CharField, F, Func, Q, Value
-from django.db.models.functions import Lower
-
 from .models import Employee
+
+
+_SEARCH_TRANSLATION_FROM = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯABCDEFGHIJKLMNOPQRSTUVWXYZё–—"
+_SEARCH_TRANSLATION_TO = "абвгдеежзийклмнопрстуфхцчшщъыьэюяabcdefghijklmnopqrstuvwxyzе--"
 
 
 def employee_data(employee, latest_id=None):
@@ -109,9 +111,9 @@ def _candidate_rows(
     if any(not item["is_number"] for item in lookups):
         queryset = queryset.annotate(
             _normalized_full_name=Func(
-                Lower("full_name"),
-                Value("ё–—"),
-                Value("е--"),
+                F("full_name"),
+                Value(_SEARCH_TRANSLATION_FROM),
+                Value(_SEARCH_TRANSLATION_TO),
                 function="translate",
                 output_field=CharField(),
             )
