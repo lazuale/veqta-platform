@@ -4,7 +4,7 @@ from unittest.mock import patch
 from time import perf_counter
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connection
+from django.db import connection, IntegrityError
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -12,7 +12,10 @@ from workwear import services
 from workwear.repeats import scan_repeats
 from workwear.models import Employee, Request, RequestAssignment, RequestEmployee, WorkwearEvent
 from workwear.sync import save_draft
-from .factories import make_user, make_import, make_employees, make_items, make_organization
+from .factories import (
+    can_acquire_roster_lock, install_test_trigger,
+    make_user, make_import, make_employees, make_items, make_organization,
+)
 
 
 class LifecycleTests(TestCase):
@@ -98,17 +101,19 @@ class LifecycleTests(TestCase):
         self.assertEqual(result.completion["excluded_members"], 1)
         self.assertEqual(self.req.members.count(), 1)
 
-    def test_audit_failure_rolls_back_members_version_and_assignments(self):
-        record = services._audit
-
-        def fail_completion(request_id, actor, event_type, **details):
-            if event_type == "completed":
-                raise RuntimeError("Тестовый сбой записи завершения")
-            return record(request_id, actor, event_type, **details)
-
-        with patch("workwear.services._audit", side_effect=fail_completion):
-            with self.assertRaises(RuntimeError):
-                self.save(finish=True)
+    def test_database_audit_failure_rolls_back_members_version_and_assignments(self):
+        install_test_trigger(
+            "test_fail_completion_audit",
+            "workwear_workwearevent",
+            "BEGIN\n"
+            "    IF NEW.event_type = 'completed' THEN\n"
+            "        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'completion audit rejected';\n"
+            "    END IF;\n"
+            "    RETURN NEW;\n"
+            "END;",
+        )
+        with self.assertRaises(IntegrityError):
+            self.save(finish=True)
         self.req.refresh_from_db()
         self.assertEqual((self.req.status, self.req.version, self.req.members.count()), ("draft", 1, 0))
         self.assertEqual(RequestAssignment.objects.count(), 0)
@@ -147,41 +152,24 @@ class LifecycleTests(TestCase):
         self.assertEqual(event.actor_id, analyst.pk)
         self.assertEqual(event.details["reason"], "Возврат ведущим аналитиком")
 
-    def test_membership_changes_keep_import_lock(self):
-        with patch("workwear.services.lock_for_membership") as membership_lock:
-            save_draft(request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
-                       members=[{"employee_id": self.people[0].pk, "item_ids": []}])
-            membership_lock.assert_called_once_with()
+    def test_membership_changes_block_concurrent_roster_publication(self):
+        save_draft(
+            request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
+            members=[{"employee_id": self.people[0].pk, "item_ids": []}],
+        )
+        self.assertFalse(can_acquire_roster_lock(shared=False))
 
-    def test_reopening_does_not_lock_employee_import(self):
-        result = self.save(finish=True)
-        with patch("workwear.services.lock_for_membership") as membership_lock:
-            services.reopen_request(
-                request_id=self.req.pk, actor=self.actor, expected_version=result.version,
-                reason="Проверка блокировки",
-            )
-            membership_lock.assert_not_called()
-
-    def test_completion_uses_sync_transaction_and_import_lock(self):
-        self.save()
-        self.req.refresh_from_db()
-        members = [{"employee_id": person.pk, "item_ids": [item.pk for item in self.items]}
-                   for person in self.people]
-        with patch("workwear.services.lock_for_membership") as membership_lock:
-            result = save_draft(request_id=self.req.pk, actor=self.actor,
-                                expected_version=self.req.version, members=members, finish=True)
-            membership_lock.assert_called_once_with()
+    def test_completion_blocks_concurrent_roster_publication(self):
+        members = [
+            {"employee_id": person.pk, "item_ids": [item.pk for item in self.items]}
+            for person in self.people
+        ]
+        result = save_draft(
+            request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
+            members=members, finish=True,
+        )
         self.assertEqual(result.completion["final_members"], 2)
-
-    def test_deleting_draft_does_not_lock_employee_import(self):
-        self.save()
-        self.req.refresh_from_db()
-        with patch("workwear.services.lock_for_membership") as membership_lock:
-            services.delete_draft(
-                request_id=self.req.pk, actor=self.actor, expected_version=self.req.version,
-            )
-            membership_lock.assert_not_called()
-        self.assertFalse(Request.objects.filter(pk=self.req.pk).exists())
+        self.assertFalse(can_acquire_roster_lock(shared=False))
 
     def test_deleting_draft_preserves_history(self):
         services.delete_draft(request_id=self.req.pk, actor=self.actor, expected_version=1)

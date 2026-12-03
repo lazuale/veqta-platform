@@ -10,7 +10,7 @@ import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 from django.core.exceptions import ValidationError
-from django.db import connection, IntegrityError
+from django.db import connection
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
@@ -18,7 +18,8 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from workwear.importers.directories_1c import parse, ImportRejected
 from workwear.importers.acceptance import accept, review
-from workwear.models import Employee, EmployeeImport
+from workwear.models import Employee, EmployeeImport, Organization
+from .factories import can_acquire_roster_lock, install_test_trigger
 
 
 def make_sources(directory, *, people=None,
@@ -58,6 +59,10 @@ class ImportTests(TestCase):
         self.assertEqual((result.created, result.current), (1, 1))
         self.assertEqual(Employee.objects.get().personnel_number, "TEST-00001")
         self.assertEqual(EmployeeImport.objects.get().source_export_date, self.date)
+
+    def test_acceptance_blocks_concurrent_membership_changes(self):
+        self.publish()
+        self.assertFalse(can_acquire_roster_lock(shared=True))
 
     def test_large_import_uses_bounded_guid_queries(self):
         people = [
@@ -428,27 +433,35 @@ class ImportTests(TestCase):
             self.publish(batch, previous=latest.import_id)
         self.assertEqual(EmployeeImport.objects.count(), 2)
 
-    def test_import_cli_converts_validation_and_integrity_errors(self):
+    def test_import_cli_reports_real_validation_and_database_errors(self):
         archive = self.path / "source.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             for name in ("Employees.csv", "Positions.csv", "Units.csv"):
                 tar.add(self.path / name, arcname=name)
-        batch = parse(self.path)
         arguments = {
             "environment": "dev", "database_name": "veqta_dev",
             "source_export_date": self.date.isoformat(), "apply": True,
-            "expected_employee_count": 1, "expected_previous_import_id": 0,
+            "expected_employee_count": 2, "expected_previous_import_id": 0,
         }
-        with patch("workwear.management.commands.workwear_import_1c.require_target"), \
-             patch("workwear.management.commands.workwear_import_1c.parse", return_value=batch), \
-             patch("workwear.management.commands.workwear_import_1c.accept") as publish:
-            publish.side_effect = ValidationError("Проверка пакета")
-            with self.assertRaisesRegex(CommandError, "Проверка пакета"):
+        with patch("workwear.management.commands.workwear_import_1c.require_target"):
+            with self.assertRaisesRegex(CommandError, "Не подтверждено точное количество сотрудников"):
                 call_command("workwear_import_1c", str(archive), **arguments)
-            publish.side_effect = IntegrityError("Ошибка ограничения")
-            with self.assertRaisesRegex(CommandError, "Публикация полностью отменена"):
+            self.assertEqual(EmployeeImport.objects.count(), 0)
+
+            install_test_trigger(
+                "test_fail_import_snapshot_insert",
+                "workwear_employeeimport",
+                "BEGIN\n"
+                "    RAISE EXCEPTION USING ERRCODE = '23505', MESSAGE = 'duplicate import';\n"
+                "END;",
+            )
+            arguments["expected_employee_count"] = 1
+            with self.assertRaisesRegex(CommandError, "Публикация полностью отменена ограничением БД"):
                 call_command("workwear_import_1c", str(archive), **arguments)
+
         self.assertEqual(EmployeeImport.objects.count(), 0)
+        self.assertEqual(Employee.objects.count(), 0)
+        self.assertEqual(Organization.objects.count(), 0)
 
     def test_parser_rejects_oversized_organization_name_and_missing_position(self):
         source = self.path / "Units.csv"
@@ -478,12 +491,16 @@ class ImportTests(TestCase):
 
     def test_count_discrepancy_aborts_the_entire_import(self):
         batch = parse(self.path)
-        with patch("workwear.importers.acceptance.Employee.objects.filter") as filtered:
-            filtered.return_value.count.return_value = 0
-            with self.assertRaisesRegex(ValidationError, "Количество сотрудников"):
-                self.publish(batch)
+        install_test_trigger(
+            "test_skip_employee_insert",
+            "workwear_employee",
+            "BEGIN RETURN NULL; END;",
+        )
+        with self.assertRaisesRegex(ValidationError, "Количество сотрудников"):
+            self.publish(batch)
         self.assertEqual(EmployeeImport.objects.count(), 0)
         self.assertEqual(Employee.objects.count(), 0)
+        self.assertEqual(Organization.objects.count(), 0)
 
     def test_empty_position_name_is_rejected(self):
         source = self.path / "Positions.csv"

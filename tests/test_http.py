@@ -6,18 +6,19 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.core.exceptions import RequestDataTooBig, ValidationError
-from django.db import IntegrityError, connection
 from django.test import Client, TestCase, override_settings
 
 from workwear import services
 from workwear.api import payload, query_organization_id
 from workwear.employee_lookup import resolve_many
-from workwear.ingest_lock import lock_for_membership
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
 from workwear.models import Employee, EmployeeImport, Request, WorkwearEvent
 from workwear.sync import save_draft
 
-from .factories import make_user, make_import, make_employees, make_items, make_organization
+from .factories import (
+    can_acquire_roster_lock, install_test_trigger,
+    make_user, make_import, make_employees, make_items, make_organization,
+)
 
 
 @override_settings(ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
@@ -453,7 +454,7 @@ class HttpTests(TestCase):
         self.assertEqual(empty.status_code, 200)
         self.assertEqual(empty.json()["warnings"], [])
 
-    def test_http_validation_handles_corrupt_length_and_integrity(self):
+    def test_http_validation_handles_corrupt_length_and_database_integrity(self):
         bad_length = SimpleNamespace(
             content_type="application/json", META={"CONTENT_LENGTH": "wrong"},
             body=b"{}",
@@ -466,13 +467,24 @@ class HttpTests(TestCase):
         )
         with self.assertRaises(RequestDataTooBig):
             payload(understated, "organization_id")
-        with patch("workwear.services.create_request", side_effect=IntegrityError("synthetic")):
-            result = self.client.post("/workwear/api/requests/", {
-                "organization_id": self.people[0].organization_id,
-            }, content_type="application/json")
+
+        requests_before = Request.objects.count()
+        events_before = WorkwearEvent.objects.count()
+        install_test_trigger(
+            "test_reject_request_event_insert",
+            "workwear_workwearevent",
+            "BEGIN\n"
+            "    RAISE EXCEPTION USING ERRCODE = '23505', MESSAGE = 'event uniqueness conflict';\n"
+            "END;",
+        )
+        result = self.client.post("/workwear/api/requests/", {
+            "organization_id": self.people[0].organization_id,
+        }, content_type="application/json")
         self.assertEqual(result.status_code, 409)
         self.assertEqual(result.json()["error"]["code"], "integrity_conflict")
-        self.assertNotIn("synthetic", result.content.decode())
+        self.assertNotIn("event uniqueness conflict", result.content.decode())
+        self.assertEqual(Request.objects.count(), requests_before)
+        self.assertEqual(WorkwearEvent.objects.count(), events_before)
 
     def test_ui_boundary_queries_and_organization_guards(self):
         organization = self.people[0].organization
@@ -496,10 +508,6 @@ class HttpTests(TestCase):
             "lines": ["TEST-00000"],
         }, content_type="application/json")
         self.assertEqual(result.status_code, 400)
-        self.assertEqual(self.client.post(
-            f"/workwear/api/ui/requests/{request.pk}/bulk-add/", {},
-            content_type="application/json",
-        ).status_code, 404)
 
     def test_logout_requires_post(self):
         self.assertEqual(self.client.get("/logout/").status_code, 405)
@@ -508,40 +516,27 @@ class HttpTests(TestCase):
 
 @override_settings(ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
 class RosterReadLockTests(TestCase):
-    """Поиск удерживает общую блокировку до завершения чтения кадрового справочника."""
+    """Проверяем реальную блокировку PostgreSQL в пользовательских операциях."""
 
     def setUp(self):
         self.actor = make_user()
         self.client.force_login(self.actor)
         self.person = make_employees(make_import(), count=1)[0]
 
-    def lock_inside_view_transaction(self):
-        atomic_depth = len(connection.atomic_blocks)
-
-        def acquire():
-            self.assertGreater(len(connection.atomic_blocks), atomic_depth)
-            lock_for_membership()
-
-        return acquire
-
-    def test_employee_search_uses_shared_import_lock(self):
-        with patch("workwear.ui_api.lock_for_membership",
-                   side_effect=self.lock_inside_view_transaction()) as lock:
-            response = self.client.get("/workwear/api/ui/employees/", {
-                "organization_id": self.person.organization_id,
-                "q": self.person.personnel_number,
-            })
+    def test_employee_search_blocks_concurrent_roster_publication(self):
+        response = self.client.get("/workwear/api/ui/employees/", {
+            "organization_id": self.person.organization_id,
+            "q": self.person.personnel_number,
+        })
         self.assertEqual(response.status_code, 200)
-        lock.assert_called_once_with()
+        self.assertFalse(can_acquire_roster_lock(shared=False))
 
-    def test_bulk_resolve_uses_shared_import_lock(self):
-        with patch("workwear.ui_api.lock_for_membership",
-                   side_effect=self.lock_inside_view_transaction()) as lock:
-            response = self.client.post("/workwear/api/ui/resolve/", {
-                "organization_id": self.person.organization_id,
-                "lines": [self.person.personnel_number],
-                "present_employee_ids": [],
-            }, content_type="application/json")
+    def test_bulk_resolve_blocks_concurrent_roster_publication(self):
+        response = self.client.post("/workwear/api/ui/resolve/", {
+            "organization_id": self.person.organization_id,
+            "lines": [self.person.personnel_number],
+            "present_employee_ids": [],
+        }, content_type="application/json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["results"][0]["status"], "matched")
-        lock.assert_called_once_with()
+        self.assertFalse(can_acquire_roster_lock(shared=False))

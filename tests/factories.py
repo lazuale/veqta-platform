@@ -1,7 +1,8 @@
-"""Все данные тестов вымышленные."""
+"""Минимальные тестовые записи для выполнения настоящих операций Django и PostgreSQL."""
 import secrets
 from uuid import uuid4
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.utils import timezone
 from workwear.models import Employee, EmployeeImport, Organization, WorkwearItem
 
@@ -48,3 +49,48 @@ def make_items(count=2):
                      category="Тестовая категория", validity_days=365 if i % 2 == 0 else 730,
                      sort_order=i) for i in range(count)
     ])
+
+
+
+def install_test_trigger(name, table, body):
+    """Добавляет триггер PostgreSQL в транзакцию текущего теста."""
+    from psycopg import sql
+
+    with connection.cursor() as cursor:
+        cursor.execute(sql.SQL(
+            "CREATE FUNCTION {}() RETURNS trigger LANGUAGE plpgsql AS {}"
+        ).format(sql.Identifier("public", name), sql.Literal(body)))
+        cursor.execute(sql.SQL(
+            "CREATE TRIGGER {} BEFORE INSERT ON {} "
+            "FOR EACH ROW EXECUTE FUNCTION {}()"
+        ).format(
+            sql.Identifier(name),
+            sql.Identifier("public", table),
+            sql.Identifier("public", name),
+        ))
+
+
+def can_acquire_roster_lock(*, shared):
+    """Проверяет конфликт блокировки справочника из отдельного сеанса PostgreSQL."""
+    from psycopg import connect
+    from workwear.ingest_lock import _NAMESPACE, _SNAPSHOT
+
+    function = (
+        "pg_try_advisory_xact_lock_shared"
+        if shared else "pg_try_advisory_xact_lock"
+    )
+    database = connection.settings_dict
+    parameters = {
+        "dbname": database["NAME"],
+        "user": database["USER"],
+        "password": database["PASSWORD"],
+        "host": database["HOST"],
+        "port": database["PORT"],
+        "connect_timeout": 5,
+        "autocommit": True,
+        **database.get("OPTIONS", {}),
+    }
+    with connect(**parameters) as contender:
+        return contender.execute(
+            f"SELECT {function}(%s, %s)", (_NAMESPACE, _SNAPSHOT),
+        ).fetchone()[0]
