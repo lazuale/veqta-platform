@@ -21,8 +21,11 @@ from .factories import (
 class LifecycleTests(TestCase):
     def setUp(self):
         self.actor = make_user()
-        self.snapshot = make_import()
-        self.people = make_employees(self.snapshot)
+        self.snapshot = make_import(employee_count=3)
+        self.people = make_employees(self.snapshot, count=2)
+        self.other_person = make_employees(
+            self.snapshot, 1, make_organization("Тестовая организация Б"),
+        )[0]
         self.items = make_items()
         self.req = services.create_request(organization_id=make_organization().pk, actor=self.actor)
 
@@ -45,17 +48,17 @@ class LifecycleTests(TestCase):
             services.create_request(organization_id=999999, actor=self.actor)
 
     def test_wrong_organization_rolls_back_whole_batch(self):
-        other = make_employees(self.snapshot, 1, make_organization("Тестовая организация Б"))[0]
         with self.assertRaises(ValidationError):
             save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1, members=[
                 {"employee_id": self.people[0].pk, "item_ids": []},
-                {"employee_id": other.pk, "item_ids": []},
+                {"employee_id": self.other_person.pk, "item_ids": []},
             ])
         self.assertEqual(self.req.members.count(), 0)
         self.assertEqual(WorkwearEvent.objects.count(), 1)
 
     def test_outdated_employee_rejected(self):
-        make_import()
+        latest = make_import(employee_count=1)
+        make_employees(latest, count=1, organization=self.people[0].organization)
         with self.assertRaises(ValidationError):
             save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
                        members=[{"employee_id": self.people[0].pk, "item_ids": []}])
@@ -225,7 +228,7 @@ class LifecycleTests(TestCase):
 class ScaleTests(TestCase):
     """Проверяем предельный набор из 30 вымышленных позиций."""
     def test_thousand_employees_thirty_thousand_assignments(self):
-        actor, snapshot = make_user(), make_import()
+        actor, snapshot = make_user(), make_import(employee_count=1000)
         people, items = make_employees(snapshot, 1000), make_items(30)
         req = services.create_request(organization_id=make_organization().pk, actor=actor)
         members = [{"employee_id": e.pk, "item_ids": [i.pk for i in items]} for e in people]

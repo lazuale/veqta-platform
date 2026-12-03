@@ -1,5 +1,5 @@
 """Проверяем реальные граничные случаи поиска, повторов и изменения заявок."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 from unittest.mock import patch
 
@@ -40,7 +40,11 @@ class BoundaryPathsTests(TestCase):
         Employee.objects.filter(pk__in=[person.pk for person in self.people]).update(
             full_name="Совпадающий сотрудник",
         )
-        older = make_import()
+        older = make_import(
+            employee_count=1,
+            accepted_at=self.import_record.accepted_at - timedelta(days=1),
+            source_export_date=self.import_record.source_export_date,
+        )
         stale = Employee.objects.create(
             employee_guid=uuid4(), personnel_number="OLD-1234",
             full_name="Устаревший сотрудник", organization=self.organization,
@@ -59,11 +63,12 @@ class BoundaryPathsTests(TestCase):
         self.assertEqual(stale.last_seen_import_id, older.pk)
 
     def test_resolve_keeps_normalization_order_limit_and_status(self):
+        snapshot = make_import(employee_count=13)
         people = Employee.objects.bulk_create([
             Employee(
                 employee_guid=uuid4(), personnel_number=f"LOAD-{index:05d}",
                 full_name="Семён  Тестовый" if index % 2 else "Семен Тестовый",
-                organization=self.organization, last_seen_import=self.import_record,
+                organization=self.organization, last_seen_import=snapshot,
                 position_name="Должность", department_name="Подразделение",
             )
             for index in range(12)
@@ -73,25 +78,25 @@ class BoundaryPathsTests(TestCase):
         Employee.objects.create(
             employee_guid=uuid4(), personnel_number="ZZ-00999",
             full_name="Другой сотрудник", organization=other,
-            last_seen_import=self.import_record,
+            last_seen_import=snapshot,
         )
         chosen = people[0]
         results = resolve_many(
             lines=["  СЕМЕН ТЕСТОВЫЙ ", chosen.personnel_number, chosen.personnel_number,
                    "ZZ999", "Нет совпадения"],
-            organization_id=self.organization.pk, latest=self.import_record, already=set(),
+            organization_id=self.organization.pk, latest=snapshot, already=set(),
         )
         self.assertEqual([r["status"] for r in results],
                          ["ambiguous", "matched", "duplicate", "other_organization", "not_found"])
         self.assertEqual(results[0]["candidate_count"], 12)
         self.assertEqual(results[0]["candidates"],
-                         [employee_data(p, self.import_record.pk) for p in ordered[:10]])
+                         [employee_data(p, snapshot.pk) for p in ordered[:10]])
         self.assertEqual(results[1]["candidates"], [employee_data(
-            Employee.objects.select_related("organization").get(pk=chosen.pk), self.import_record.pk
+            Employee.objects.select_related("organization").get(pk=chosen.pk), snapshot.pk
         )])
         self.assertEqual(resolve_many(
             lines=[chosen.personnel_number], organization_id=self.organization.pk,
-            latest=self.import_record, already={chosen.pk},
+            latest=snapshot, already={chosen.pk},
         )[0]["status"], "included")
 
     def test_history_filters_unrequested_pairs_and_handles_max_date(self):
@@ -122,10 +127,12 @@ class BoundaryPathsTests(TestCase):
                 scan_repeats(**options)
 
     def test_assignment_only_sync_does_not_read_employee_directory(self):
+        snapshot = make_import(employee_count=3)
+        people = make_employees(snapshot, count=3, organization=self.organization)
         initial = save_draft(
             request_id=self.request.pk, actor=self.actor, expected_version=1,
             members=[{
-                "employee_id": self.people[0].pk,
+                "employee_id": people[0].pk,
                 "item_ids": [self.items[0].pk],
             }],
         )
@@ -134,7 +141,7 @@ class BoundaryPathsTests(TestCase):
                 request_id=self.request.pk, actor=self.actor,
                 expected_version=initial.version,
                 members=[{
-                    "employee_id": self.people[0].pk,
+                    "employee_id": people[0].pk,
                     "item_ids": [self.items[0].pk, self.items[1].pk],
                 }],
             )
@@ -242,11 +249,13 @@ class BoundaryPathsTests(TestCase):
         self.assertEqual(matched[0]["status"], "matched")
 
     def test_member_count_limit_applies_to_full_composition(self):
-        first_members = [{"employee_id": person.pk, "item_ids": []} for person in self.people]
+        snapshot = make_import(employee_count=3)
+        people = make_employees(snapshot, count=3, organization=self.organization)
+        first_members = [{"employee_id": person.pk, "item_ids": []} for person in people[:2]]
         with patch("workwear.sync.MAX_REQUEST_MEMBERS", 2):
             first = save_draft(request_id=self.request.pk, actor=self.actor,
                                expected_version=1, members=first_members)
-            additional = make_employees(self.import_record, count=1, organization=self.organization)[0]
+            additional = people[2]
             with self.assertRaises(ValidationError):
                 save_draft(request_id=self.request.pk, actor=self.actor,
                            expected_version=first.version,

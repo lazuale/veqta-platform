@@ -90,7 +90,7 @@ class DirectoryTests(TestCase):
     def test_same_name_does_not_make_two_organizations_equivalent(self):
         other = Organization.objects.create(name=self.organization.name,
             external_id=str(uuid4()), requests_enabled=True)
-        outsider = make_employees(self.people[0].last_seen_import, 1, other)[0]
+        outsider = make_employees(make_import(employee_count=1), 1, other)[0]
         with self.assertRaises(ValidationError):
             save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
                        members=[{"employee_id": outsider.pk, "item_ids": []}])
@@ -102,7 +102,8 @@ class DirectoryTests(TestCase):
                      "ww_organization_identity_immutable")
 
     def test_direct_sql_cannot_include_employee_from_old_import(self):
-        make_import()
+        latest = make_import(employee_count=1)
+        make_employees(latest, 1, self.organization)
         self.rejects(lambda: RequestEmployee.objects.create(request=self.req, employee=self.people[0],
             organization=self.organization),
             "ww_member_current_import_guard")

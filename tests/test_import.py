@@ -19,7 +19,9 @@ from django.utils import timezone
 from workwear.importers.directories_1c import parse, ImportRejected
 from workwear.importers.acceptance import accept, review
 from workwear.models import Employee, EmployeeImport, Organization
-from .factories import can_acquire_roster_lock, install_test_trigger
+from .factories import (
+    can_acquire_roster_lock, install_test_trigger, make_employees, make_import,
+)
 
 
 def make_sources(directory, *, people=None,
@@ -490,17 +492,28 @@ class ImportTests(TestCase):
                 parse(archive)
 
     def test_count_discrepancy_aborts_the_entire_import(self):
+        previous = make_import(employee_count=1, source_export_date=self.date)
+        employee = make_employees(previous, count=1)[0]
+        make_sources(
+            self.path,
+            people=[(str(employee.employee_guid), employee.personnel_number, employee.full_name)],
+            organization_id=employee.organization.external_id,
+            organization_name=employee.organization.name,
+        )
         batch = parse(self.path)
         install_test_trigger(
-            "test_skip_employee_insert",
+            "test_keep_employee_in_previous_snapshot",
             "workwear_employee",
-            "BEGIN RETURN NULL; END;",
+            f"BEGIN NEW.last_seen_import_id := {previous.pk}; RETURN NEW; END;",
+            event="UPDATE",
         )
         with self.assertRaisesRegex(ValidationError, "Количество сотрудников"):
-            self.publish(batch)
-        self.assertEqual(EmployeeImport.objects.count(), 0)
-        self.assertEqual(Employee.objects.count(), 0)
-        self.assertEqual(Organization.objects.count(), 0)
+            self.publish(batch, previous=previous.pk)
+        self.assertEqual(EmployeeImport.objects.count(), 1)
+        self.assertEqual(Employee.objects.count(), 1)
+        employee.refresh_from_db()
+        self.assertEqual(employee.last_seen_import_id, previous.pk)
+        self.assertEqual(Organization.objects.count(), 1)
 
     def test_empty_position_name_is_rejected(self):
         source = self.path / "Positions.csv"

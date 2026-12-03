@@ -12,8 +12,13 @@ from .factories import make_user, make_import, make_employees, make_items, make_
 class DatabaseGuardsTests(TestCase):
     """Savepoint позволяет продолжать тест после ожидаемой ошибки БД."""
     def setUp(self):
-        self.actor, self.snapshot = make_user(), make_import()
-        self.people = make_employees(self.snapshot)
+        self.actor = make_user()
+        self.snapshot = make_import(employee_count=3)
+        self.people = make_employees(self.snapshot, count=2)
+        self.other_organization = make_organization("Тестовая организация Б")
+        self.other_person = make_employees(
+            self.snapshot, 1, self.other_organization,
+        )[0]
         self.items = make_items()
         self.req = services.create_request(organization_id=make_organization().pk, actor=self.actor)
         save_draft(request_id=self.req.pk, actor=self.actor, expected_version=1,
@@ -50,14 +55,16 @@ class DatabaseGuardsTests(TestCase):
         self.assertEqual(Employee.objects.get(pk=self.people[0].pk).personnel_number, "TEST-UPDATED")
 
     def test_composite_employee_organization_fk(self):
-        other = make_employees(self.snapshot, 1, make_organization("Тестовая организация Б"))[0]
-        self.rejected(lambda: RequestEmployee.objects.create(request=self.req, employee=other,
-                      organization_id=make_organization().pk), "ww_member_emp_org_fk")
+        self.rejected(lambda: RequestEmployee.objects.create(
+            request=self.req, employee=self.other_person,
+            organization_id=self.req.organization_id,
+        ), "ww_member_emp_org_fk")
 
     def test_composite_request_organization_fk(self):
-        other = make_employees(self.snapshot, 1, make_organization("Тестовая организация Б"))[0]
-        self.rejected(lambda: RequestEmployee.objects.create(request=self.req, employee=other,
-                      organization_id=make_organization("Тестовая организация Б").pk), "ww_member_req_org_fk")
+        self.rejected(lambda: RequestEmployee.objects.create(
+            request=self.req, employee=self.other_person,
+            organization_id=self.other_organization.pk,
+        ), "ww_member_req_org_fk")
 
     def test_request_identity_immutable(self):
         self.rejected(lambda: Request.objects.filter(pk=self.req.pk).update(created_by=make_user()), "ww_request_identity_immutable")
@@ -74,7 +81,8 @@ class DatabaseGuardsTests(TestCase):
         self.rejected(lambda: WorkwearEvent.objects.filter(pk=event.pk).delete(), "ww_event_append_only")
 
     def test_import_history_cannot_be_updated_or_deleted(self):
-        record = make_import()
+        record = make_import(employee_count=1)
+        make_employees(record, count=1)
         self.rejected(
             lambda: EmployeeImport.objects.filter(pk=record.pk).update(source_export_date=timezone.localdate()),
             "ww_import_append_only",

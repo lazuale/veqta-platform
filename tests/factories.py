@@ -14,14 +14,16 @@ def make_user(*, administrator=True):
     )
 
 
-def make_import(*, accepted_at=None):
+def make_import(*, employee_count=2, accepted_at=None, source_export_date=None):
+    if type(employee_count) is not int or employee_count < 1:
+        raise ValueError("В снимке должен быть хотя бы один сотрудник")
     values = {
         "employees_sha256": secrets.token_hex(32),
         "positions_sha256": secrets.token_hex(32),
         "units_sha256": secrets.token_hex(32),
-        "source_row_count": 1000,
-        "employee_count": 1000,
-        "source_export_date": timezone.localdate(),
+        "source_row_count": employee_count,
+        "employee_count": employee_count,
+        "source_export_date": source_export_date or timezone.localdate(),
     }
     if accepted_at is not None:
         values["accepted_at"] = accepted_at
@@ -52,21 +54,22 @@ def make_items(count=2):
 
 
 
-def install_test_trigger(name, table, body):
+def install_test_trigger(name, table, body, *, event="INSERT"):
     """Добавляет триггер PostgreSQL в транзакцию текущего теста."""
     from psycopg import sql
 
+    if event not in {"INSERT", "UPDATE"}:
+        raise ValueError("Недопустимое событие тестового триггера")
     with connection.cursor() as cursor:
         cursor.execute(sql.SQL(
             "CREATE FUNCTION {}() RETURNS trigger LANGUAGE plpgsql AS {}"
         ).format(sql.Identifier("public", name), sql.Literal(body)))
         cursor.execute(sql.SQL(
-            "CREATE TRIGGER {} BEFORE INSERT ON {} "
+            "CREATE TRIGGER {} BEFORE {} ON {} "
             "FOR EACH ROW EXECUTE FUNCTION {}()"
         ).format(
-            sql.Identifier(name),
-            sql.Identifier("public", table),
-            sql.Identifier("public", name),
+            sql.Identifier(name), sql.SQL(event),
+            sql.Identifier("public", table), sql.Identifier("public", name),
         ))
 
 
