@@ -169,12 +169,20 @@ DB_USER=svc_platform_prod DB_PASSWORD="$runtime_password" \
   start_cluster upgrade
   export DB_PORT=$PGPORT
   seed=$(cat <<'PYTHON'
-from tests.factories import make_employees, make_import, make_items, make_organization, make_user
+from secrets import token_hex
+from django.utils import timezone
+from tests.factories import make_employees, make_items, make_organization, make_user
+from workwear.models import EmployeeImport
 from workwear.services import create_request
 from workwear.sync import save_draft
 
 organization = make_organization("Организация предыдущего выпуска")
-employee = make_employees(make_import(), 1, organization)[0]
+snapshot = EmployeeImport.objects.create(
+    employees_sha256=token_hex(32), positions_sha256=token_hex(32),
+    units_sha256=token_hex(32), source_row_count=1, employee_count=1,
+    source_export_date=timezone.localdate(),
+)
+employee = make_employees(snapshot, 1, organization)[0]
 item = make_items(1)[0]
 actor = make_user()
 request = create_request(organization_id=organization.pk, actor=actor)
