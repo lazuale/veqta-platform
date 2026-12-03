@@ -1,5 +1,5 @@
 /* Храним локальный черновик отдельно от сохранённого снимка. Поздний ответ сервера не должен менять новый экран. */
-import { iconSvg as icon } from '../../portal/ui.js';
+import { iconSvg as icon } from '../../portal/icons.js';
 
 export function installCore(ctx) {
     const root = document.getElementById('veq-app');
