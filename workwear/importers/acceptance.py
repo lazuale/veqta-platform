@@ -131,7 +131,7 @@ def accept(batch: ParsedBatch, *, source_export_date: date,
         **signatures, source_row_count=batch.source_row_count,
         employee_count=len(by_guid), source_export_date=source_export_date,
     )
-    create, update = [], []
+    create, update, unchanged = [], [], []
     for uid, p in by_guid.items():
         if uid not in stored:
             create.append(Employee(
@@ -143,20 +143,32 @@ def accept(batch: ParsedBatch, *, source_export_date: date,
             ))
         else:
             employee = stored[uid]
-            employee.personnel_number = p.personnel_number
-            employee.full_name = p.full_name
-            employee.position_name = p.position_name
-            employee.department_name = p.department_name
-            employee.last_seen_import = snapshot
-            update.append(employee)
+            if (
+                employee.personnel_number == p.personnel_number
+                and employee.full_name == p.full_name
+                and employee.position_name == p.position_name
+                and employee.department_name == p.department_name
+            ):
+                unchanged.append(employee.pk)
+            else:
+                employee.personnel_number = p.personnel_number
+                employee.full_name = p.full_name
+                employee.position_name = p.position_name
+                employee.department_name = p.department_name
+                employee.last_seen_import = snapshot
+                update.append(employee)
     for chunk in _chunks(create):
         Employee.objects.bulk_create(chunk, batch_size=500)
     for chunk in _chunks(update):
         Employee.objects.bulk_update(chunk,
             ['personnel_number', 'full_name', 'position_name',
              'department_name', 'last_seen_import'], batch_size=500)
+    # Даже неизменившиеся сотрудники должны перейти в новый принятый снимок.
+    # Для них не строим CASE по каждому кадровому полю в bulk_update.
+    for chunk in _chunks(unchanged):
+        Employee.objects.filter(pk__in=chunk).update(last_seen_import=snapshot)
     count = Employee.objects.filter(last_seen_import=snapshot).count()
     if count != len(batch.people):
         raise ValidationError("Количество сотрудников после импорта не совпало")
     historical = Employee.objects.exclude(last_seen_import=snapshot).count()
-    return AcceptanceResult(snapshot.pk, len(create), len(update), count, historical, False)
+    return AcceptanceResult(snapshot.pk, len(create), len(update) + len(unchanged), count, historical, False)
