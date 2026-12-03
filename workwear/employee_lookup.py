@@ -1,7 +1,8 @@
-"""Поиск по ФИО и номеру 1С не меняет данные. Ключ сотрудника — GUID, а не совпадение имени."""
+"""Поиск сотрудников по ФИО и табельному номеру без изменения данных."""
 import re
 
-from django.db.models import F
+from django.db.models import F, Q
+
 from .models import Employee
 
 
@@ -28,94 +29,234 @@ def normalize_number(value):
     return re.sub(r"^([А-ЯA-Z]{2})00(?=\d)", r"\1", code)
 
 
-def resolve_many(*, lines, organization_id, latest, already):
-    """Неоднозначные совпадения помечаем отдельно. Перед добавлением сотрудника сервис повторно проверяет его данные."""
-    if latest is None:
-        return [
-            {"input": line.strip(), "status": "import_unavailable",
-             "candidates": [], "candidate_count": 0}
-            for line in lines
-        ]
+def _lookup(line):
+    """Разбираем полное ФИО, фамилию с инициалами или табельный номер."""
+    text = str(line).strip()
+    number = normalize_number(text)
+    digits = re.sub(r"\D", "", number)
+    if digits:
+        return {
+            "text": text,
+            "is_number": True,
+            "number": number,
+            "digits": digits,
+        }
 
-    lookups = [(text, normalize_name(text), normalize_number(text)) for text in map(str.strip, lines)]
-    name_map = {name: [] for _, name, _ in lookups}
-    number_map = {number: [] for _, _, number in lookups}
-    suffix_map = {number: [] for number in number_map
-                  if len(number) == 4 and number.isascii() and number.isdecimal()}
-    # Читаем словари без создания ORM-объекта сотрудника и связанной организации.
-    # Не сортируем весь справочник: порядок задаём только для неоднозначных совпадений.
-    queryset = Employee.objects.order_by().values(
+    parts = [
+        re.sub(r"[^a-zа-я]", "", part)
+        for part in normalize_name(text).split()
+    ]
+    parts = [part for part in parts if part]
+    name_parts = []
+    for token in parts[1:]:
+        letters = re.findall(r"[a-zа-я]", token)
+        if "." in token or len(letters) == 1:
+            name_parts.extend(letters)
+        elif letters:
+            name_parts.append("".join(letters))
+    return {
+        "text": text,
+        "is_number": False,
+        "name": normalize_name(text),
+        "surname": parts[0] if parts else "",
+        "name_parts": name_parts,
+    }
+
+
+def _candidate_condition(lookups):
+    """Ограничиваем чтение сотрудниками, подходящими под введённые строки."""
+    condition = Q(pk__in=[])
+    for item in lookups:
+        if item["is_number"]:
+            term = (
+                Q(personnel_number__iexact=item["text"])
+                | Q(personnel_number__iexact=item["number"])
+            )
+            digits = item["digits"]
+            if len(digits) >= 4 or (not item["number"].isascii() and digits):
+                term |= Q(personnel_number__icontains=digits)
+            if (
+                item["number"].isascii()
+                and item["number"].isdecimal()
+                and len(item["number"]) == 4
+            ):
+                term |= Q(personnel_number__endswith=item["number"])
+        else:
+            surname = item["surname"]
+            if len(surname) < 2:
+                continue
+            term = Q(full_name__icontains=surname)
+            alternate = surname.replace("е", "ё")
+            if alternate != surname:
+                term |= Q(full_name__icontains=alternate)
+        condition |= term
+    return condition
+
+
+def _candidate_rows(
+    lookups, *, organization_id=None, latest_id=None,
+    exclude_latest_id=None, exclude_organization_id=None,
+):
+    """Читаем только найденных SQL-кандидатов, без перебора кадрового справочника."""
+    if not lookups:
+        return []
+    queryset = Employee.objects.order_by().filter(_candidate_condition(lookups))
+    if organization_id is not None:
+        queryset = queryset.filter(organization_id=organization_id)
+    if exclude_organization_id is not None:
+        queryset = queryset.exclude(organization_id=exclude_organization_id)
+    if latest_id is not None:
+        queryset = queryset.filter(last_seen_import_id=latest_id)
+    if exclude_latest_id is not None:
+        queryset = queryset.exclude(last_seen_import_id=exclude_latest_id)
+    return list(queryset.values(
         "id", "full_name", "personnel_number", "organization_id",
         "last_seen_import_id", "position_name", "department_name",
         organization_name=F("organization__name"),
+    ).iterator(chunk_size=2000))
+
+
+def _matching_candidates(rows, item):
+    if item["is_number"]:
+        number = item["number"]
+        if number.isascii() and number.isdecimal() and len(number) == 4:
+            return [
+                row for row in rows
+                if normalize_number(row["personnel_number"]) == number
+                or normalize_number(row["personnel_number"]).endswith(number)
+            ]
+        return [
+            row for row in rows
+            if normalize_number(row["personnel_number"]) == number
+        ]
+
+    exact = [
+        row for row in rows
+        if normalize_name(row["full_name"]) == item["name"]
+    ]
+    if exact:
+        return exact
+
+    matches = []
+    for row in rows:
+        parts = normalize_name(row["full_name"]).split()
+        if not parts or item["surname"] not in parts[0]:
+            continue
+        if not item["name_parts"]:
+            matches.append(row)
+            continue
+        if len(parts) < len(item["name_parts"]) + 1:
+            continue
+        if all(
+            parts[index + 1].startswith(value)
+            for index, value in enumerate(item["name_parts"])
+        ):
+            matches.append(row)
+    return matches
+
+
+def resolve_many(*, lines, organization_id, latest, already):
+    """Сопоставляем строки только с SQL-кандидатами нужной организации."""
+    if latest is None:
+        return [
+            {
+                "input": line.strip(),
+                "status": "import_unavailable",
+                "candidates": [],
+                "candidate_count": 0,
+            }
+            for line in lines
+        ]
+
+    lookups = [_lookup(line) for line in lines]
+    current_rows = _candidate_rows(
+        lookups, organization_id=organization_id, latest_id=latest.pk,
     )
-    # Сохраняем только совпадения со строками запроса. Для статуса «Другая организация»
-    # проверяем весь справочник, включая сотрудников предыдущих выгрузок.
-    for employee in queryset.iterator(chunk_size=2000):
-        name = normalize_name(employee["full_name"])
-        if name in name_map:
-            name_map[name].append(employee)
-        number = normalize_number(employee["personnel_number"])
-        if number in number_map:
-            number_map[number].append(employee)
-        suffix = number[-4:]
-        if suffix in suffix_map:
-            suffix_map[suffix].append(employee)
+    current_matches = [
+        _matching_candidates(current_rows, item)
+        for item in lookups
+    ]
 
-    def matching_employees(name, number):
-        candidates = name_map[name] or number_map[number] or suffix_map.get(number, [])
-        relevant = [x for x in candidates if x["organization_id"] == organization_id]
-        current = [x for x in relevant if x["last_seen_import_id"] == latest.pk]
-        return candidates, relevant, current
-
+    states = [None] * len(lookups)
     used_ids = set()
     ambiguous_ids = set()
-    states = []
-    candidate_counts = []
-    for _, name, number in lookups:
-        candidates, relevant, current = matching_employees(name, number)
-        if len(current) > 1:
-            state = "ambiguous"
-            ambiguous_ids.update(x["id"] for x in current)
-        elif len(current) == 1:
-            employee_id = current[0]["id"]
-            state = ("included" if employee_id in already else
-                     "duplicate" if employee_id in used_ids else "matched")
+    unresolved_indices = []
+    for index, candidates in enumerate(current_matches):
+        if len(candidates) > 1:
+            states[index] = "ambiguous"
+            ambiguous_ids.update(row["id"] for row in candidates)
+        elif len(candidates) == 1:
+            employee_id = candidates[0]["id"]
+            states[index] = (
+                "included" if employee_id in already
+                else "duplicate" if employee_id in used_ids
+                else "matched"
+            )
             used_ids.add(employee_id)
-        elif relevant:
-            state = "outdated"
-        elif candidates:
-            state = "other_organization"
         else:
-            state = "not_found"
-        states.append(state)
-        candidate_counts.append(len(current))
+            unresolved_indices.append(index)
 
-    # Сохраняем локаль PostgreSQL, сортируя только неоднозначные совпадения.
+    previous_matches = {}
+    if unresolved_indices:
+        unresolved_lookups = [lookups[index] for index in unresolved_indices]
+        previous_rows = _candidate_rows(
+            unresolved_lookups,
+            organization_id=organization_id,
+            exclude_latest_id=latest.pk,
+        )
+        previous_matches = {
+            index: _matching_candidates(previous_rows, lookups[index])
+            for index in unresolved_indices
+        }
+
+    foreign_indices = [
+        index for index in unresolved_indices
+        if not previous_matches.get(index)
+    ]
+    foreign_matches = {}
+    if foreign_indices:
+        foreign_lookups = [lookups[index] for index in foreign_indices]
+        foreign_rows = _candidate_rows(
+            foreign_lookups,
+            exclude_organization_id=organization_id,
+        )
+        foreign_matches = {
+            index: _matching_candidates(foreign_rows, lookups[index])
+            for index in foreign_indices
+        }
+
+    for index in unresolved_indices:
+        if previous_matches.get(index):
+            states[index] = "outdated"
+        elif foreign_matches.get(index):
+            states[index] = "other_organization"
+        else:
+            states[index] = "not_found"
+
     candidate_order = {}
     if ambiguous_ids:
         ordered_ids = Employee.objects.filter(pk__in=ambiguous_ids).order_by(
             "full_name", "pk",
         ).values_list("pk", flat=True)
-        candidate_order = {employee_id: index for index, employee_id in enumerate(ordered_ids)}
+        candidate_order = {
+            employee_id: position
+            for position, employee_id in enumerate(ordered_ids)
+        }
 
     results = []
-    for (text, name, number), state, candidate_count in zip(
-        lookups, states, candidate_counts,
-    ):
-        _, _, current = matching_employees(name, number)
-        if len(current) > 1:
-            current.sort(key=lambda item: candidate_order[item["id"]])
+    for item, state, candidates in zip(lookups, states, current_matches):
+        if len(candidates) > 1:
+            candidates.sort(key=lambda row: candidate_order[row["id"]])
         selected = []
-        for candidate in current[:10]:
+        for candidate in candidates[:10]:
             data = candidate.copy()
             del data["last_seen_import_id"]
             data["is_current"] = True
             selected.append(data)
         results.append({
-            "input": text,
+            "input": item["text"],
             "status": state,
             "candidates": selected,
-            "candidate_count": candidate_count,
+            "candidate_count": len(candidates),
         })
     return results
