@@ -74,6 +74,27 @@ class SvgSourcePolicyTests(SimpleTestCase):
         self.assertIn("SVG не должен содержать ссылки или исполняемые значения", problems)
 
 
+class FrontendModuleBoundaryTests(SimpleTestCase):
+    """Проверяем границы общей оболочки и прикладного интерфейса."""
+
+    def test_workwear_uses_shared_accessibility_module(self):
+        root = Path(__file__).resolve().parents[1]
+        controller = (root / "workwear/static/workwear/js/controller.js").read_text(encoding="utf-8")
+        overlays = (root / "workwear/static/workwear/js/overlays.js").read_text(encoding="utf-8")
+        for source in (controller, overlays):
+            self.assertIn("../../portal/accessibility.js", source)
+            self.assertNotIn("../../portal/ui.js", source)
+
+    def test_shell_does_not_own_shared_accessibility_helpers(self):
+        root = Path(__file__).resolve().parents[1]
+        shell = (root / "portal/static/portal/ui.js").read_text(encoding="utf-8")
+        shared = (root / "portal/static/portal/accessibility.js").read_text(encoding="utf-8")
+        self.assertNotIn("function cycleFocus", shell)
+        self.assertNotIn("function syncModalInert", shell)
+        self.assertIn("export function cycleFocus", shared)
+        self.assertIn("export function syncModalInert", shared)
+
+
 class GitSourcePolicyTests(SimpleTestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
