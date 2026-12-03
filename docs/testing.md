@@ -59,6 +59,6 @@ python -m coverage json -o test-results/coverage/coverage.json
 python -m coverage html -d test-results/coverage/html
 ```
 
-Отчёт показывает покрытие операторов и ветвлений Python для `config/`, `portal/` и `workwear/` вне миграций. Проверки настроек и точек входа запускаются в отдельных процессах с собственным сбором покрытия; после основного набора `coverage combine` объединяет их данные с общим отчётом. Это не смешивает результаты браузеров, Gunicorn и PostgreSQL с покрытием Python. В CI отчёт публикуется как `python-branch-coverage`.
+Отчёт показывает покрытие операторов и ветвлений Python для `config/`, `portal/` и `workwear/` вне миграций. Каждый Python-процесс пишет отдельный файл покрытия в режиме `--parallel-mode`. После основного набора `coverage combine` объединяет результаты миграций, настроек, точек входа и Django-тестов в один отчёт, не перезаписывая данные основного процесса. Это не смешивает результаты браузеров, Gunicorn и PostgreSQL с покрытием Python. В CI отчёт публикуется как `python-branch-coverage`.
 
 Тесты серверных скриптов можно запустить командой `python -m unittest tests.test_deployment -v`. Проверка Unix-полномочий `sudo bash tests/linux_permissions.sh` предназначена для одноразового Linux runner.

@@ -81,6 +81,28 @@ jobs:
           if [[ -s "$COVERAGE_FILE" ]]; then
             python -m coverage report -m
             python -m coverage json -o test-results/coverage/coverage.json
+            python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("test-results/coverage/coverage.json").read_text())
+          required = (
+              "workwear/api.py",
+              "workwear/employee_lookup.py",
+              "workwear/importers/acceptance.py",
+              "workwear/importers/directories_1c.py",
+              "workwear/services.py",
+              "workwear/sync.py",
+              "workwear/ui_api.py",
+          )
+          missing = [
+              path for path in required
+              if report["files"].get(path, {}).get("summary", {}).get("covered_lines", 0) == 0
+          ]
+          if missing:
+              raise SystemExit("Основной код не попал в отчёт покрытия: " + ", ".join(missing))
+          print("Покрытие основного кода Workwear подтверждено")
+          PY
             python -m coverage html -d test-results/coverage/html
           fi
       - uses: actions/upload-artifact@v7

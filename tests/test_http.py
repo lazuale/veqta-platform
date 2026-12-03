@@ -7,11 +7,12 @@ from unittest.mock import patch
 from django.contrib.auth.models import Permission
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.db import IntegrityError
-from django.test import Client, TestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 
 from workwear import services
 from workwear.api import payload, query_organization_id
 from workwear.employee_lookup import resolve_many
+from workwear.ingest_lock import lock_for_membership
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
 from workwear.models import Employee, EmployeeImport, Request, WorkwearEvent
 from workwear.sync import save_draft
@@ -503,3 +504,33 @@ class HttpTests(TestCase):
     def test_logout_requires_post(self):
         self.assertEqual(self.client.get("/logout/").status_code, 405)
         self.assertEqual(self.client.post("/logout/").status_code, 302)
+
+
+@override_settings(ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
+class RosterReadLockTests(TransactionTestCase):
+    """Поиск удерживает общую блокировку до завершения чтения кадрового справочника."""
+
+    def setUp(self):
+        self.actor = make_user()
+        self.client.force_login(self.actor)
+        self.person = make_employees(make_import(), count=1)[0]
+
+    def test_employee_search_uses_shared_import_lock(self):
+        with patch("workwear.ui_api.lock_for_membership", wraps=lock_for_membership) as lock:
+            response = self.client.get("/workwear/api/ui/employees/", {
+                "organization_id": self.person.organization_id,
+                "q": self.person.personnel_number,
+            })
+        self.assertEqual(response.status_code, 200)
+        lock.assert_called_once_with()
+
+    def test_bulk_resolve_uses_shared_import_lock(self):
+        with patch("workwear.ui_api.lock_for_membership", wraps=lock_for_membership) as lock:
+            response = self.client.post("/workwear/api/ui/resolve/", {
+                "organization_id": self.person.organization_id,
+                "lines": [self.person.personnel_number],
+                "present_employee_ids": [],
+            }, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["results"][0]["status"], "matched")
+        lock.assert_called_once_with()

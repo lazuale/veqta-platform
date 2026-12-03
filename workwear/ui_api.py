@@ -2,6 +2,7 @@
 from datetime import date
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import transaction
 from django.db.models import Case, CharField, Count, F, Func, IntegerField, Q, Value, When
 from django.utils import timezone
 
@@ -9,6 +10,7 @@ from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS,
 from .api import endpoint, payload, positive_int, query_organization_id, require_permission, respond, version
 from .eligibility import latest_import
 from .employee_lookup import employee_data, resolve_many
+from .ingest_lock import lock_for_membership
 from .repeats import scan_repeats
 from .sync import save_draft
 from .models import (
@@ -158,6 +160,7 @@ def registry(request):
 
 
 @endpoint("GET")
+@transaction.atomic
 def employees(request):
     """Ранжируем результаты в SQL до применения LIMIT/OFFSET."""
     require_permission(request, "view_employee")
@@ -168,6 +171,8 @@ def employees(request):
     limit = _query_num(request, "limit", default=40, maximum=40)
     if limit == 0:
         raise ValidationError("Лимит должен быть положительным")
+    # Согласуем чтение снимка и сотрудников с публикацией новой выгрузки.
+    lock_for_membership()
     latest = latest_import()
     if len(q) < 2 or latest is None:
         return respond({"results": [], "min_query_length": 2,
@@ -209,6 +214,7 @@ def employees(request):
 
 
 @endpoint("POST")
+@transaction.atomic
 def resolve(request):
     """Поиск ничего не записывает. Новое включение повторно проверяет сервис."""
     require_permission(request, "view_employee")
@@ -225,6 +231,8 @@ def resolve(request):
         validate_text(line)
     if "request_id" in obj:
         require_permission(request, "view_request")
+    # Читаем последний снимок и кадровый справочник под общей блокировкой с импортом.
+    lock_for_membership()
     latest = latest_import()
     present = obj.get("present_employee_ids", [])
     if not isinstance(present, list) or len(present) > MAX_REQUEST_MEMBERS or any(

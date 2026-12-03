@@ -30,7 +30,7 @@ export DJANGO_ALLOWED_HOSTS=localhost,testserver,127.0.0.1 DJANGO_CSRF_TRUSTED_O
 export DJANGO_DEBUG=0 DJANGO_TRUST_PROXY=1 DJANGO_SECURE_COOKIES=1
 python_command=(python)
 if [[ -n "${COVERAGE_FILE:-}" ]]; then
-  python_command+=( -m coverage run --append --branch --source=config,portal,workwear --omit='*/migrations/*' )
+  python_command+=( -m coverage run --parallel-mode --branch --source=config,portal,workwear --omit='*/migrations/*' )
 fi
 
 new_password() { python -c 'import secrets; print(secrets.token_urlsafe(48))'; }
@@ -113,6 +113,13 @@ for contour in dev prod; do
   migrator createsuperuser --noinput --username coldstart_admin --email admin@example.invalid
   runtime -m tests.coldstart
   unset DJANGO_SUPERUSER_PASSWORD
+  migrator migrate --noinput
+  migrator_python -m scripts.database_access --protect-migrations
+  migrator migrate --check
+  migrator_python -m scripts.database_access
+
+  # Проверяем откат и повторное применение защитных миграций Workwear.
+  migrator migrate workwear 0003_event_access --noinput
   migrator migrate --noinput
   migrator_python -m scripts.database_access --protect-migrations
   migrator migrate --check

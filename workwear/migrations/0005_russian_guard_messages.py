@@ -54,13 +54,13 @@ REPLACEMENTS = {
 }
 
 
-def translate_messages(apps, schema_editor):
+def _replace_messages(apps, schema_editor, replacements):
     database = schema_editor.connection
     runtime = database_role(settings.VEQTA_ENV)
     verify_connection(database, database.settings_dict["NAME"], f"{runtime}_migrator")
 
     with database.cursor() as cursor:
-        names = sorted(REPLACEMENTS)
+        names = sorted(replacements)
         cursor.execute("""
             SELECT p.proname, p.prosrc, pg_get_functiondef(p.oid)
             FROM pg_proc AS p
@@ -72,7 +72,7 @@ def translate_messages(apps, schema_editor):
             for name, body, definition in cursor.fetchall()
         }
 
-        for name, messages in REPLACEMENTS.items():
+        for name, messages in replacements.items():
             if name not in functions:
                 raise RuntimeError(f"Не найдена защитная функция public.{name}")
 
@@ -80,7 +80,7 @@ def translate_messages(apps, schema_editor):
             translated = body
             for source, target in messages:
                 if translated.count(source) != 1:
-                    raise RuntimeError(f"Не найдено исходное сообщение в public.{name}: {source}")
+                    raise RuntimeError(f"Не найдено сообщение в public.{name}: {source}")
                 translated = translated.replace(source, target)
 
             if definition.count(body) != 1:
@@ -88,8 +88,20 @@ def translate_messages(apps, schema_editor):
             cursor.execute(definition.replace(body, translated))
 
 
+def translate_messages(apps, schema_editor):
+    _replace_messages(apps, schema_editor, REPLACEMENTS)
+
+
+def restore_messages(apps, schema_editor):
+    reverse = {
+        name: tuple((target, source) for source, target in messages)
+        for name, messages in REPLACEMENTS.items()
+    }
+    _replace_messages(apps, schema_editor, reverse)
+
+
 class Migration(migrations.Migration):
     dependencies = [("workwear", "0004_import_history_append_only")]
     operations = [
-        migrations.RunPython(translate_messages, migrations.RunPython.noop),
+        migrations.RunPython(translate_messages, restore_messages),
     ]

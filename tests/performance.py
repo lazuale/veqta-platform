@@ -23,7 +23,7 @@ from .factories import make_employees, make_import, make_items, make_organizatio
 from .test_import import make_sources
 
 
-def measure(label, operation, *, table=None, max_plan_rows=None, **profile):
+def measure(label, operation, *, table=None, max_plan_rows=None, forbid_sort=False, **profile):
     """Считаем вызовы SQL без накопления текстов запросов записи."""
     calls = 0
     selects = []
@@ -58,6 +58,14 @@ def measure(label, operation, *, table=None, max_plan_rows=None, **profile):
                 plan = json.loads(plan)
             info = plan[0]
             root = info["Plan"]
+            if forbid_sort:
+                def plan_nodes(node):
+                    yield node
+                    for child in node.get("Plans", []):
+                        yield from plan_nodes(child)
+
+                sorts = [node for node in plan_nodes(root) if node["Node Type"] == "Sort"]
+                assert not sorts, (label, sorts)
             if max_plan_rows is not None:
                 assert root["Actual Rows"] * root["Actual Loops"] <= max_plan_rows, (
                     label, root["Actual Rows"], max_plan_rows,
@@ -105,7 +113,7 @@ class PerformanceTests(TestCase):
             lines = [f"LOAD-{i * 2:08d}" for i in range(count)]
             results = measure("массовый подбор", lambda: resolve_many(
                 lines=lines, organization_id=organization.pk, latest=snapshot, already=set(),
-            ), table="workwear_employee", employees=size, input_count=count)
+            ), table="workwear_employee", employees=size, input_count=count, forbid_sort=True)
             self.assertEqual([entry["status"] for entry in results], ["matched"] * count)
             self.assertEqual([entry["candidates"][0]["personnel_number"] for entry in results], lines)
 
