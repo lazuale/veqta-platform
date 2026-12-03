@@ -91,10 +91,12 @@ def _candidate_condition(lookups):
             )
             surname = item["surname"]
             if len(surname) >= 2:
+                variants = set()
+                for value in (surname, surname.replace("е", "ё")):
+                    variants.update((value, value.title(), value.upper()))
+                for value in variants:
+                    term |= Q(full_name__contains=value)
                 term |= Q(full_name__icontains=surname)
-                alternate = surname.replace("е", "ё")
-                if alternate != surname:
-                    term |= Q(full_name__icontains=alternate)
         condition = term if condition is None else condition | term
     return condition if condition is not None else Q(pk__in=[])
 
