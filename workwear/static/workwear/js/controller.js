@@ -237,6 +237,19 @@ export function installController(ctx) {
                     setBusy(true);
                     await resolveBulk();
                     break;
+                case 'refine-bulk': {
+                    const row = settings.resolved[Number(target.dataset.index)];
+                    if (!row || row.status !== 'ambiguous') break;
+                    settings.tab = 'single';
+                    settings.singleQuery = row.input;
+                    settings.singleResults = [];
+                    settings.singleTotal = 0;
+                    settings.singleHasMore = false;
+                    settings.singleLoading = false;
+                    renderOverlay();
+                    await searchEmployees(settings.singleQuery);
+                    break;
+                }
                 case 'apply-bulk':
                     addBulk();
                     break;

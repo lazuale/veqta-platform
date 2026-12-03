@@ -478,12 +478,22 @@ def check_recovery(restore_port):
         """).fetchone() == (0,)
     with connect("prod", port=restore_port) as runtime:
         assert runtime.execute("SELECT count(*) FROM public.workwear_request").fetchone() == source_state["workwear_request"][0][:1]
-        try:
-            runtime.execute("SELECT id FROM public.django_migrations")
-        except psycopg.errors.InsufficientPrivilege:
-            pass
-        else:
-            raise AssertionError("После восстановления доступен журнал миграций")
+        assert runtime.autocommit
+        for statement, message in (
+            ("SELECT id FROM public.django_migrations",
+             "После восстановления доступен журнал миграций"),
+            ("DELETE FROM public.workwear_employee WHERE false",
+             "Runtime может удалять сотрудников после восстановления"),
+        ):
+            try:
+                runtime.execute(statement)
+            except psycopg.errors.InsufficientPrivilege:
+                continue
+            raise AssertionError(message)
+        restored_employee_count = runtime.execute(
+            "SELECT count(*) FROM public.workwear_employee"
+        ).fetchone()[0]
+        assert restored_employee_count == source_state["workwear_employee"][0][0]
     print("pg_restore: данные, владельцы, индексы, ограничения, триггеры, ACL и права по умолчанию совпадают")
 
     smoke = """

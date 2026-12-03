@@ -2,6 +2,7 @@
 import re
 
 from django.db.models import CharField, F, Func, Q, Value
+
 from .models import Employee
 
 
@@ -23,7 +24,7 @@ def employee_data(employee, latest_id=None):
 
 
 def normalize_name(value):
-    """Для поиска приравниваем «ё» к «е», не меняя сохранённое ФИО."""
+    """Для поиска приравниваем «ё» к «е» и тире к дефису."""
     return (re.sub(r"\s+", " ", str(value).strip()).casefold()
             .replace("ё", "е").replace("–", "-").replace("—", "-"))
 

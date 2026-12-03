@@ -95,7 +95,7 @@ def seed_matrix(actor):
     other_org = Organization.objects.create(name="Другая тестовая организация", external_id=str(uuid4()))
     Employee.objects.create(employee_guid=uuid4(), personnel_number="RC-OTHER", full_name="Чужой Тестовый Сотрудник",
         organization=other_org, last_seen_import=source)
-    Employee.objects.filter(pk__in=[p.pk for p in people[-2:]]).update(full_name="Совпадающий Тестовый Сотрудник")
+    Employee.objects.filter(pk__in=[p.pk for p in people[-11:]]).update(full_name="Совпадающий Тестовый Сотрудник")
     password = secrets.token_urlsafe(32)
     actor.set_password(password)
     actor.save(update_fields=["password"])
@@ -467,6 +467,11 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
             assert database_call(lambda: persisted(request_id)) == original
             ambiguous = page.locator('select[data-resolve]')
             expect(ambiguous).to_have_accessible_name('Уточнить сотрудника по записи «Совпадающий Тестовый Сотрудник»')
+            expect(page.locator('.vq-modal-body')).to_contain_text('Показаны 10 из 11')
+            page.locator('[data-action="refine-bulk"]').click()
+            expect(page.locator('#oneSearch')).to_have_value('Совпадающий Тестовый Сотрудник')
+            expect(page.locator(f'[data-pick="{data["people"][999]}"]')).to_be_visible()
+            page.locator('[data-tab="bulk"]').click()
             ambiguous.select_option(str(data['people'][998]))
             expect(page.locator('#bulkReadyNote')).to_contain_text('2')
             page.locator('select[data-resolve]').select_option('')
