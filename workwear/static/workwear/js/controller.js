@@ -8,7 +8,7 @@ export function installController(ctx) {
         showOverlay, create, dirty, save, notice, resolveBulk, addBulk, scanBatchBeforeAdd,
         batchChange, newSelection, scanRepeats, searchEmployees, patchSelection, copy, finishRoute,
         fail, refreshMemberRows, memberVisible, patchSearchResults, $$, syncUrl, editable, can,
-        isDraft, setBusy,
+        isDraft, setBusy, registryDefaults,
     } = ctx;
     const view = root.ownerDocument.defaultView;
     let memberFrame = null;
@@ -154,7 +154,7 @@ export function installController(ctx) {
                     await loadRegistry();
                     break;
                 case 'reset-filters':
-                    settings.registry = { q: '', status: '', organization_id: '', date_basis: 'created', date_from: '', date_to: '', sort: 'newest', offset: 0, limit: 30 };
+                    settings.registry = registryDefaults();
                     renderRegistry();
                     $('[data-input="registry-search"]')?.focus();
                     await loadRegistry();
@@ -175,9 +175,6 @@ export function installController(ctx) {
                         await openRegistry();
                     break;
                 case 'save':
-                    setBusy(true);
-                    await save();
-                    break;
                 case 'retry-save':
                     setBusy(true);
                     await save();
