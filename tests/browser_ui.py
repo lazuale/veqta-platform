@@ -119,6 +119,49 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
                 capture("password-error", detailed=True)
 
             open_page("/workwear/", ".vq-registry-table")
+            if not reference:
+                caption = page.locator(".vq-head .vq-caption")
+                expect(caption).to_contain_text("Справочник 1С:")
+                assert caption.inner_text().count("Справочник 1С") == 1
+                arrows = page.evaluate(r"""() => {
+                    const readSvg = image => {
+                        const url = image.match(/^url\\(["']?(data:image\\/svg\\+xml,[^"']+)["']?\\)$/);
+                        if (!url) return null;
+                        const svg = new DOMParser().parseFromString(
+                            decodeURIComponent(url[1].slice('data:image/svg+xml,'.length)),
+                            'image/svg+xml'
+                        ).documentElement;
+                        if (svg.localName !== 'svg') return null;
+                        return {
+                            viewBox: svg.getAttribute('viewBox'),
+                            strokeWidth: svg.getAttribute('stroke-width'),
+                            linecap: svg.getAttribute('stroke-linecap'),
+                            linejoin: svg.getAttribute('stroke-linejoin'),
+                            path: svg.querySelector('path')?.getAttribute('d')
+                        };
+                    };
+                    const styles = getComputedStyle(document.documentElement);
+                    const expected = readSvg(styles.getPropertyValue('--vq-icon-chevron-down').trim());
+                    const controls = [...document.querySelectorAll(
+                        '.vq-menu-trigger, .vq-filter-toggle, .vq-select'
+                    )].filter(el => el.getClientRects().length);
+                    return {
+                        expected,
+                        controls: controls.map(el => {
+                            const select = el.matches('select');
+                            const style = getComputedStyle(el, select ? null : '::after');
+                            return {
+                                kind: select ? 'select' : el.matches('.vq-filter-toggle') ? 'filters' : 'menu',
+                                svg: readSvg(select ? style.backgroundImage : style.maskImage),
+                                size: select ? style.backgroundSize : style.width + ' ' + style.height
+                            };
+                        })
+                    };
+                }""")
+                assert arrows["expected"] and arrows["expected"]["path"], arrows
+                assert {control["kind"] for control in arrows["controls"]} == {"select", "filters", "menu"}, arrows
+                assert all(control["svg"] == arrows["expected"] and control["size"] == "12px 12px"
+                           for control in arrows["controls"]), arrows
             capture("registry", detailed=detailed)
             filters = page.locator('[data-action="toggle-filters"]')
             filters.press("Enter")
