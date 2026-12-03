@@ -31,7 +31,7 @@ def seed_matrix(actor):
         name="Испытания матрицы — обособленное производственно-эксплуатационное подразделение",
         external_id=str(uuid4()), requests_enabled=True,
     )
-    source = make_import()
+    source = make_import(employee_count=1001)
     people = Employee.objects.bulk_create([
         Employee(employee_guid=uuid4(), personnel_number=f"RC-{i:04d}", full_name=f"Сотрудник Испытаний {i:04d}",
             position_name="Тестовая должность", department_name=f"Тестовое подразделение {i % 7}",
@@ -85,7 +85,11 @@ def seed_matrix(actor):
     services.reopen_request(request_id=journal.pk, actor=actor, expected_version=completed.version, reason=journal_reason)
     extra['journal'] = journal.pk
     # Старая выгрузка получает дату до публикации, история не меняется после вставки.
-    old_source = make_import(accepted_at=source.accepted_at-timedelta(days=1))
+    old_source = make_import(
+        employee_count=1,
+        accepted_at=source.accepted_at-timedelta(days=1),
+        source_export_date=source.source_export_date,
+    )
     Employee.objects.create(employee_guid=uuid4(), personnel_number="RC-OLD", full_name="Устаревший Тестовый Сотрудник",
         organization=organization, last_seen_import=old_source)
     other_org = Organization.objects.create(name="Другая тестовая организация", external_id=str(uuid4()))

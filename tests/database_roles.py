@@ -40,9 +40,9 @@ def check_runtime_permissions():
     ):
         denied(statement)
 
-    actor, source = make_user(), make_import()
-    organization = make_organization("Синтетическая проверка прикладных прав")
-    people = make_employees(source, organization=organization)
+    actor, source = make_user(), make_import(employee_count=3)
+    organization = make_organization("Организация проверки прикладных прав")
+    people = make_employees(source, count=2, organization=organization)
     denied("DELETE FROM workwear_employee WHERE id=%s", [people[0].pk])
     assert type(people[0]).objects.filter(pk=people[0].pk).exists()
     items = make_items()

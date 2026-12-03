@@ -521,7 +521,7 @@ class RosterReadLockTests(TestCase):
     def setUp(self):
         self.actor = make_user()
         self.client.force_login(self.actor)
-        self.person = make_employees(make_import(), count=1)[0]
+        self.person = make_employees(make_import(employee_count=1), count=1)[0]
 
     def test_employee_search_blocks_concurrent_roster_publication(self):
         response = self.client.get("/workwear/api/ui/employees/", {

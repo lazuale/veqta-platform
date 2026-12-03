@@ -134,7 +134,7 @@ class PerformanceTests(TestCase):
         self.lookup_profile(100_000)
 
     def test_repeats_dense_and_sparse(self):
-        actor, snapshot = make_user(), make_import()
+        actor, snapshot = make_user(), make_import(employee_count=300)
         people, items = make_employees(snapshot, 300), make_items(30)
         req = services.create_request(organization_id=people[0].organization_id, actor=actor)
         result = save_draft(

@@ -174,7 +174,7 @@ from workwear.services import create_request
 from workwear.sync import save_draft
 
 organization = make_organization("Организация предыдущего выпуска")
-employee = make_employees(make_import(), 1, organization)[0]
+employee = make_employees(make_import(employee_count=1), 1, organization)[0]
 item = make_items(1)[0]
 actor = make_user()
 request = create_request(organization_id=organization.pk, actor=actor)
