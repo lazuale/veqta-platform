@@ -1,9 +1,11 @@
-"""Проверяем ограничения на публикуемые SVG-ресурсы."""
+"""Проверяем состав индекса Git и ограничения публикуемых SVG."""
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 
 from django.test import SimpleTestCase
 
-from scripts.check_source import inspect
+from scripts.check_source import inspect, inspect_index
 
 
 class SvgSourcePolicyTests(SimpleTestCase):
@@ -41,3 +43,82 @@ class SvgSourcePolicyTests(SimpleTestCase):
         content = b'<svg xmlns="http://www.w3.org/2000/svg"><path fill="url(http://example.invalid/a)" d="M2 2h20"/></svg>'
         problems = inspect(Path("portal/static/portal/icons/example.svg"), content)
         self.assertIn("SVG не должен содержать ссылки или исполняемые значения", problems)
+
+
+class GitSourcePolicyTests(SimpleTestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.git("init", "--quiet")
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Тест", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=self.root, stderr=subprocess.PIPE,
+        )
+
+    def stage(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        self.git("add", "--force", "--", name)
+        return path
+
+    def audit(self, *, staged=False):
+        return dict(inspect_index(self.root, staged=staged))
+
+    def test_untracked_local_files_are_not_published(self):
+        self.stage("app.py", b"print(1)\n")
+        (self.root / ".env").write_text("SYNTHETIC=true", encoding="utf-8")
+        (self.root / "backups").mkdir()
+        (self.root / "backups" / "local.txt").write_text("local", encoding="utf-8")
+        self.assertEqual(self.audit(), {Path("app.py"): []})
+
+    def test_local_files_in_index_are_rejected_in_both_modes(self):
+        names = (".env", "private/local.txt", "data/local.txt", "backups/local.txt",
+                 "test-results/local.txt", ".venv/local.py")
+        for name in names:
+            self.stage(name, b"synthetic")
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                found = self.audit(staged=staged)
+                self.assertEqual(set(found), {Path(name) for name in names})
+                for problems in found.values():
+                    self.assertIn("В публикацию включён локальный файл", problems)
+
+    def test_full_audit_checks_committed_files_and_staged_checks_changes(self):
+        self.stage("private/old.txt", b"synthetic")
+        self.stage("app.py", b"print(1)\n")
+        self.git("commit", "--quiet", "-m", "Тестовый исходный состав")
+        self.assertIn("В публикацию включён локальный файл",
+                      self.audit()[Path("private/old.txt")])
+        self.assertEqual(self.audit(staged=True), {})
+        self.stage("app.py", b"print(2)\n")
+        self.assertEqual(self.audit(staged=True), {Path("app.py"): []})
+
+    def test_checks_index_not_unstaged_content(self):
+        path = self.stage("app.py", b"print(1)\n")
+        path.write_bytes(b"\xff")
+        self.assertEqual(self.audit(), {Path("app.py"): []})
+        self.git("add", "--", "app.py")
+        self.assertIn("Ожидался текст UTF-8", self.audit()[Path("app.py")])
+
+    def test_rejects_symlink_including_type_change(self):
+        path = self.stage("app.py", b"print(1)\n")
+        self.git("commit", "--quiet", "-m", "Обычный файл")
+        path.unlink()
+        path.symlink_to("target.py")
+        self.git("add", "--", "app.py")
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                self.assertIn("Допускаются только обычные файлы Git",
+                              self.audit(staged=staged)[Path("app.py")])
+
+    def test_deletion_is_not_a_published_file(self):
+        self.stage("private/old.txt", b"synthetic")
+        self.git("commit", "--quiet", "-m", "Тестовый файл")
+        self.git("rm", "--quiet", "--", "private/old.txt")
+        self.assertEqual(self.audit(), {})
+        self.assertEqual(self.audit(staged=True), {})
