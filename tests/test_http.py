@@ -10,7 +10,7 @@ from django.db import IntegrityError
 from django.test import Client, TestCase, override_settings
 
 from workwear import services
-from workwear.api import payload
+from workwear.api import payload, query_organization_id
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
 from workwear.models import EmployeeImport, Request, WorkwearEvent
 from workwear.sync import save_draft
@@ -56,6 +56,12 @@ class HttpTests(TestCase):
         client.force_login(self.actor)
         result = client.post("/workwear/api/requests/", {"organization_id": make_organization().pk}, content_type="application/json")
         self.assertEqual(result.status_code, 403)
+
+    def test_query_organization_id_requires_an_existing_organization(self):
+        organization_id = self.people[0].organization_id
+        self.assertEqual(query_organization_id(str(organization_id)), organization_id)
+        with self.assertRaisesRegex(ValidationError, "Недопустимая организация"):
+            query_organization_id("9223372036854775807")
 
     def test_search_by_partial_current_personnel_number(self):
         result = self.client.get("/workwear/api/ui/employees/", {"q": "00000", "organization_id": make_organization().pk})
