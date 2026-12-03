@@ -66,7 +66,7 @@ def _lookup(line):
 
 def _candidate_condition(lookups):
     """Ограничиваем чтение сотрудниками, подходящими под введённые строки."""
-    condition = Q(pk__in=[])
+    condition = None
     for item in lookups:
         if item["is_number"]:
             term = (
@@ -91,8 +91,8 @@ def _candidate_condition(lookups):
             alternate = surname.replace("е", "ё")
             if alternate != surname:
                 term |= Q(full_name__icontains=alternate)
-        condition |= term
-    return condition
+        condition = term if condition is None else condition | term
+    return condition if condition is not None else Q(pk__in=[])
 
 
 def _candidate_rows(
