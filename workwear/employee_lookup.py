@@ -58,6 +58,7 @@ def _lookup(line):
     return {
         "text": text,
         "is_number": False,
+        "number": number,
         "name": normalize_name(text),
         "surname": surname,
         "name_parts": name_parts,
@@ -84,13 +85,16 @@ def _candidate_condition(lookups):
             ):
                 term |= Q(personnel_number__endswith=item["number"])
         else:
+            term = (
+                Q(personnel_number__iexact=item["text"])
+                | Q(personnel_number__iexact=item["number"])
+            )
             surname = item["surname"]
-            if len(surname) < 2:
-                continue
-            term = Q(full_name__icontains=surname)
-            alternate = surname.replace("е", "ё")
-            if alternate != surname:
-                term |= Q(full_name__icontains=alternate)
+            if len(surname) >= 2:
+                term |= Q(full_name__icontains=surname)
+                alternate = surname.replace("е", "ё")
+                if alternate != surname:
+                    term |= Q(full_name__icontains=alternate)
         condition = term if condition is None else condition | term
     return condition if condition is not None else Q(pk__in=[])
 
@@ -154,7 +158,12 @@ def _matching_candidates(rows, item):
             for index, value in enumerate(item["name_parts"])
         ):
             matches.append(row)
-    return matches
+    if matches:
+        return matches
+    return [
+        row for row in rows
+        if normalize_number(row["personnel_number"]) == item["number"]
+    ]
 
 
 def resolve_many(*, lines, organization_id, latest, already):
