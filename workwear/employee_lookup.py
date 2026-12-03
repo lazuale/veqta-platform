@@ -35,7 +35,7 @@ def _lookup(line):
     number = normalize_number(text)
     digits = re.sub(r"\D", "", number)
     is_number = bool(digits) and (
-        not re.search(r"\\s", text)
+        not re.search(r"\s", text)
         or not re.search(r"[A-Za-zА-Яа-яЁё]", text)
     )
     if is_number:
@@ -46,13 +46,10 @@ def _lookup(line):
             "digits": digits,
         }
 
-    parts = [
-        re.sub(r"[^a-zа-я]", "", part)
-        for part in normalize_name(text).split()
-    ]
-    parts = [part for part in parts if part]
+    raw_parts = normalize_name(text).split()
+    surname = re.sub(r"[^a-zа-я]", "", raw_parts[0]) if raw_parts else ""
     name_parts = []
-    for token in parts[1:]:
+    for token in raw_parts[1:]:
         letters = re.findall(r"[a-zа-я]", token)
         if "." in token or len(letters) == 1:
             name_parts.extend(letters)
@@ -62,7 +59,7 @@ def _lookup(line):
         "text": text,
         "is_number": False,
         "name": normalize_name(text),
-        "surname": parts[0] if parts else "",
+        "surname": surname,
         "name_parts": name_parts,
     }
 
