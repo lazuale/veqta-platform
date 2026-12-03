@@ -20,9 +20,10 @@ export function installCore(ctx) {
     const norm = str => String(str || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
     const btn = (title, action, cls = '', extra = '') => `<button type="button" class="vq-btn ${cls}" data-action="${action}" ${extra}>${title}</button>`;
     const field = (placeholder, value, id) => `<label class="vq-field">${icon('search')}<input data-input="${id}" autocomplete="off" value="${esc(value)}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"></label>`;
+    const registryDefaults = () => ({ q: '', status: '', organization_id: '', date_basis: 'created', date_from: '', date_to: '', sort: 'newest', offset: 0, limit: 30 });
     const settings = {
         screen: 'registry', session: null, meta: null, request: null, base: null,
-        registry: { q: '', status: '', organization_id: '', date_basis: 'created', date_from: '', date_to: '', sort: 'newest', offset: 0, limit: 30 },
+        registry: registryDefaults(),
         registryOpen: false, pageEpoch: 0, searchEpoch: 0, refreshEpoch: 0,
         bulkEpoch: 0, dialogEpoch: 0, historyEpoch: 0, matrixFocus: null, pendingAssignments: new Map(),
         memberQuery: '', memberFilter: 'all', tableMode: 'list', memberPageIndex: 0, columnPageIndex: 0, actionEpoch: 0, selected: new Set(),
@@ -163,7 +164,7 @@ export function installCore(ctx) {
     }
     Object.assign(ctx, {
         root, main, overlays, $, $$, esc, copy, plural, fmt, fmtTime, norm, icon, btn, field,
-        settings, can, historyKey, assignmentKey, controlSelector, setBusy, byItem, assignmentItem,
+        settings, registryDefaults, can, historyKey, assignmentKey, controlSelector, setBusy, byItem, assignmentItem,
         itemDescription, employeeLabel, currentMembers, importSummary, allOrgOptions, tone, isDraft, editable,
         newSelection, itemNames, assignments, assignedCount, emptyCount, normalizedDraft, dirty,
         notice, api, fail,
