@@ -40,6 +40,13 @@ class DirectoryTests(TestCase):
         self.items = make_items()
         self.req = services.create_request(organization_id=self.organization.pk, actor=self.actor)
 
+    def test_employee_string_shows_name_and_personnel_number(self):
+        employee = self.people[0]
+        self.assertEqual(
+            str(employee),
+            f"{employee.full_name} ({employee.personnel_number})",
+        )
+
     def save(self, *, finish=False, item=None, request=None):
         request = request or self.req
         request.refresh_from_db()

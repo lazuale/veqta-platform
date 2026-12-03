@@ -1,6 +1,6 @@
 import { decorateIcons, installIconTokens } from './icons.js';
 
-export function enhanceShell(root=document) {
+function enhanceShell(root=document) {
     if (root.documentElement?.dataset.vqShellReady) return;
     if (root.documentElement) root.documentElement.dataset.vqShellReady='1';
     const menus=()=>[...root.querySelectorAll('details.vq-menu')];
