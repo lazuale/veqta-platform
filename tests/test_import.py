@@ -89,6 +89,26 @@ class ImportTests(TestCase):
         self.assertEqual(len(employee_queries), 1)
         self.assertNotIn(" IN (", employee_queries[0])
 
+    def test_repeat_import_updates_only_changed_fields(self):
+        people = [(str(uuid4()), f"TEST-{index:05d}", f"Тестовый сотрудник {index}")
+                  for index in range(3)]
+        make_sources(self.path, people=people)
+        first = self.publish()
+        original = dict(Employee.objects.values_list("employee_guid", "pk"))
+        people[0] = (people[0][0], people[0][1], "Исправленное имя")
+        make_sources(self.path, people=people)
+        with CaptureQueriesContext(connection) as captured:
+            result = self.publish(previous=first.import_id)
+        self.assertEqual((result.created, result.updated, result.current), (0, 3, 3))
+        self.assertEqual(dict(Employee.objects.values_list("employee_guid", "pk")), original)
+        self.assertEqual(Employee.objects.filter(last_seen_import_id=result.import_id).count(), 3)
+        self.assertTrue(Employee.objects.filter(full_name="Исправленное имя").exists())
+        updates = [query["sql"] for query in captured
+                   if query["sql"].startswith('UPDATE "workwear_employee"')]
+        self.assertEqual(len(updates), 2)
+        self.assertEqual(sum('"full_name"' in query for query in updates), 1)
+        self.assertTrue(all('"last_seen_import_id"' in query for query in updates))
+
     def test_tar_and_directory_have_same_hashes(self):
         target = self.path/"source.tar.gz"
         with tarfile.open(target, "w:gz") as archive:
