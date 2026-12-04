@@ -174,7 +174,7 @@ class DatabaseGuardsTests(TestCase):
             created_by=self.actor,
         ), "ww_request_initial_draft_guard")
 
-    def test_historical_request_is_read_only_and_not_a_completed_issue(self):
+    def test_historical_request_is_read_only_and_counts_from_historical_date(self):
         historical_date = date(2026, 1, 1)
         Request.objects.filter(pk=self.req.pk).update(
             status="historical",
@@ -206,7 +206,12 @@ class DatabaseGuardsTests(TestCase):
             pairs=[(self.people[0].pk, self.items[0].pk)],
             as_of_date=date(2026, 12, 4),
         )
-        self.assertEqual(warnings, {})
+        warning = warnings[(self.people[0].pk, self.items[0].pk)]
+        self.assertEqual(warning.previous_request_id, self.req.pk)
+        self.assertEqual(warning.previous_request_date, historical_date)
+        self.assertEqual(warning.elapsed_days, 337)
+        self.assertEqual(warning.validity_days, 365)
+        self.assertEqual(warning.remaining_days, 28)
 
     def test_status_change_requires_version_increment(self):
         self.rejected(lambda: Request.objects.filter(pk=self.req.pk).update(status="closed", completed_at=timezone.now(),
