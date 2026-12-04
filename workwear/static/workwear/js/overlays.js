@@ -44,6 +44,7 @@ export function installOverlays(ctx) {
         member_added: 'Сотрудник добавлен', member_removed: 'Сотрудник исключён',
         assignment_added: 'Позиция назначена', assignment_removed: 'Назначение снято',
         draft_deleted: 'Черновик удалён',
+        historical_imported: 'Историческая заявка загружена',
     };
     const eventTime = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'medium' });
     function eventDescription(event) {
@@ -58,6 +59,8 @@ export function installOverlays(ctx) {
                 `Добавлено сотрудников: ${changes.members_added?.length || 0}. Исключено: ${changes.members_removed?.length || 0}. ` +
                 `Добавлено назначений: ${changes.assignments_added?.length || 0}. Снято: ${changes.assignments_removed?.length || 0}.`;
         }
+        if (event.event_type === 'historical_imported')
+            return `Дата заявки: ${fmt(d.historical_date)}. Сотрудников: ${d.members}. Назначений: ${d.assignments}. Источник: ${d.source_file}.`;
         return '';
     }
     async function loadEvents(offset = 0) {
