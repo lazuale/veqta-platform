@@ -241,15 +241,18 @@ def check_registry(page, base, actor, organization_id, organization_name):
         for _ in range(page_size):
             create_request(organization_id=organization_id, actor=actor)
 
-        legacy, created = get_user_model().objects.get_or_create(
-            username="legacy",
+        historical_actor, created = get_user_model().objects.get_or_create(
+            username="historical_import",
             defaults={"is_active": False, "is_staff": False, "is_superuser": False},
         )
         if created:
-            legacy.set_unusable_password()
-            legacy.save(update_fields=["password"])
-        elif legacy.is_active or legacy.is_staff or legacy.is_superuser or legacy.has_usable_password():
-            raise AssertionError("Учётная запись legacy должна быть отключена и без пароля")
+            historical_actor.set_unusable_password()
+            historical_actor.save(update_fields=["password"])
+        elif (
+            historical_actor.is_active or historical_actor.is_staff
+            or historical_actor.is_superuser or historical_actor.has_usable_password()
+        ):
+            raise AssertionError("Служебная учётная запись исторического импорта должна быть отключена")
 
         employee = Employee.objects.filter(organization_id=organization_id).order_by("pk").first()
         if employee is None:
@@ -264,7 +267,7 @@ def check_registry(page, base, actor, organization_id, organization_name):
                 last_seen_import=snapshot,
             )
         item = WorkwearItem.objects.filter(is_active=True).order_by("pk").first()
-        historical = Request.objects.create(organization_id=organization_id, created_by=legacy)
+        historical = Request.objects.create(organization_id=organization_id, created_by=historical_actor)
         member = RequestEmployee.objects.create(
             request=historical, employee=employee, organization_id=organization_id,
         )
@@ -275,8 +278,8 @@ def check_registry(page, base, actor, organization_id, organization_name):
         WorkwearEvent.objects.create(
             request_number=historical.pk,
             event_type="historical_imported",
-            actor=legacy,
-            actor_username="legacy",
+            actor=historical_actor,
+            actor_username="historical_import",
             details={
                 "source_file": "veqta_workwear_legacy_2026.csv",
                 "source_sha256": "0" * 64,

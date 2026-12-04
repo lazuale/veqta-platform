@@ -10,7 +10,7 @@ export function installOverlays(ctx) {
     function modalAllowed(modal) {
         if (modal === 'create') return can('add_request');
         if (modal === 'delete-draft') return editable() && can('delete_request');
-        if (modal === 'reopen') return !isDraft() && can('reopen_request');
+        if (modal === 'reopen') return settings.request?.status === 'closed' && can('reopen_request');
         if (modal === 'events') return can('view_request') && can('view_workwearevent');
         if (['add', 'batch', 'finish', 'remove', 'remove-one', 'leave'].includes(modal)) return editable();
         return true;
