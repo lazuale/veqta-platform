@@ -19,6 +19,19 @@
 
 ## Порядок запуска
 
+Сначала проверить наличие файлов и контрольные суммы:
+
+```bash
+sudo test -f /tmp/veqta_workwear_legacy_2026.csv
+sudo test ! -L /tmp/veqta_workwear_legacy_2026.csv
+sudo test -f /tmp/veqta_workwear_catalog.csv
+sudo test ! -L /tmp/veqta_workwear_catalog.csv
+sudo sha256sum --check <<'SHA256'
+13fda0d91d7a04ff2c993e10d3d52e8c46506e52f8ef832706fb538dbc600e7e  /tmp/veqta_workwear_legacy_2026.csv
+ec33ed9f0d8b2fb0c36ab2a5db830c11e9f99846cfe584668de696f65ca17f84  /tmp/veqta_workwear_catalog.csv
+SHA256
+```
+
 Сначала выполнить проверку без записи:
 
 ```bash
@@ -27,8 +40,8 @@ set -Eeuo pipefail
 source /opt/veqta-dev/scripts/server_checks.sh
 veqta_target dev
 veqta_root_python config.migration -m scripts.import_historical_workwear \
-  --source /var/lib/veqta-import-dev/veqta_workwear_legacy_2026.csv \
-  --catalog /var/lib/veqta-import-dev/catalog.csv
+  --source /tmp/veqta_workwear_legacy_2026.csv \
+  --catalog /tmp/veqta_workwear_catalog.csv
 '
 ```
 

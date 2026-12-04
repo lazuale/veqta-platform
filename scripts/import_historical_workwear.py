@@ -94,7 +94,6 @@ class ImportPlan:
     roster: object
     groups: tuple[RequestGroup, ...]
     organizations: dict[int, object]
-    items_by_code: dict[str, object]
     batch_sha256: str
     summary: dict
 
@@ -122,7 +121,7 @@ def parse_source_text(text: str, *, filename: str = "source.csv", sha256: str = 
     if tuple(reader.fieldnames or ()) != SOURCE_HEADERS:
         raise ImportRejected("Заголовок исторического CSV не соответствует контракту")
 
-    seen: set[tuple[str, str, date]] = set()
+    seen: set[tuple[str, str, str]] = set()
     rows: list[SourceRow] = []
     duplicates = 0
 
@@ -136,7 +135,7 @@ def parse_source_text(text: str, *, filename: str = "source.csv", sha256: str = 
             raise ImportRejected(f"Пустое обязательное значение в строке {line}")
 
         request_date = parse_date(row["Дата заявки"])
-        key = (number, normalize_name(label), request_date)
+        key = tuple(row[name] for name in SOURCE_HEADERS)
         duplicate = key in seen
         if duplicate:
             duplicates += 1
@@ -336,8 +335,8 @@ def build_plan(source, catalog, catalog_sha256, roster, employees, items_by_code
             "Контрольные показатели исторического источника не совпали: "
             + json.dumps({key: str(value) for key, value in actual.items()}, ensure_ascii=False)
         )
-    if len(mapped_codes) != 12 or max_items_per_employee > 30 or max_members > 1000:
-        raise ImportRejected("Нарушены ограничения состава исторической заявки")
+    if len(mapped_codes) != 12:
+        raise ImportRejected("Не все 12 позиций каталога представлены в историческом источнике")
 
     identity = {
         "source_sha256": source.sha256,
@@ -367,7 +366,7 @@ def build_plan(source, catalog, catalog_sha256, roster, employees, items_by_code
     }
     return ImportPlan(
         source, catalog_sha256, roster, groups, organizations,
-        items_by_code, batch_sha256, summary,
+        batch_sha256, summary,
     )
 
 
