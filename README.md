@@ -27,6 +27,7 @@ python -m pip install --require-hashes -r requirements.lock
 - [Локальный запуск и первый вход](docs/getting-started.md)
 - [Архитектура, HTTP API и PostgreSQL](docs/architecture.md)
 - [Работа с заявками](docs/workwear.md)
+- [Первоначальная загрузка исторических заявок](docs/historical-import.md)
 - [Организации и каталог СИЗ](docs/directories.md)
 - [Приём справочника 1С](docs/import-1c.md)
 - [Установка, конфигурация и обновление сервера](docs/deployment.md)
