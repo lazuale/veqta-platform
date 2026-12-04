@@ -190,6 +190,31 @@ class HttpTests(TestCase):
         self.assertEqual(events.status_code, 200)
         self.assertEqual(events.json()["count"], 6)
 
+    def test_request_detail_keeps_multiple_assignments_for_one_member(self):
+        organization = self.people[0].organization
+        request = services.create_request(
+            organization_id=organization.pk, actor=self.actor,
+        )
+        sync_url = f"/workwear/api/ui/requests/{request.pk}/sync/"
+        saved = self.client.post(sync_url, {
+            "expected_version": request.version,
+            "finish": False,
+            "members": [{
+                "employee_id": self.people[0].pk,
+                "item_ids": [item.pk for item in self.items],
+            }],
+        }, content_type="application/json")
+        self.assertEqual(saved.status_code, 200)
+
+        detail = self.client.get(f"/workwear/api/requests/{request.pk}/")
+        self.assertEqual(detail.status_code, 200)
+        members = detail.json()["request"]["members"]
+        self.assertEqual(len(members), 1)
+        self.assertEqual(
+            {assignment["item_id"] for assignment in members[0]["assignments"]},
+            {item.pk for item in self.items},
+        )
+
     def test_resolve_bulk_add_uses_single_sync_contract(self):
         organization = self.people[0].organization
         foreign = self.foreign_person
@@ -267,6 +292,39 @@ class HttpTests(TestCase):
         self.assertEqual(
             [row["id"] for row in created_order.json()["results"]],
             [draft.pk, second.pk, first.pk],
+        )
+
+    def test_registry_completed_date_range_filters_both_bounds(self):
+        organization = self.people[0].organization
+        request_ids = {}
+        for day in (21, 22, 23):
+            created_at = datetime(2026, 11, day, 8, tzinfo=datetime_timezone.utc)
+            completed_at = datetime(2026, 11, day, 12, tzinfo=datetime_timezone.utc)
+            with patch("django.utils.timezone.now", return_value=created_at):
+                request = services.create_request(
+                    organization_id=organization.pk, actor=self.actor,
+                )
+            with patch("django.utils.timezone.now", return_value=completed_at):
+                save_draft(
+                    request_id=request.pk, actor=self.actor,
+                    expected_version=request.version,
+                    members=[{
+                        "employee_id": self.people[0].pk,
+                        "item_ids": [self.items[0].pk],
+                    }],
+                    finish=True,
+                )
+            request_ids[day] = request.pk
+
+        response = self.client.get("/workwear/api/ui/requests/", {
+            "date_basis": "completed",
+            "date_from": "2026-11-22",
+            "date_to": "2026-11-22",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [row["id"] for row in response.json()["results"]],
+            [request_ids[22]],
         )
 
     def test_registry_history_repeat_scan_and_reopen_reason(self):

@@ -164,6 +164,20 @@ class BoundaryPathsTests(TestCase):
         self.assertEqual(results[3]["candidates"][0]["id"], people[2].pk)
         self.assertLessEqual(len(captured), 2)
 
+    def test_initials_do_not_match_incomplete_directory_name(self):
+        snapshot = make_import(employee_count=1)
+        Employee.objects.create(
+            employee_guid=uuid4(), personnel_number="SYN-9002",
+            full_name="Сидоров Иван", organization=self.organization,
+            last_seen_import=snapshot,
+        )
+        result = resolve_many(
+            lines=["Сидоров И.И."], organization_id=self.organization.pk,
+            latest=snapshot, already=set(),
+        )[0]
+        self.assertEqual(result["status"], "not_found")
+        self.assertEqual(result["candidates"], [])
+
     def test_hyphenated_surname_is_independent_of_neighboring_lookup(self):
         snapshot = make_import(employee_count=1)
         person = Employee.objects.create(
@@ -208,6 +222,32 @@ class BoundaryPathsTests(TestCase):
         )[0]
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["candidate_count"], 1)
+        self.assertEqual(result["candidates"][0]["id"], exact.pk)
+
+    def test_short_numeric_lookup_does_not_match_suffix_only(self):
+        snapshot = make_import(employee_count=2)
+        Employee.objects.create(
+            employee_guid=uuid4(), personnel_number="TEST-00123",
+            full_name="Совпадение по окончанию", organization=self.organization,
+            last_seen_import=snapshot,
+        )
+        result = resolve_many(
+            lines=["123"], organization_id=self.organization.pk,
+            latest=snapshot, already=set(),
+        )[0]
+        self.assertEqual(result["status"], "not_found")
+        self.assertEqual(result["candidates"], [])
+
+        exact = Employee.objects.create(
+            employee_guid=uuid4(), personnel_number="123",
+            full_name="Точный короткий номер", organization=self.organization,
+            last_seen_import=snapshot,
+        )
+        result = resolve_many(
+            lines=["123"], organization_id=self.organization.pk,
+            latest=snapshot, already=set(),
+        )[0]
+        self.assertEqual(result["status"], "matched")
         self.assertEqual(result["candidates"][0]["id"], exact.pk)
 
     def test_surname_query_size_grows_linearly(self):
