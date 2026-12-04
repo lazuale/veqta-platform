@@ -264,9 +264,13 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
                 assert response.status == 200, search_record
                 assert expected_employee_id in returned_ids, search_record
                 checkboxes = page.locator('#singleResults input[type="checkbox"]')
-                expect(checkboxes).to_have_count(1, timeout=1000)
+                remaining_ms = int((5.0 - (perf_counter() - search_started)) * 1000)
+                assert remaining_ms > 0, search_record
+                expect(checkboxes).to_have_count(1, timeout=remaining_ms)
                 checkbox = checkboxes.first
-                expect(checkbox).to_be_visible()
+                remaining_ms = int((5.0 - (perf_counter() - search_started)) * 1000)
+                assert remaining_ms > 0, search_record
+                expect(checkbox).to_be_visible(timeout=remaining_ms)
                 actual_employee_id = checkbox.get_attribute("data-pick")
                 search_record.update({
                     "dom_visible": True,
