@@ -3,7 +3,8 @@ from datetime import date
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.db.models import Case, CharField, Count, F, Func, IntegerField, Q, Value, When
+from django.db.models import Case, CharField, Count, DateField, F, Func, IntegerField, Q, Value, When
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
@@ -112,11 +113,31 @@ def registry(request):
     if since and until and since > until:
         raise ValidationError("Начало периода позже окончания")
     qs = Request.objects.all()
-    field = "created_at" if date_basis == "created" else "completed_at"
-    if since:
-        qs = qs.filter(**{f"{field}__date__gte": since})
-    if until:
-        qs = qs.filter(**{f"{field}__date__lte": until})
+    if date_basis == "created":
+        if since:
+            qs = qs.filter(
+                Q(status=RequestStatus.HISTORICAL, historical_date__gte=since)
+                | (~Q(status=RequestStatus.HISTORICAL) & Q(created_at__date__gte=since))
+            )
+        if until:
+            qs = qs.filter(
+                Q(status=RequestStatus.HISTORICAL, historical_date__lte=until)
+                | (~Q(status=RequestStatus.HISTORICAL) & Q(created_at__date__lte=until))
+            )
+        qs = qs.annotate(
+            _registry_date=Case(
+                When(status=RequestStatus.HISTORICAL, then=F("historical_date")),
+                default=TruncDate("created_at"),
+                output_field=DateField(),
+            )
+        )
+        sort_date = F("_registry_date")
+    else:
+        if since:
+            qs = qs.filter(completed_at__date__gte=since)
+        if until:
+            qs = qs.filter(completed_at__date__lte=until)
+        sort_date = F("completed_at")
     if org:
         qs = qs.filter(organization_id=org)
     if status:
@@ -131,7 +152,6 @@ def registry(request):
                 query |= Q(pk=numeric_id)
         qs = qs.filter(query).distinct()
     count = qs.count()
-    sort_date = F(field)
     ordering = (
         (sort_date.desc(nulls_last=True), "-pk")
         if sort_order == "newest"
@@ -152,6 +172,7 @@ def registry(request):
             {"id": r.pk, "organization_id": r.organization_id, "snapshot_organization_name": r.snapshot_organization_name,
              "status": r.status, "version": r.version,
              "created_at": r.created_at.isoformat(),
+             "historical_date": r.historical_date.isoformat() if r.historical_date else None,
              "completed_at": r.completed_at.isoformat() if r.completed_at else None,
              "members_count": member_counts.get(r.pk, 0)}
             for r in requests

@@ -1,10 +1,12 @@
 """Проверяем ограничения PostgreSQL в обход прикладных сервисов."""
+from datetime import date
 from uuid import uuid4
 from django.db import connection, IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from workwear import services
 from workwear.models import Employee, EmployeeImport, Request, RequestAssignment, RequestEmployee, WorkwearEvent
+from workwear.repeats import scan_repeats
 from workwear.sync import save_draft
 from .factories import make_user, make_import, make_employees, make_items, make_organization
 
@@ -144,6 +146,8 @@ class DatabaseGuardsTests(TestCase):
                 self.assertNotIn(message, combined)
         self.assertIn("Сотрудник отсутствует в последнем принятом справочнике", bodies["ww_guard_member_write"])
         self.assertIn("В заявке нет назначений", bodies["ww_guard_request_lifecycle"])
+        self.assertIn("Историческую заявку нельзя изменять", bodies["ww_guard_request_lifecycle"])
+        self.assertIn("Исторические заявки может загружать только служебная роль", bodies["ww_guard_request_lifecycle"])
 
     def test_truncate_forbidden_including_cascade(self):
         # Проверяем отложенные внешние ключи до триггера TRUNCATE.
@@ -161,6 +165,48 @@ class DatabaseGuardsTests(TestCase):
     def test_initial_closed_request_forbidden(self):
         self.rejected(lambda: Request.objects.create(organization_id=make_organization().pk, status="closed",
                       created_by=self.actor, completed_by=self.actor, completed_at=timezone.now()), "ww_request_initial_draft_guard")
+
+    def test_initial_historical_request_forbidden(self):
+        self.rejected(lambda: Request.objects.create(
+            organization_id=self.req.organization_id,
+            status="historical",
+            historical_date=date(2026, 1, 1),
+            created_by=self.actor,
+        ), "ww_request_initial_draft_guard")
+
+    def test_historical_request_is_read_only_and_not_a_completed_issue(self):
+        historical_date = date(2026, 1, 1)
+        Request.objects.filter(pk=self.req.pk).update(
+            status="historical",
+            historical_date=historical_date,
+            version=self.req.version + 1,
+        )
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "historical")
+        self.assertEqual(self.req.historical_date, historical_date)
+        self.assertIsNone(self.req.completed_at)
+        self.assertIsNone(self.req.completed_by_id)
+
+        operations = (
+            lambda: Request.objects.filter(pk=self.req.pk).update(version=self.req.version + 1),
+            lambda: Request.objects.filter(pk=self.req.pk).delete(),
+            lambda: RequestEmployee.objects.filter(pk=self.member.pk).update(snapshot_full_name="Правка"),
+            lambda: RequestEmployee.objects.create(
+                request=self.req, employee=self.people[1], organization_id=self.req.organization_id,
+            ),
+            lambda: RequestEmployee.objects.filter(pk=self.member.pk).delete(),
+            lambda: RequestAssignment.objects.create(request_employee=self.member, item=self.items[1]),
+            lambda: RequestAssignment.objects.filter(pk=self.assignment.pk).delete(),
+        )
+        for operation in operations:
+            with self.subTest(operation=operation):
+                self.rejected(operation)
+
+        warnings = scan_repeats(
+            pairs=[(self.people[0].pk, self.items[0].pk)],
+            as_of_date=date(2026, 12, 4),
+        )
+        self.assertEqual(warnings, {})
 
     def test_status_change_requires_version_increment(self):
         self.rejected(lambda: Request.objects.filter(pk=self.req.pk).update(status="closed", completed_at=timezone.now(),

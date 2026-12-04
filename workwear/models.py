@@ -219,7 +219,7 @@ class Request(models.Model):
                 name="ww_req_id_org_uniq",
             ),
             models.CheckConstraint(
-                condition=Q(status__in=RequestStatus.values),
+                condition=Q(status__in=tuple(RequestStatus.values)),
                 name="ww_req_status_ck",
             ),
             models.CheckConstraint(

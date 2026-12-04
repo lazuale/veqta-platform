@@ -102,7 +102,7 @@ export function installCore(ctx) {
         return `Справочник 1С: ${sourceLabel}принят ${fmt(data.accepted_at)}`;
     };
     const allOrgOptions = (value, all = false) => (all ? `<option value="" ${!value ? 'selected' : ''}>Все организации</option>` : '') + (settings.meta?.registry_organizations || []).map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
-    const tone = (n) => n === 'closed' ? 'Завершена' : 'Черновик';
+    const tone = (n) => n === 'historical' ? 'Историческая' : n === 'closed' ? 'Завершена' : 'Черновик';
     const isDraft = () => settings.request?.status === 'draft';
     const editable = () => isDraft() && can('change_request');
     const newSelection = () => {

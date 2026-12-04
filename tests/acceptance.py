@@ -1,5 +1,6 @@
 """Приёмочные проверки конкурентной записи и интерфейса на временной базе."""
 import argparse
+from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -226,7 +227,10 @@ def check_http_load(server, organization_id, employee_ids, item_ids):
 
 def check_registry(page, base, actor, organization_id, organization_name):
     from playwright.sync_api import expect
-    from workwear.models import Request
+    from django.contrib.auth import get_user_model
+    from workwear.models import (
+        Employee, Request, RequestEmployee, RequestAssignment, WorkwearEvent, WorkwearItem,
+    )
     from workwear.services import create_request
     from .browser_support import database_call, delayed_requests
 
@@ -236,9 +240,37 @@ def check_registry(page, base, actor, organization_id, organization_name):
         previous_count = Request.objects.count()
         for _ in range(page_size):
             create_request(organization_id=organization_id, actor=actor)
-        return previous_count + page_size
 
-    total = database_call(seed)
+        legacy, created = get_user_model().objects.get_or_create(
+            username="legacy",
+            defaults={"is_active": False, "is_staff": False, "is_superuser": False},
+        )
+        if created:
+            legacy.set_unusable_password()
+            legacy.save(update_fields=["password"])
+        elif legacy.is_active or legacy.is_staff or legacy.is_superuser or legacy.has_usable_password():
+            raise AssertionError("Учётная запись legacy должна быть отключена и без пароля")
+
+        employee = Employee.objects.filter(organization_id=organization_id).order_by("pk").first()
+        item = WorkwearItem.objects.filter(is_active=True).order_by("pk").first()
+        historical = Request.objects.create(organization_id=organization_id, created_by=legacy)
+        member = RequestEmployee.objects.create(
+            request=historical, employee=employee, organization_id=organization_id,
+        )
+        RequestAssignment.objects.create(request_employee=member, item=item)
+        Request.objects.filter(pk=historical.pk).update(
+            status="historical", historical_date=date(2026, 1, 1), version=2,
+        )
+        WorkwearEvent.objects.create(
+            request_number=historical.pk,
+            event_type="historical_imported",
+            actor=legacy,
+            actor_username="legacy",
+            details={"source_sha256": "0" * 64, "batch_sha256": "1" * 64},
+        )
+        return previous_count + page_size + 1, historical.pk
+
+    total, historical_id = database_call(seed)
     page.goto(base + "/workwear/")
     counter = page.locator("#registryCount")
     footer = page.locator("#registryFooter")
@@ -262,7 +294,7 @@ def check_registry(page, base, actor, organization_id, organization_name):
     page.get_by_role("button", name="Назад", exact=True).click()
     expect_results(total, page_size)
     organization.select_option(str(organization_id))
-    expect_results(page_size, page_size)
+    expect_results(page_size + 1, page_size)
     status.select_option("closed")
     expect_results(0, 0)
     expect(footer).to_have_text("")
@@ -270,14 +302,37 @@ def check_registry(page, base, actor, organization_id, organization_name):
     expect_results(1, 1)
     status.select_option("")
     expect_results(total, page_size)
+    status.select_option("historical")
+    expect_results(1, 1)
+    historical_row = page.locator(f'tr[data-open="{historical_id}"]')
+    expect(historical_row).to_contain_text("01.01.2026")
+    historical_row.click()
+    expect(page.locator(".vq-badge")).to_have_text("Историческая")
+    expect(page.locator(".vq-sub")).to_contain_text("Дата заявки 01.01.2026")
+    expect(page.locator(".vq-sub")).to_contain_text("Импортировано")
+    expect(page.locator('[data-action="reopen"]')).to_have_count(0)
+    expect(page.locator('[data-action="save"]')).to_have_count(0)
+    expect(page.locator('[data-action="finish"]')).to_have_count(0)
+    expect(page.locator('[data-action="delete-draft"]')).to_have_count(0)
+    expect(page.locator('[data-action="add"]')).to_have_count(0)
+    expect(page.locator(".save-state")).to_have_text("Только просмотр")
+    page.locator('[data-action="back"]').click()
+    status.select_option("")
+    expect_results(total, page_size)
     search.fill(organization_name)
-    expect_results(page_size, page_size)
+    expect_results(page_size + 1, page_size)
     search.fill("Учебный запрос без совпадений")
     expect_results(0, 0)
     page.get_by_role("button", name="Сбросить фильтры").click()
     expect_results(total, page_size)
 
     page.get_by_role("button", name="Период и сортировка").click()
+    page.get_by_label("Начало периода").fill("2026-01-01")
+    page.get_by_label("Конец периода").fill("2026-01-01")
+    expect_results(1, 1)
+    page.get_by_label("Начало периода").fill("")
+    page.get_by_label("Конец периода").fill("")
+    expect_results(total, page_size)
     page.get_by_label("Начало периода").fill("2000-01-02")
     with page.expect_response(lambda response: "/ui/requests/?" in response.url
                               and "date_to=2000-01-01" in response.url) as invalid_period:

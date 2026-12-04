@@ -53,10 +53,12 @@ export function installEditor(ctx) {
         settings.warnings.clear();
         settings.repeatProgress = null;
         settings.repeatEpoch++;
-        settings.repeatState = can('view_employee') ? 'pending' : 'unavailable';
+        settings.repeatState = request.status === 'historical'
+            ? 'not_applicable'
+            : can('view_employee') ? 'pending' : 'unavailable';
         renderEditor();
         ctx.renderOverlay();
-        if (can('view_employee')) void scanRepeats();
+        if (can('view_employee') && request.status !== 'historical') void scanRepeats();
     }
     async function openRequest(id, { route = true, resetView = true } = {}) {
         const epoch = ++settings.refreshEpoch;
@@ -181,6 +183,8 @@ export function installEditor(ctx) {
         const ws = m.assignments.filter(a => warning(m.employee_id, a.item_id));
         if (!m.assignments.length)
             return '<span class="quiet">—</span>';
+        if (settings.repeatState === 'not_applicable')
+            return '<span class="quiet">Не применяется</span>';
         if (settings.repeatState === 'pending')
             return '<span class="quiet" role="status">Проверка повторов…</span>';
         if (settings.repeatState === 'unavailable')
@@ -299,16 +303,20 @@ export function installEditor(ctx) {
             : `<div class="vq-empty"><div class="symbol">${icon('search')}</div><h3>Ничего не найдено</h3><p>Измените поисковый запрос или сбросьте фильтр.</p>${btn('Сбросить поиск', 'reset-member-search')}</div>`;
     }
     function renderEditor() {
-        const r = settings.request, finished = !isDraft(), locked = !editable(), rows = ctx.memberPage().rows;
+        const r = settings.request, finished = r.status === 'closed',
+            historical = r.status === 'historical', locked = !editable(), rows = ctx.memberPage().rows;
         // Сохранение и ошибка сети обновляют ту же заявку: контекст таблицы остаётся.
         // При переходе к другой заявке прежняя прокрутка не переносится.
         const previous = main.dataset.screen === 'editor' && main.dataset.requestId === String(r.id)
             ? $('#editorTable .vq-tablewrap') : null;
         const position = previous && { top: previous.scrollTop, left: previous.scrollLeft };
         const focus = previous && main.contains(document.activeElement) ? ctx.controlSelector(document.activeElement) : null;
-        const title = `<section class="vq-head"><div><nav class="vq-crumb" aria-label="Навигационная цепочка"><button type="button" data-action="back">Заявки</button>${icon('chev')}<span aria-current="page">№ ${r.id}</span></nav><div class="vq-titleline"><h1 tabindex="-1">Состав заявки</h1><span class="vq-badge ${finished ? 'finished' : ''}">${tone(r.status)}</span></div><div class="vq-sub">№ ${r.id} <span class="vq-sub-divider" aria-hidden="true">·</span> ${esc(r.snapshot_organization_name)} <span class="vq-sub-divider" aria-hidden="true">·</span> Создана ${fmt(r.created_at)} ${fmtTime(r.created_at)}${finished ? ' · Завершена ' + fmt(r.completed_at) + ' ' + fmtTime(r.completed_at) : ''}</div></div><div class="vq-actions">${finished ? (can('reopen_request') ? btn('Вернуть в работу', 'reopen', 'primary') : '') : (editable() ? btn('Сохранить', 'save', '', !dirty() ? 'disabled' : '') + btn('Завершить заявку', 'finish', 'primary', !assignedCount() ? 'disabled' : '') : '')}</div></section>`;
+        const dateLine = historical
+            ? `Дата заявки ${fmt(r.historical_date)} · Исторические данные · Импортировано ${fmt(r.created_at)} ${fmtTime(r.created_at)}`
+            : `Создана ${fmt(r.created_at)} ${fmtTime(r.created_at)}${finished ? ' · Завершена ' + fmt(r.completed_at) + ' ' + fmtTime(r.completed_at) : ''}`;
+        const title = `<section class="vq-head"><div><nav class="vq-crumb" aria-label="Навигационная цепочка"><button type="button" data-action="back">Заявки</button>${icon('chev')}<span aria-current="page">№ ${r.id}</span></nav><div class="vq-titleline"><h1 tabindex="-1">Состав заявки</h1><span class="vq-badge ${finished ? 'finished' : historical ? 'historical' : ''}">${tone(r.status)}</span></div><div class="vq-sub">№ ${r.id} <span class="vq-sub-divider" aria-hidden="true">·</span> ${esc(r.snapshot_organization_name)} <span class="vq-sub-divider" aria-hidden="true">·</span> ${dateLine}</div></div><div class="vq-actions">${finished ? (can('reopen_request') ? btn('Вернуть в работу', 'reopen', 'primary') : '') : (editable() ? btn('Сохранить', 'save', '', !dirty() ? 'disabled' : '') + btn('Завершить заявку', 'finish', 'primary', !assignedCount() ? 'disabled' : '') : '')}</div></section>`;
         const digest = `<div class="vq-digest" id="editorDigest">${renderDigest()}</div>`;
-        const toolbar = `<div class="vq-toolbar">${field('ФИО или табельный номер', settings.memberQuery, 'member-search')}<select class="vq-select" data-filter="memberFilter" aria-label="Фильтр сотрудников"><option value="all">Все сотрудники</option>${locked ? '' : `<option value="selected" ${settings.memberFilter === 'selected' ? 'selected' : ''}>Выбранные</option>`}<option value="warn" ${settings.memberFilter === 'warn' ? 'selected' : ''}>С повторами</option><option value="empty" ${settings.memberFilter === 'empty' ? 'selected' : ''}>Без позиций</option></select>${locked ? '' : btn(icon('plus') + ' Добавить', 'add', '')}<div class="vq-grow"></div><div class="vq-toggle" role="group" aria-label="Вид таблицы"><button type="button" data-mode="list" aria-pressed="${settings.tableMode === 'list'}">Список</button>${byItem().length ? `<button type="button" data-mode="matrix" aria-pressed="${settings.tableMode === 'matrix'}">Матрица</button>` : ''}</div></div>`;
+        const toolbar = `<div class="vq-toolbar">${field('ФИО или табельный номер', settings.memberQuery, 'member-search')}<select class="vq-select" data-filter="memberFilter" aria-label="Фильтр сотрудников"><option value="all">Все сотрудники</option>${locked ? '' : `<option value="selected" ${settings.memberFilter === 'selected' ? 'selected' : ''}>Выбранные</option>`}${historical ? '' : `<option value="warn" ${settings.memberFilter === 'warn' ? 'selected' : ''}>С повторами</option>`}<option value="empty" ${settings.memberFilter === 'empty' ? 'selected' : ''}>Без позиций</option></select>${locked ? '' : btn(icon('plus') + ' Добавить', 'add', '')}<div class="vq-grow"></div><div class="vq-toggle" role="group" aria-label="Вид таблицы"><button type="button" data-mode="list" aria-pressed="${settings.tableMode === 'list'}">Список</button>${byItem().length ? `<button type="button" data-mode="matrix" aria-pressed="${settings.tableMode === 'matrix'}">Матрица</button>` : ''}</div></div>`;
         const inner = renderMemberBody(rows, locked);
         const footer = `<div class="footer"><span id="editorFooter">${ctx.pageFooter()}${settings.selected.size ? ' · Выбрано ' + settings.selected.size : ''}</span><span class="vq-actions">${can('view_workwearevent') ? btn('История операций', 'events', 'small ghost') : ''}${locked ? '<span>Только просмотр</span>' : can('delete_request') ? btn('Удалить черновик', 'delete-draft', 'small ghost danger') : ''}</span></div>`;
         const errorBanner = settings.error === 'save' ? `<div class="vq-banner error"><span class="ico" aria-hidden="true">${icon('alert')}</span><div class="copy" role="alert"><b>Изменения не сохранены</b><p>Сервер не подтвердил сохранение. Изменения остались в редакторе.</p></div>${btn('Повторить', 'retry-save', 'small')}</div>` : '';
@@ -329,7 +337,16 @@ export function installEditor(ctx) {
     function renderDigest() {
         const r = settings.request;
         const changed = dirty(), count = assignedCount();
-        return `<span data-stat="n"><b>${r.members.length}</b> ${plural(r.members.length, ['сотрудник', 'сотрудника', 'сотрудников'])}</span><span class="sep"></span><span><b>${count}</b> ${plural(count, ['назначение', 'назначения', 'назначений'])}</span><span class="sep"></span><span class="warn"><b>${settings.repeatState === 'verified' ? warningsCount() : '—'}</b> ${settings.repeatState === 'pending' ? `Проверка повторов…${settings.repeatProgress ? ` ${settings.repeatProgress.done} из ${settings.repeatProgress.total}` : ''}` : settings.repeatState === 'unavailable' ? 'Контроль повторов недоступен' : settings.repeatState === 'failed' ? 'Проверка недоступна' : plural(warningsCount(), ['повторное назначение', 'повторных назначения', 'повторных назначений'])}</span><span class="sep"></span><span><b>${emptyCount()}</b> без позиций</span><span class="save-state ${settings.error ? 'bad' : changed ? 'unsaved' : ''}">${!editable() ? 'Только просмотр' : settings.error === 'conflict' ? 'Конфликт версий' : settings.error === 'refresh' && !changed ? 'Сохранено · требуется обновление' : changed ? 'Есть несохранённые изменения' : 'Сохранено'}</span>`;
+        const repeatLabel = settings.repeatState === 'not_applicable'
+            ? 'Исторические назначения не участвуют в проверке повторов'
+            : settings.repeatState === 'pending'
+                ? `Проверка повторов…${settings.repeatProgress ? ` ${settings.repeatProgress.done} из ${settings.repeatProgress.total}` : ''}`
+                : settings.repeatState === 'unavailable'
+                    ? 'Контроль повторов недоступен'
+                    : settings.repeatState === 'failed'
+                        ? 'Проверка недоступна'
+                        : plural(warningsCount(), ['повторное назначение', 'повторных назначения', 'повторных назначений']);
+        return `<span data-stat="n"><b>${r.members.length}</b> ${plural(r.members.length, ['сотрудник', 'сотрудника', 'сотрудников'])}</span><span class="sep"></span><span><b>${count}</b> ${plural(count, ['назначение', 'назначения', 'назначений'])}</span><span class="sep"></span><span class="warn"><b>${settings.repeatState === 'verified' ? warningsCount() : '—'}</b> ${repeatLabel}</span><span class="sep"></span><span><b>${emptyCount()}</b> без позиций</span><span class="save-state ${settings.error ? 'bad' : changed ? 'unsaved' : ''}">${!editable() ? 'Только просмотр' : settings.error === 'conflict' ? 'Конфликт версий' : settings.error === 'refresh' && !changed ? 'Сохранено · требуется обновление' : changed ? 'Есть несохранённые изменения' : 'Сохранено'}</span>`;
     }
     function refreshMemberRows({ resetScroll = false, viewOnly = false } = {}) {
         if (settings.screen !== 'editor')

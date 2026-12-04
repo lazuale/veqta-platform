@@ -111,6 +111,7 @@ def as_request(req):
         "id": req.pk, "organization_id": req.organization_id, "snapshot_organization_name": req.snapshot_organization_name,
         "status": req.status, "version": req.version,
         "created_at": req.created_at.isoformat(),
+        "historical_date": req.historical_date.isoformat() if req.historical_date else None,
         "completed_at": req.completed_at.isoformat() if req.completed_at else None,
         "created_by_id": req.created_by_id,
         "completed_by_id": req.completed_by_id,
@@ -140,7 +141,7 @@ def request_detail(request, request_id):
     rows = list(
         Request.objects.filter(pk=request_id).values(
             "id", "organization_id", "snapshot_organization_name", "status",
-            "version", "created_at", "completed_at", "created_by_id", "completed_by_id",
+            "version", "created_at", "historical_date", "completed_at", "created_by_id", "completed_by_id",
             "members__id", "members__employee_id", "members__snapshot_full_name",
             "members__snapshot_personnel_number", "members__snapshot_organization_name",
             "members__organization_id", "members__snapshot_position_name",
@@ -162,6 +163,7 @@ def request_detail(request, request_id):
         "status": header["status"],
         "version": header["version"],
         "created_at": header["created_at"].isoformat(),
+        "historical_date": header["historical_date"].isoformat() if header["historical_date"] else None,
         "completed_at": header["completed_at"].isoformat() if header["completed_at"] else None,
         "created_by_id": header["created_by_id"],
         "completed_by_id": header["completed_by_id"],
