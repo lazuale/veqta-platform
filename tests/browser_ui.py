@@ -265,8 +265,10 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
                 assert expected_employee_id in returned_ids, search_record
                 checkbox = page.locator(f'[data-pick="{expected_employee_id}"]')
                 expect(checkbox).to_be_visible(timeout=1000)
+                total_elapsed = perf_counter() - search_started
                 search_record["dom_visible"] = True
-                search_record["total_seconds"] = round(perf_counter() - search_started, 3)
+                search_record["total_seconds"] = round(total_elapsed, 3)
+                assert total_elapsed <= 5.0, search_record
             except Exception as exc:
                 search_record["total_seconds"] = round(perf_counter() - search_started, 3)
                 search_record["error"] = str(exc)
