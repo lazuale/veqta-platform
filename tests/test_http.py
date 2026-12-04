@@ -363,7 +363,7 @@ class HttpTests(TestCase):
         historical_warning = warnings[(self.people[1].pk, self.items[0].pk)]
         self.assertEqual(historical_warning["previous_request_id"], historical.pk)
         self.assertEqual(
-            historical_warning["previous_request_date"],
+            historical_warning["previous_completion_date"],
             historical_date.isoformat(),
         )
         self.assertEqual(self.client.post(base + "repeat-scan/", {
