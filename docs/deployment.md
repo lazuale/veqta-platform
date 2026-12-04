@@ -123,7 +123,8 @@ python3.14 -m venv "$app/.venv"
     export DB_MIGRATION_PASSWORD=$DB_PASSWORD
     set -a; source "$config"; set +a
     PGHOST=/var/run/postgresql PGPORT=5432 PGUSER=postgres \
-      runuser -u postgres -- "$app/.venv/bin/python" "$app/scripts/bootstrap_database.py" "$target"
+      runuser --preserve-environment -u postgres -- \
+        "$app/.venv/bin/python" "$app/scripts/bootstrap_database.py" "$target"
 )
 runuser -u "$actor" -- test -r "$app/manage.py"
 runuser -u "$actor" -- test -x "$app/.venv/bin/python"
