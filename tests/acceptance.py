@@ -277,7 +277,14 @@ def check_registry(page, base, actor, organization_id, organization_name):
             event_type="historical_imported",
             actor=legacy,
             actor_username="legacy",
-            details={"source_sha256": "0" * 64, "batch_sha256": "1" * 64},
+            details={
+                "source_file": "veqta_workwear_legacy_2026.csv",
+                "source_sha256": "0" * 64,
+                "batch_sha256": "1" * 64,
+                "historical_date": "2026-01-01",
+                "members": 1,
+                "assignments": 1,
+            },
         )
         return previous_count + page_size + 1, historical.pk
 
