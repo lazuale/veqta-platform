@@ -31,7 +31,7 @@ if [[ -z "$pg_bin_dir" ]]; then
 fi
 
 export PATH="$pg_bin_dir:${PATH:-/usr/bin:/bin}"
-printf 'Утилиты PostgreSQL 19: %s\\n' "$pg_bin_dir"
+printf 'Утилиты PostgreSQL 19: %s\n' "$pg_bin_dir"
 
 for tool in initdb pg_ctl psql pg_dump pg_restore; do
   if ! command -v "$tool" >/dev/null 2>&1; then
