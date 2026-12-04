@@ -2,6 +2,7 @@
 import base64
 import json
 from pathlib import Path
+from time import perf_counter
 
 from .browser_support import live_server, sign_in
 
@@ -29,11 +30,14 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
     from playwright.sync_api import expect
 
     destination.mkdir(parents=True, exist_ok=True)
-    audits, geometry, errors = {}, {}, []
+    audits, geometry, errors, searches, search_responses = {}, {}, [], [], []
     context = browser.new_context(locale="ru-RU", timezone_id="Europe/Moscow", reduced_motion="reduce",
         ignore_https_errors=server.ca_file is not None)
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("response", lambda response: search_responses.append({
+        "url": response.url, "status": response.status
+    }) if "/workwear/api/ui/employees/" in response.url else None)
     base = server.url
     sign_in(page, base, data["username"], data["password"])
     editor = f"/workwear/?request={data['request']}"
@@ -232,8 +236,41 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
             single.click()
             if not reference:
                 expect(single).to_have_attribute("aria-pressed", "true")
-            page.locator("#oneSearch").fill("RC-0998")
-            expect(page.locator("[data-pick]")).to_be_visible()
+            expected_employee_id = data["people"][-2]
+            search_record = {
+                "viewport": width,
+                "query": "RC-0998",
+                "expected_employee_id": expected_employee_id,
+            }
+            searches.append(search_record)
+            search_started = perf_counter()
+            try:
+                with page.expect_response(
+                    lambda response: response.request.method == "GET"
+                    and response.url.split("?", 1)[0].endswith("/workwear/api/ui/employees/")
+                    and "q=RC-0998" in response.url,
+                    timeout=5000,
+                ) as search_response:
+                    page.locator("#oneSearch").fill("RC-0998")
+                response = search_response.value
+                payload = response.json()
+                returned_ids = [row.get("id") for row in payload.get("results", [])]
+                search_record.update({
+                    "response_status": response.status,
+                    "response_seconds": round(perf_counter() - search_started, 3),
+                    "result_count": payload.get("count"),
+                    "returned_employee_ids": returned_ids,
+                })
+                assert response.status == 200, search_record
+                assert expected_employee_id in returned_ids, search_record
+                checkbox = page.locator(f'[data-pick="{expected_employee_id}"]')
+                expect(checkbox).to_be_visible(timeout=1000)
+                search_record["dom_visible"] = True
+                search_record["total_seconds"] = round(perf_counter() - search_started, 3)
+            except Exception as exc:
+                search_record["total_seconds"] = round(perf_counter() - search_started, 3)
+                search_record["error"] = str(exc)
+                raise
             capture("employee-picker", detailed=detailed)
             if detailed:
                 page.locator("[data-pick]").check()
@@ -281,6 +318,9 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
         (destination / "geometry.json").write_text(json.dumps(geometry, ensure_ascii=False, indent=2))
         (destination / "accessibility.json").write_text(json.dumps(audits, ensure_ascii=False, indent=2))
         (destination / "javascript-errors.json").write_text(json.dumps(errors, ensure_ascii=False, indent=2))
+        (destination / "employee-search.json").write_text(json.dumps({
+            "checks": searches, "responses": search_responses,
+        }, ensure_ascii=False, indent=2))
         context.close()
 
     violations = {name: result["violations"] for name, result in audits.items() if result["violations"]}
