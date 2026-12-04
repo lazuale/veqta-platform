@@ -5,10 +5,44 @@ umask 077
 [[ $# == 0 || ( $# == 1 && "$1" == --browser ) ]] || exit 2
 [[ $(id -u) != 0 ]] || { echo 'Запустите проверки от обычного пользователя' >&2; exit 2; }
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+# На Ubuntu бинарные файлы PostgreSQL находятся в каталоге своей версии
+# и не всегда добавлены в PATH обычного пользователя.
+pg_bin_dir="${PG_BIN_DIR:-}"
+if [[ -z "$pg_bin_dir" ]] && command -v pg_config >/dev/null 2>&1; then
+  pg_bin_dir=$(pg_config --bindir 2>/dev/null || true)
+fi
+
+if [[ -z "$pg_bin_dir" || ! -x "$pg_bin_dir/initdb" ||
+      "$("$pg_bin_dir/initdb" --version 2>/dev/null || true)" != *") 19."* ]]; then
+  pg_bin_dir=""
+  for candidate in /usr/lib/postgresql/19/bin /usr/pgsql-19/bin; do
+    if [[ -x "$candidate/initdb" &&
+          "$("$candidate/initdb" --version 2>/dev/null || true)" == *") 19."* ]]; then
+      pg_bin_dir=$candidate
+      break
+    fi
+  done
+fi
+
+if [[ -z "$pg_bin_dir" ]]; then
+  echo "Не найден каталог утилит PostgreSQL 19. Установите PostgreSQL 19 или задайте PG_BIN_DIR." >&2
+  exit 2
+fi
+
+export PATH="$pg_bin_dir:${PATH:-/usr/bin:/bin}"
+printf 'Утилиты PostgreSQL 19: %s\\n' "$pg_bin_dir"
+
 for tool in initdb pg_ctl psql pg_dump pg_restore; do
-  [[ "$("$tool" --version)" == *") 19."* ]] || {
-    echo "Нужна утилита PostgreSQL 19: $tool" >&2; exit 2;
-  }
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Не найдена утилита PostgreSQL 19: $tool" >&2
+    exit 2
+  fi
+  version=$("$tool" --version)
+  if [[ "$version" != *") 19."* ]]; then
+    echo "Нужна утилита PostgreSQL 19: $tool; обнаружено: $version" >&2
+    exit 2
+  fi
 done
 
 lab=$(mktemp -d)
