@@ -116,6 +116,17 @@ def inventory(conn):
         else:
             continue
         state[name] = conn.execute(statement.format(sql.Identifier(name))).fetchall()
+        if name == "workwear_request":
+            legacy_columns = sql.SQL("""
+                SELECT count(*), md5(string_agg(value, ',' ORDER BY value))
+                FROM (
+                    SELECT (to_jsonb(row) - 'historical_date')::text AS value
+                    FROM public.{} AS row
+                ) AS table_rows
+            """)
+            state["workwear_request_without_historical_date"] = conn.execute(
+                legacy_columns.format(sql.Identifier(name))
+            ).fetchall()
     return state
 
 
@@ -162,11 +173,29 @@ TRANSLATED_GUARDS = {
 def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     """Проверяем только ожидаемые изменения новых миграций и сохранность остального."""
     previous_ids, current_ids = set(before_ids), set(after_ids)
-    assert previous_ids <= current_ids, "Миграция пересоздала существующие объекты PostgreSQL"
-    assert len(current_ids - previous_ids) == 3, "Миграция добавила неожиданные объекты PostgreSQL"
+    removed_ids, added_ids = previous_ids - current_ids, current_ids - previous_ids
+    assert len(removed_ids) == 2, "Миграция пересоздала неожиданные объекты PostgreSQL"
+    assert len(added_ids) == 5, "Миграция добавила неожиданные объекты PostgreSQL"
 
-    for label in ("база", "схема", "ограничения"):
+    for label in ("база", "схема"):
         assert after[label] == before[label], f"Неожиданно изменились: {label}"
+
+    before_constraints = {(row[0], row[1]): row for row in before["ограничения"]}
+    after_constraints = {(row[0], row[1]): row for row in after["ограничения"]}
+    assert before_constraints.keys() == after_constraints.keys()
+    historical_constraints = {
+        ("workwear_request", "ww_req_status_ck"),
+        ("workwear_request", "ww_req_completion_ck"),
+    }
+    for key, previous in before_constraints.items():
+        current = after_constraints[key]
+        if key not in historical_constraints:
+            assert current == previous, f"Неожиданно изменилось ограничение {key}"
+            continue
+        assert current[:6] == previous[:6], f"Изменились свойства ограничения {key}"
+        assert "historical" in current[6], f"Ограничение {key} не учитывает историческое состояние"
+        if key[1] == "ww_req_completion_ck":
+            assert "historical_date" in current[6], "Ограничение состояния не проверяет исходную дату"
     if contour == "dev":
         # В DEV миграция 0002 впервые закрепляет права по умолчанию.
         assert after["права по умолчанию"] != before["права по умолчанию"]
@@ -199,7 +228,12 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
             assert current == previous, f"Неожиданно изменились метаданные public.{name}"
 
         if previous[1] == "r" and name != "django_migrations":
-            assert after[name] == before[name], f"Миграция изменила данные public.{name}"
+            if name == "workwear_request":
+                assert after["workwear_request_without_historical_date"] == before[
+                    "workwear_request_without_historical_date"
+                ], "Миграция изменила существующие данные заявок"
+            else:
+                assert after[name] == before[name], f"Миграция изменила данные public.{name}"
         elif previous[1] == "S" and name != "django_migrations_id_seq":
             assert after[name] == before[name], f"Миграция изменила состояние последовательности public.{name}"
 
@@ -425,9 +459,13 @@ def check_upgrade(contour):
             ("0004_import_history_append_only",),
             ("0005_russian_guard_messages",),
             ("0006_employee_delete_protection",),
+            ("0007_historical_requests",),
         ]
         assert workwear_migrations(owner) == expected_history
         after = inventory(owner)
+        assert owner.execute(
+            "SELECT count(*) FROM public.workwear_request WHERE historical_date IS NOT NULL"
+        ).fetchone() == (0,), "Миграция изменила исходные даты существующих заявок"
         check_upgrade_delta(before, after, identities, object_ids(owner), contour)
         check_employee_delete_drift(contour, owner)
         check_workwear_catalog_drift(contour, owner)
