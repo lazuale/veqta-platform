@@ -1,8 +1,11 @@
 """Добавляем отдельное неизменяемое состояние для исторических заявок."""
 from importlib import import_module
 
+from django.conf import settings
 from django.db import migrations, models
 from django.db.models import Q
+
+from config.database import database_role, verify_connection
 
 
 NEW_FUNCTION_BODY = """BEGIN
@@ -143,11 +146,19 @@ def _set_lifecycle_function(schema_editor, body):
     )
 
 
+def _verify_migrator(schema_editor):
+    database = schema_editor.connection
+    runtime = database_role(settings.VEQTA_ENV)
+    verify_connection(database, database.settings_dict["NAME"], f"{runtime}_migrator")
+
+
 def update_lifecycle(apps, schema_editor):
+    _verify_migrator(schema_editor)
     _set_lifecycle_function(schema_editor, NEW_FUNCTION_BODY)
 
 
 def restore_lifecycle(apps, schema_editor):
+    _verify_migrator(schema_editor)
     initial = import_module("workwear.migrations.0001_initial")
     operation = next(
         item for item in initial.Migration.operations

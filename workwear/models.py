@@ -168,6 +168,7 @@ class WorkwearItem(models.Model):
 class RequestStatus(models.TextChoices):
     DRAFT = "draft", "Черновик"
     CLOSED = "closed", "Завершена"
+    HISTORICAL = "historical", "Историческая"
 
 
 class Request(models.Model):
@@ -182,6 +183,11 @@ class Request(models.Model):
     )
     version = models.IntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
+    historical_date = models.DateField(
+        "Дата исторической заявки",
+        null=True,
+        blank=True,
+    )
     completed_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -232,11 +238,19 @@ class Request(models.Model):
                         status=RequestStatus.DRAFT,
                         completed_at__isnull=True,
                         completed_by__isnull=True,
+                        historical_date__isnull=True,
                     )
                     | Q(
                         status=RequestStatus.CLOSED,
                         completed_at__isnull=False,
                         completed_by__isnull=False,
+                        historical_date__isnull=True,
+                    )
+                    | Q(
+                        status=RequestStatus.HISTORICAL,
+                        completed_at__isnull=True,
+                        completed_by__isnull=True,
+                        historical_date__isnull=False,
                     )
                 ),
                 name="ww_req_completion_ck",
