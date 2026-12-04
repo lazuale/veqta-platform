@@ -83,10 +83,13 @@ def inventory(conn):
         """,
         "ограничения": """
             SELECT conrelid::regclass::text, conname, contype, convalidated, condeferrable, condeferred,
-                   -- При восстановлении PG19 может перенести это приведение на элементы массива.
-                   replace(pg_get_constraintdef(oid),
-                       '(ARRAY[''draft''::character varying, ''closed''::character varying])::text[]',
-                       'ARRAY[(''draft''::character varying)::text, (''closed''::character varying)::text]')
+                   -- При восстановлении PG19 может перенести приведение на элементы массива.
+                   replace(
+                       replace(pg_get_constraintdef(oid),
+                           '(ARRAY[''draft''::character varying, ''closed''::character varying])::text[]',
+                           'ARRAY[(''draft''::character varying)::text, (''closed''::character varying)::text]'),
+                       '(ARRAY[''draft''::character varying, ''closed''::character varying, ''historical''::character varying])::text[]',
+                       'ARRAY[(''draft''::character varying)::text, (''closed''::character varying)::text, (''historical''::character varying)::text]')
             FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY 1, 2
         """,
         "права по умолчанию": """

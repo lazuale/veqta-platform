@@ -229,7 +229,7 @@ def check_registry(page, base, actor, organization_id, organization_name):
     from playwright.sync_api import expect
     from django.contrib.auth import get_user_model
     from workwear.models import (
-        Employee, Request, RequestEmployee, RequestAssignment, WorkwearEvent, WorkwearItem,
+        Employee, EmployeeImport, Request, RequestEmployee, RequestAssignment, WorkwearEvent, WorkwearItem,
     )
     from workwear.services import create_request
     from .browser_support import database_call, delayed_requests
@@ -252,6 +252,17 @@ def check_registry(page, base, actor, organization_id, organization_name):
             raise AssertionError("Учётная запись legacy должна быть отключена и без пароля")
 
         employee = Employee.objects.filter(organization_id=organization_id).order_by("pk").first()
+        if employee is None:
+            snapshot = EmployeeImport.objects.order_by("-accepted_at", "-pk").first()
+            if snapshot is None:
+                raise AssertionError("Нет принятой кадровой выгрузки для исторического теста")
+            employee = Employee.objects.create(
+                employee_guid=uuid4(),
+                personnel_number="HIST-TEST-0001",
+                full_name="Исторический сотрудник теста",
+                organization_id=organization_id,
+                last_seen_import=snapshot,
+            )
         item = WorkwearItem.objects.filter(is_active=True).order_by("pk").first()
         historical = Request.objects.create(organization_id=organization_id, created_by=legacy)
         member = RequestEmployee.objects.create(
