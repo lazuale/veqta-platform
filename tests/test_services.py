@@ -15,6 +15,7 @@ from workwear.sync import save_draft
 from .factories import (
     can_acquire_roster_lock, install_test_trigger,
     make_user, make_import, make_employees, make_items, make_organization,
+    make_historical_request,
 )
 
 
@@ -206,6 +207,68 @@ class LifecycleTests(TestCase):
             pair = (self.people[0].pk, item.pk)
             self.assertIn(pair, scan_repeats(pairs={pair}, as_of_date=today+timedelta(days=item.validity_days-1)))
             self.assertNotIn(pair, scan_repeats(pairs={pair}, as_of_date=today+timedelta(days=item.validity_days)))
+
+    def test_historical_request_counts_as_previous_issue(self):
+        today = timezone.localdate()
+        issue_date = today - timedelta(days=120)
+        historical = make_historical_request(
+            employee=self.people[0], item=self.items[0],
+            actor=self.actor, issue_date=issue_date,
+        )
+        pair = (self.people[0].pk, self.items[0].pk)
+        warning = scan_repeats(pairs={pair}, as_of_date=today)[pair]
+
+        self.assertEqual(warning.previous_request_id, historical.pk)
+        self.assertEqual(warning.previous_request_date, issue_date)
+        self.assertEqual(warning.elapsed_days, 120)
+        self.assertEqual(
+            warning.remaining_days,
+            self.items[0].validity_days - 120,
+        )
+
+    def test_latest_issue_date_wins_between_closed_and_historical(self):
+        today = timezone.localdate()
+        old_created_at = timezone.now() - timedelta(days=210)
+        old_completed_at = timezone.now() - timedelta(days=200)
+
+        with patch("workwear.services.timezone.now", return_value=old_created_at):
+            previous = services.create_request(
+                organization_id=self.people[0].organization_id,
+                actor=self.actor,
+            )
+        with patch("workwear.services.timezone.now", return_value=old_completed_at):
+            save_draft(
+                request_id=previous.pk,
+                actor=self.actor,
+                expected_version=previous.version,
+                members=[{
+                    "employee_id": self.people[0].pk,
+                    "item_ids": [self.items[0].pk],
+                }],
+                finish=True,
+            )
+
+        issue_date = today - timedelta(days=100)
+        historical = make_historical_request(
+            employee=self.people[0], item=self.items[0],
+            actor=self.actor, issue_date=issue_date,
+        )
+        pair = (self.people[0].pk, self.items[0].pk)
+        warning = scan_repeats(pairs={pair}, as_of_date=today)[pair]
+
+        self.assertEqual(warning.previous_request_id, historical.pk)
+        self.assertEqual(warning.elapsed_days, 100)
+
+    def test_future_historical_date_does_not_hide_previous_issue(self):
+        self.save(finish=True, people=[self.people[0]], items=[self.items[0]])
+        today = timezone.localdate()
+        make_historical_request(
+            employee=self.people[0], item=self.items[0],
+            actor=self.actor, issue_date=today + timedelta(days=2),
+        )
+        pair = (self.people[0].pk, self.items[0].pk)
+        warning = scan_repeats(pairs={pair}, as_of_date=today)[pair]
+        self.assertEqual(warning.previous_request_id, self.req.pk)
 
     def test_repeat_warning_does_not_block_new_assignment(self):
         self.save(finish=True)

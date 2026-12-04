@@ -1,10 +1,11 @@
 """Предупреждаем о повторной выдаче, но не запрещаем её."""
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Case, DateField, F, Q, When
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from .limits import MAX_REPEAT_PAIRS
@@ -14,14 +15,14 @@ from .models import RequestAssignment, RequestStatus, WorkwearItem
 @dataclass(frozen=True)
 class RepeatWarning:
     previous_request_id: int
-    previous_completion_date: date
+    previous_request_date: date
     elapsed_days: int
     validity_days: int
     remaining_days: int
 
 
 def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
-    """Исключаем будущие даты, чтобы они не скрыли последнюю завершённую выдачу."""
+    """Считаем закрытые и исторические назначения по исходной дате выдачи."""
     reference = as_of_date if as_of_date is not None else timezone.localdate()
     if isinstance(reference, datetime) or not isinstance(reference, date):
         raise ValidationError("Неверная дата проверки повторов")
@@ -54,34 +55,39 @@ def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
     for employee_ids, item_ids in by_people.items():
         pair_filter |= Q(request_employee__employee_id__in=employee_ids, item_id__in=item_ids)
     history = RequestAssignment.objects.filter(
-        pair_filter, request_employee__request__status=RequestStatus.CLOSED,
+        pair_filter,
+        request_employee__request__status__in=(
+            RequestStatus.CLOSED, RequestStatus.HISTORICAL,
+        ),
+    ).annotate(
+        _request_date=Case(
+            When(
+                request_employee__request__status=RequestStatus.HISTORICAL,
+                then=F("request_employee__request__historical_date"),
+            ),
+            default=TruncDate("request_employee__request__completed_at"),
+            output_field=DateField(),
+        )
     )
     if exclude_request_id is not None:
         history = history.exclude(request_employee__request_id=exclude_request_id)
-    # Исключаем будущие даты до DISTINCT ON, иначе они могут скрыть последнюю выдачу.
-    if reference < date.max:
-        next_day = timezone.make_aware(
-            datetime.combine(reference + timedelta(days=1), time.min),
-            timezone.get_current_timezone(),
-        )
-        history = history.filter(request_employee__request__completed_at__lt=next_day)
-    # DISTINCT ON оставляет последнюю выдачу для каждой пары.
+    # Будущая дата не должна скрывать более раннее назначение.
+    history = history.filter(_request_date__lte=reference)
+    # DISTINCT ON оставляет последнее назначение для каждой пары.
     history = history.order_by(
-        "request_employee__employee_id", "item_id",
-        "-request_employee__request__completed_at", "-pk",
+        "request_employee__employee_id", "item_id", "-_request_date", "-pk",
     ).distinct("request_employee__employee_id", "item_id").values_list(
         "request_employee__employee_id", "item_id",
-        "request_employee__request_id", "request_employee__request__completed_at", "snapshot_validity_days",
+        "request_employee__request_id", "_request_date", "snapshot_validity_days",
     )
     warnings = {}
-    for employee_id, item_id, request_id, completed_at, validity in history.iterator(chunk_size=1000):
+    for employee_id, item_id, request_id, request_date, validity in history.iterator(chunk_size=1000):
         key = (employee_id, item_id)
-        completion_date = timezone.localtime(completed_at).date()
-        elapsed = (reference - completion_date).days
+        elapsed = (reference - request_date).days
         if elapsed < validity:
             warnings[key] = RepeatWarning(
                 previous_request_id=request_id,
-                previous_completion_date=completion_date,
+                previous_request_date=request_date,
                 elapsed_days=elapsed,
                 validity_days=validity,
                 remaining_days=validity - elapsed,

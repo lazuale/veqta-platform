@@ -378,7 +378,7 @@ def repeat_scan(request, request_id):
             "employee_id": employee_id,
             "item_id": item_id,
             "previous_request_id": warning.previous_request_id,
-            "previous_completion_date": warning.previous_completion_date.isoformat(),
+            "previous_request_date": warning.previous_request_date.isoformat(),
             "remaining_days": warning.remaining_days,
             "validity_days": warning.validity_days,
         }

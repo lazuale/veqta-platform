@@ -3,8 +3,12 @@ import secrets
 from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.db import connection
+from django.db.models import F
 from django.utils import timezone
-from workwear.models import Employee, EmployeeImport, Organization, WorkwearItem
+from workwear.models import (
+    Employee, EmployeeImport, Organization, Request, RequestAssignment,
+    RequestEmployee, RequestStatus, WorkwearItem,
+)
 
 
 def make_user(*, administrator=True):
@@ -52,6 +56,40 @@ def make_items(count=2):
                      sort_order=i) for i in range(count)
     ])
 
+
+
+def make_historical_request(*, employee, item, actor, issue_date):
+    """Создаёт неизменяемую историческую заявку штатным порядком записи."""
+    request = Request.objects.create(
+        organization=employee.organization,
+        created_by=actor,
+        snapshot_organization_name="",
+    )
+    member = RequestEmployee.objects.create(
+        request=request,
+        employee=employee,
+        organization=employee.organization,
+        snapshot_full_name="",
+        snapshot_personnel_number="",
+        snapshot_organization_name="",
+        snapshot_position_name="",
+        snapshot_department_name="",
+    )
+    RequestAssignment.objects.create(
+        request_employee=member,
+        item=item,
+        snapshot_item_code="",
+        snapshot_item_name="",
+        snapshot_item_category="",
+        snapshot_validity_days=1,
+    )
+    Request.objects.filter(pk=request.pk).update(
+        status=RequestStatus.HISTORICAL,
+        historical_date=issue_date,
+        version=F("version") + 1,
+    )
+    request.refresh_from_db()
+    return request
 
 
 def install_test_trigger(name, table, body, *, event="INSERT"):

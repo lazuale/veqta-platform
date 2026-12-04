@@ -338,7 +338,7 @@ export function installEditor(ctx) {
         const r = settings.request;
         const changed = dirty(), count = assignedCount();
         const repeatLabel = settings.repeatState === 'not_applicable'
-            ? 'Исторические назначения не участвуют в проверке повторов'
+            ? 'Проверка повторов не выполняется для исторической заявки'
             : settings.repeatState === 'pending'
                 ? `Проверка повторов…${settings.repeatProgress ? ` ${settings.repeatProgress.done} из ${settings.repeatProgress.total}` : ''}`
                 : settings.repeatState === 'unavailable'

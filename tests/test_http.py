@@ -1,12 +1,13 @@
 """Проверяем вход, права, CSRF и HTTP API."""
 import json
-from datetime import datetime, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 
 from workwear import services
 from workwear.api import payload, query_organization_id
@@ -18,6 +19,7 @@ from workwear.sync import save_draft
 from .factories import (
     can_acquire_roster_lock, install_test_trigger,
     make_user, make_import, make_employees, make_items, make_organization,
+    make_historical_request,
 )
 
 
@@ -333,16 +335,37 @@ class HttpTests(TestCase):
         completed = save_draft(request_id=prior.pk, actor=self.actor, expected_version=prior.version,
                                members=[{"employee_id": self.people[0].pk,
                                          "item_ids": [self.items[0].pk]}], finish=True)
+        historical_date = timezone.localdate() - timedelta(days=120)
+        historical = make_historical_request(
+            employee=self.people[1], item=self.items[0],
+            actor=self.actor, issue_date=historical_date,
+        )
         draft = services.create_request(organization_id=organization.pk, actor=self.actor)
         base = f"/workwear/api/ui/requests/{draft.pk}/"
         history = self.client.get(base + f"employees/{self.people[0].pk}/history/")
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()["results"][0]["request_id"], prior.pk)
         scan = self.client.post(base + "repeat-scan/", {
-            "pairs": [{"employee_id": self.people[0].pk, "item_id": self.items[0].pk}],
+            "pairs": [
+                {"employee_id": self.people[0].pk, "item_id": self.items[0].pk},
+                {"employee_id": self.people[1].pk, "item_id": self.items[0].pk},
+            ],
         }, content_type="application/json")
         self.assertEqual(scan.status_code, 200)
-        self.assertEqual(scan.json()["warnings"][0]["previous_request_id"], prior.pk)
+        warnings = {
+            (warning["employee_id"], warning["item_id"]): warning
+            for warning in scan.json()["warnings"]
+        }
+        self.assertEqual(
+            warnings[(self.people[0].pk, self.items[0].pk)]["previous_request_id"],
+            prior.pk,
+        )
+        historical_warning = warnings[(self.people[1].pk, self.items[0].pk)]
+        self.assertEqual(historical_warning["previous_request_id"], historical.pk)
+        self.assertEqual(
+            historical_warning["previous_request_date"],
+            historical_date.isoformat(),
+        )
         self.assertEqual(self.client.post(base + "repeat-scan/", {
             "pairs": [{"employee_id": self.people[0].pk, "item_id": self.items[0].pk}] * 2,
         }, content_type="application/json").status_code, 400)
