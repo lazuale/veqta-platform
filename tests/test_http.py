@@ -363,9 +363,10 @@ class HttpTests(TestCase):
         historical_warning = warnings[(self.people[1].pk, self.items[0].pk)]
         self.assertEqual(historical_warning["previous_request_id"], historical.pk)
         self.assertEqual(
-            historical_warning["previous_completion_date"],
+            historical_warning["previous_request_date"],
             historical_date.isoformat(),
         )
+        self.assertNotIn("previous_completion_date", historical_warning)
         self.assertEqual(self.client.post(base + "repeat-scan/", {
             "pairs": [{"employee_id": self.people[0].pk, "item_id": self.items[0].pk}] * 2,
         }, content_type="application/json").status_code, 400)
