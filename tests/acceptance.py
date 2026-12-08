@@ -12,24 +12,30 @@ from .browser_support import live_server, sign_in
 
 
 def check_race(actor, people, items):
-    """Из двух конкурентных записей одна должна получить конфликт версии."""
+    """Проверяем гонку двух пользователей за одну пару сотрудник–позиция."""
     from django.db import connections
     from django.contrib.auth import get_user_model
     from workwear import services
-    from workwear.models import WorkwearEvent
+    from workwear.models import RequestAssignment, WorkwearEvent
     from workwear.sync import save_draft
-    req = services.create_request(organization_id=people[0].organization_id, actor=actor)
-    barrier = Barrier(2)
     from .factories import make_user
-    users = [actor.pk, make_user().pk]
 
-    def worker(arguments):
+    person, item = people[0], items[0]
+    req = services.create_request(organization_id=person.organization_id, actor=actor)
+    users = [actor.pk, make_user().pk]
+    barrier = Barrier(2)
+    members = [{"employee_id": person.pk, "item_ids": [item.pk]}]
+
+    def worker(user_id):
         try:
-            person, user_id = arguments
             user = get_user_model().objects.get(pk=user_id)
             barrier.wait(timeout=10)
-            save_draft(request_id=req.pk, actor=user, expected_version=1,
-                       members=[{"employee_id": person.pk, "item_ids": [items[0].pk]}])
+            save_draft(
+                request_id=req.pk,
+                actor=user,
+                expected_version=1,
+                members=members,
+            )
             return "saved"
         except services.WorkwearConflict:
             return "conflict"
@@ -37,14 +43,21 @@ def check_race(actor, people, items):
             connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(worker, zip(people[:2], users)))
+        results = list(pool.map(worker, users))
     assert sorted(results) == ["conflict", "saved"], results
+
     req.refresh_from_db()
+    pairs = list(RequestAssignment.objects.filter(
+        request_employee__request_id=req.pk,
+    ).values_list("request_employee__employee_id", "item_id"))
     assert req.version == 2 and req.members.count() == 1
+    assert pairs == [(person.pk, item.pk)], pairs
     assert WorkwearEvent.objects.filter(request_number=req.pk).count() == 2
-    print("Конкурентное сохранение двух пользователей: одна успешная запись и один конфликт; частичных изменений нет")
-
-
+    print(
+        "Конкурентное сохранение двух пользователей: одна и та же пара; "
+        "одна запись, один конфликт версии, история без частичных изменений",
+        flush=True,
+    )
 def check_parallel_load(organization_id, employee_ids, item_ids, users=8):
     from django.db import connections
     from django.contrib.auth import get_user_model
@@ -195,33 +208,97 @@ def check_http_load(server, organization_id, employee_ids, item_ids):
         stored = database_call(lambda: persisted(request_id))
         assert stored["pairs"] == expected and stored["version"] == 2 and stored["events"] == 2
 
-    # Конкурентные сессии должны получить 200 и 409 без частичной записи.
+    # Две независимые HTTP-сессии одновременно назначают одну и ту же пару.
     shared = results[0][0].create()
+    employee_id, item_id = employee_ids[0], item_ids[0]
+    pair = {"employee_id": employee_id, "item_id": item_id}
+
+    def read_warning(client):
+        status, body = client.request(
+            "POST",
+            f"/workwear/api/ui/requests/{shared}/repeat-scan/",
+            data={"pairs": [pair]},
+        )
+        assert status == 200, (status, body)
+        assert len(body["warnings"]) == 1, body["warnings"]
+        warning = body["warnings"][0]
+        assert warning["employee_id"] == employee_id
+        assert warning["item_id"] == item_id
+        assert warning["remaining_days"] > 0
+        return warning
+
+    warnings_before = [read_warning(results[index][0]) for index in (0, 1)]
+    assert warnings_before[0] == warnings_before[1], warnings_before
+
     race = Barrier(2)
+
     def race_worker(index):
         client = results[index][0]
         race.wait(timeout=15)
-        return client.request("POST", f"/workwear/api/ui/requests/{shared}/sync/", data={
-            "expected_version": 1, "finish": False,
-            "members": [{"employee_id": employee_ids[index], "item_ids": [item_ids[index]]}],
-        })
+        return client.request(
+            "POST",
+            f"/workwear/api/ui/requests/{shared}/sync/",
+            data={
+                "expected_version": 1,
+                "finish": False,
+                "members": [{"employee_id": employee_id, "item_ids": [item_id]}],
+            },
+        )
+
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(race_worker, (0, 1)))
-    assert sorted(status for status, _ in outcomes) == [200, 409], outcomes
+    statuses = [status for status, _ in outcomes]
+    assert sorted(statuses) == [200, 409], outcomes
     loser = next(body for status, body in outcomes if status == 409)
-    assert loser["error"]["code"] == "stale_version"
-    winner = next(index for index, (status, _) in enumerate(outcomes) if status == 200)
+    assert loser["error"]["code"] == "stale_version", loser
+
     stored = database_call(lambda: persisted(shared))
-    assert stored["version"] == 2 and stored["events"] == 2
-    assert stored["pairs"] == [(employee_ids[winner], item_ids[winner])]
-    report = {"users": 8, "employees_per_user": len(employee_ids), "items_per_employee": len(item_ids),
-        "total_seconds_including_authentication": round(elapsed, 3), "sync_responses": [r[2] for r in results],
-        "request_count": sum(len(r[0].measurements) for r in results), "tls_verified": bool(server.ca_file),
-        "database_pairs_per_user": len(expected), "idempotent_repeats": 8,
-        "shared_request_conflict": {"statuses": [status for status, _ in outcomes], "version": 2,
-                                    "events": 2, "partial_changes": False},
-        "scope": "isolated HTTP acceptance; eight authenticated users; not a production capacity estimate"}
-    print(f"HTTP-приёмка: 8 пользователей × {len(employee_ids)} × {len(item_ids)}, повтор и конфликт 200/409 — успешно", flush=True)
+    assert stored["version"] == 2 and stored["members"] == 1
+    assert stored["events"] == 2
+    assert stored["pairs"] == [(employee_id, item_id)]
+
+    # Обе сессии после гонки читают один результат и повторно получают предупреждение.
+    for client in (results[0][0], results[1][0]):
+        status, body = client.request("GET", f"/workwear/api/requests/{shared}/")
+        assert status == 200, (status, body)
+        pairs = sorted(
+            (member["employee_id"], assignment["item_id"])
+            for member in body["request"]["members"]
+            for assignment in member["assignments"]
+        )
+        assert pairs == [(employee_id, item_id)], pairs
+        assert read_warning(client) == warnings_before[0]
+
+    report = {
+        "users": 8,
+        "employees_per_user": len(employee_ids),
+        "items_per_employee": len(item_ids),
+        "total_seconds_including_authentication": round(elapsed, 3),
+        "sync_responses": [r[2] for r in results],
+        "request_count": sum(len(r[0].measurements) for r in results),
+        "tls_verified": bool(server.ca_file),
+        "database_pairs_per_user": len(expected),
+        "idempotent_repeats": 8,
+        "shared_request_conflict": {
+            "request_id": shared,
+            "employee_id": employee_id,
+            "item_id": item_id,
+            "statuses": statuses,
+            "version": stored["version"],
+            "members": stored["members"],
+            "assignments": len(stored["pairs"]),
+            "events": stored["events"],
+            "partial_changes": False,
+            "warning_before_both": True,
+            "warning_after_both": True,
+        },
+        "scope": "isolated HTTP acceptance; eight authenticated users; not a production capacity estimate",
+    }
+    print(
+        f"HTTP-приёмка: 8 пользователей × {len(employee_ids)} × {len(item_ids)}; "
+        "конкурентная запись одной пары, предупреждение и конфликт 200/409 — успешно",
+        flush=True,
+    )
     return report
 
 
