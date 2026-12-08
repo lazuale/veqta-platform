@@ -78,10 +78,13 @@ jobs:
       - name: Publish coverage reports
         if: always()
         run: |
-          if [[ -s "$COVERAGE_FILE" ]]; then
-            python -m coverage report -m
-            python -m coverage json -o test-results/coverage/coverage.json
-            python - <<'PY'
+          if [[ ! -s "$COVERAGE_FILE" ]]; then
+            echo "Не сформирован обязательный файл покрытия: $COVERAGE_FILE" >&2
+            exit 1
+          fi
+          python -m coverage report -m
+          python -m coverage json -o test-results/coverage/coverage.json
+          python - <<'PY'
           import json
           from pathlib import Path
 
@@ -101,10 +104,24 @@ jobs:
           ]
           if missing:
               raise SystemExit("Основной код не попал в отчёт покрытия: " + ", ".join(missing))
-          print("Покрытие основного кода Workwear подтверждено")
+
+          totals = report["totals"]
+          if not totals["num_statements"] or not totals["num_branches"]:
+              raise SystemExit("Отчёт не содержит измерений строк и ветвлений")
+          if totals["missing_lines"] or totals["missing_branches"]:
+              raise SystemExit(
+                  "Покрытие должно составлять 100%: "
+                  f"строки {totals['covered_lines']}/{totals['num_statements']}, "
+                  f"ветви {totals['covered_branches']}/{totals['num_branches']}"
+              )
+
+          print(
+              "Покрытие подтверждено: "
+              f"{totals['covered_lines']} строк, "
+              f"{totals['covered_branches']} ветвей; пропусков нет"
+          )
           PY
-            python -m coverage html -d test-results/coverage/html
-          fi
+          python -m coverage html -d test-results/coverage/html
       - uses: actions/upload-artifact@v7
         if: always()
         with:
