@@ -826,6 +826,99 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
             return {'events':31,'pages':2,'database_unchanged':True,'unsaved_preserved':True,
                 'retry_and_cancel':True,'malformed_response_rejected':True,'escaped_reason':True,'reader_and_denied_permissions':True}
 
+        def historical_repeat_warning():
+            from django.utils import timezone
+            from workwear.models import Employee, RequestAssignment, WorkwearItem
+            from .factories import make_historical_request
+
+            request_id = data["request"]
+            employee_id = data["people"][2]
+            item_id = data["items"][0]["id"]
+            issue_date = timezone.localdate() - timedelta(days=9)
+
+            def create_history():
+                historical = make_historical_request(
+                    employee=Employee.objects.get(pk=employee_id),
+                    item=WorkwearItem.objects.get(pk=item_id),
+                    actor=actor,
+                    issue_date=issue_date,
+                )
+                validity_days = RequestAssignment.objects.get(
+                    request_employee__request_id=historical.pk,
+                ).snapshot_validity_days
+                return historical.pk, validity_days
+
+            historical_id, snapshot_validity = database_call(create_history)
+            assert snapshot_validity == data["items"][0]["validity_days"]
+            baseline = database_call(lambda: persisted(request_id))
+            assert (employee_id, item_id) not in api_pairs(request_id)
+
+            open_matrix(request_id)
+            page.wait_for_function("""() => !Array.from(
+                document.querySelectorAll('.vq-repeat-status [role="status"]')
+            ).some(node => node.textContent.includes('Проверка повторов'))""")
+
+            row = page.locator(f'tr[data-row="{employee_id}"]')
+            expect(row).to_have_count(1)
+            cell = page.locator(f'[data-cell="{employee_id}:{item_id}"]')
+            expect(cell).to_have_attribute('aria-pressed', 'false')
+
+            endpoint = f'/ui/requests/{request_id}/repeat-scan/'
+            with page.expect_response(
+                lambda response: response.request.method == 'POST'
+                and response.url.endswith(endpoint)
+            ) as checked:
+                cell.click()
+
+            response = checked.value
+            assert response.status == 200, response.text()
+            result = response.json()
+            assert result["as_of_date"] == timezone.localdate().isoformat()
+            assert len(result["warnings"]) == 1, result["warnings"]
+            warning = result["warnings"][0]
+            elapsed_days = (timezone.localdate() - issue_date).days
+            assert warning["employee_id"] == employee_id
+            assert warning["item_id"] == item_id
+            assert warning["previous_request_id"] == historical_id
+            assert warning["previous_request_date"] == issue_date.isoformat()
+            assert warning["validity_days"] == snapshot_validity
+            assert warning["remaining_days"] == snapshot_validity - elapsed_days
+
+            expect(cell).to_have_attribute('aria-pressed', 'true')
+            expect(cell).to_have_class(re.compile(r'\bwarn\b'))
+            expect(cell).to_have_attribute('aria-label', re.compile(r'повтор$'))
+            expect(page.locator('[data-action="save"]')).to_be_enabled()
+
+            page.locator('[data-mode="list"]').click()
+            expect(row.locator('.vq-repeat-trigger')).to_contain_text('1 повтор')
+            row.locator('.vq-repeat-trigger').click()
+            expect(page.locator('.vq-drawer')).to_be_visible()
+
+            drawer_item = page.locator('.vq-drawer .vq-item-row').filter(
+                has=page.locator(f'input[data-item="{item_id}"]'),
+            )
+            expect(drawer_item.locator('.detail')).to_have_text(
+                f'Повтор · осталось {warning["remaining_days"]} дн.',
+            )
+            assignment = drawer_item.locator('input[data-item]')
+            expect(assignment).to_be_checked()
+            expect(assignment).to_be_enabled()
+
+            assert database_call(lambda: persisted(request_id)) == baseline
+            page.keyboard.press('Escape')
+            expect(page.locator('.vq-drawer')).to_have_count(0)
+            return {
+                "historical_request": historical_id,
+                "previous_issue_date": issue_date.isoformat(),
+                "validity_days": snapshot_validity,
+                "remaining_days": warning["remaining_days"],
+                "matrix_warning": True,
+                "list_warning": True,
+                "employee_card_warning": True,
+                "assignment_allowed": True,
+                "database_unchanged": True,
+            }
+
         def historical_snapshots():
             from workwear import services
             from workwear.models import RequestAssignment, WorkwearItem
@@ -986,6 +1079,7 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
         run("portal-and-workwear", lambda: check_ui(browser, server, data, VIEWPORTS,
             artifacts, axe_script, ui_baseline, server_options))
         run("headers-and-data", headers)
+        run("historical-repeat-warning", historical_repeat_warning)
         run("accessibility", accessibility)
         run("keyboard-navigation", keyboard)
         run("picker-keyboard", picker_keyboard)
