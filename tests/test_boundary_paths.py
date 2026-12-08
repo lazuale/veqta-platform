@@ -422,6 +422,7 @@ class BoundaryPathsTests(TestCase):
                            expected_version=first.version,
                            members=first_members + [{"employee_id": additional.pk, "item_ids": []}])
         self.assertEqual(self.request.members.count(), 2)
+
     def test_candidate_rows_without_lookups_returns_empty_without_query(self):
         with CaptureQueriesContext(connection) as captured:
             candidates = _candidate_rows([])
