@@ -190,7 +190,7 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
             open_matrix(request_id)
             cell = page.locator(f'[data-cell="{employee_id}:{item_id}"]')
             expect(cell).to_have_attribute("aria-pressed", "true")
-            expect(cell).to_have_class(re.compile(r'\\bwarn\\b'))
+            expect(cell).to_have_class(re.compile(r'\bwarn\b'))
             expect(cell).to_have_attribute("aria-label", re.compile(r"повтор$"))
 
             stored = database_call(lambda: persisted(request_id))
