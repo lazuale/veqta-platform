@@ -132,6 +132,7 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
         list(WorkwearItem.objects.filter(is_active=True).order_by('sort_order','pk').values_list('pk', flat=True)[:30]))
     (artifacts/'concurrent-service-results.json').write_text(json.dumps(concurrency,ensure_ascii=False,indent=2))
     results, errors, requests, failures, expected_http, console, sql_samples = [], [], [], [], [], [], []
+    http_race = None
     with live_server(**(server_options or {})) as server, sync_playwright() as playwright:
         base = server.url
         if http_load:
@@ -139,6 +140,7 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
             active_ids = database_call(lambda: list(WorkwearItem.objects.filter(is_active=True)
                 .order_by('sort_order','pk').values_list('pk', flat=True)[:30]))
             measurements = check_http_load(server, data['organization'], data['people'][:100], active_ids)
+            http_race = measurements["shared_request_conflict"]
             (artifacts/'http-load-results.json').write_text(json.dumps(measurements,ensure_ascii=False,indent=2))
         options = {"headless": True}
         if executable:
@@ -180,6 +182,36 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
                 results.append({"scenario": name, "status": "failed", "error": str(exc), "traceback": traceback.format_exc()})
                 print(f"Матрица: {name} — ОШИБКА: {exc}", flush=True)
             (artifacts / "matrix-results.json").write_text(json.dumps({"results": results, "javascript_errors": errors, "engines_available":engines, "console":console}, ensure_ascii=False, indent=2))
+
+        def concurrent_http_matrix():
+            request_id = http_race["request_id"]
+            employee_id = http_race["employee_id"]
+            item_id = http_race["item_id"]
+            open_matrix(request_id)
+            cell = page.locator(f'[data-cell="{employee_id}:{item_id}"]')
+            expect(cell).to_have_attribute("aria-pressed", "true")
+            expect(cell).to_have_class(re.compile(r'\\bwarn\\b'))
+            expect(cell).to_have_attribute("aria-label", re.compile(r"повтор$"))
+
+            stored = database_call(lambda: persisted(request_id))
+            assert stored["version"] == 2 and stored["members"] == 1
+            assert stored["events"] == 2
+            assert stored["pairs"] == [(employee_id, item_id)]
+            api = api_request(request_id)
+            api_pairs = sorted(
+                (member["employee_id"], assignment["item_id"])
+                for member in api["members"]
+                for assignment in member["assignments"]
+            )
+            assert api_pairs == stored["pairs"], {"api": api_pairs, "database": stored["pairs"]}
+            return {
+                "request_id": request_id,
+                "employee_id": employee_id,
+                "item_id": item_id,
+                "database_assignments": len(stored["pairs"]),
+                "historical_warning_visible": True,
+                "matrix_matches_api_and_database": True,
+            }
 
         def headers():
             open_matrix()
@@ -1080,6 +1112,8 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
 
         run("portal-and-workwear", lambda: check_ui(browser, server, data, VIEWPORTS,
             artifacts, axe_script, ui_baseline, server_options))
+        if http_race is not None:
+            run("concurrent-http-matrix", concurrent_http_matrix)
         run("headers-and-data", headers)
         run("historical-repeat-warning", historical_repeat_warning)
         run("accessibility", accessibility)
