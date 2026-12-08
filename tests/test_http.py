@@ -394,6 +394,50 @@ class HttpTests(TestCase):
         self.assertEqual(after_reopen.status_code, 200)
         self.assertEqual(after_reopen.json()["warnings"], [])
 
+    def test_repeat_scan_calendar_day_boundaries(self):
+        employee = self.people[0]
+        item = self.items[0]
+        validity_days = item.validity_days
+        issue_date = timezone.localdate() - timedelta(days=validity_days + 10)
+        historical = make_historical_request(
+            employee=employee, item=item, actor=self.actor, issue_date=issue_date,
+        )
+        draft = services.create_request(
+            organization_id=employee.organization_id, actor=self.actor,
+        )
+        path = f"/workwear/api/ui/requests/{draft.pk}/repeat-scan/"
+        body = {"pairs": [{"employee_id": employee.pk, "item_id": item.pk}]}
+        cases = (
+            (validity_days - 1, 1),
+            (validity_days, None),
+            (validity_days + 1, None),
+        )
+
+        for elapsed_days, expected_remaining in cases:
+            reference_date = issue_date + timedelta(days=elapsed_days)
+            with self.subTest(elapsed_days=elapsed_days):
+                with patch("workwear.ui_api.timezone.localdate", return_value=reference_date):
+                    response = self.client.post(
+                        path, body, content_type="application/json",
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                result = response.json()
+                self.assertEqual(result["as_of_date"], reference_date.isoformat())
+                warnings = result["warnings"]
+                if expected_remaining is None:
+                    self.assertEqual(warnings, [])
+                    continue
+
+                self.assertEqual(len(warnings), 1)
+                warning = warnings[0]
+                self.assertEqual(warning["employee_id"], employee.pk)
+                self.assertEqual(warning["item_id"], item.pk)
+                self.assertEqual(warning["previous_request_id"], historical.pk)
+                self.assertEqual(warning["previous_request_date"], issue_date.isoformat())
+                self.assertEqual(warning["validity_days"], validity_days)
+                self.assertEqual(warning["remaining_days"], expected_remaining)
+
     def test_request_collection_is_create_only(self):
         self.assertEqual(self.client.get("/workwear/api/requests/").status_code, 405)
         self.assertEqual(self.client.get("/workwear/api/ui/requests/").status_code, 200)

@@ -208,6 +208,37 @@ class LifecycleTests(TestCase):
             self.assertIn(pair, scan_repeats(pairs={pair}, as_of_date=today+timedelta(days=item.validity_days-1)))
             self.assertNotIn(pair, scan_repeats(pairs={pair}, as_of_date=today+timedelta(days=item.validity_days)))
 
+    def test_repeat_validity_boundary_days(self):
+        item = self.items[0]
+        issue_date = timezone.localdate() - timedelta(days=item.validity_days + 10)
+        make_historical_request(
+            employee=self.people[0], item=item,
+            actor=self.actor, issue_date=issue_date,
+        )
+        pair = (self.people[0].pk, item.pk)
+        cases = (
+            (0, item.validity_days),
+            (item.validity_days - 1, 1),
+            (item.validity_days, None),
+            (item.validity_days + 1, None),
+        )
+
+        for elapsed_days, expected_remaining in cases:
+            with self.subTest(elapsed_days=elapsed_days):
+                warnings = scan_repeats(
+                    pairs={pair},
+                    as_of_date=issue_date + timedelta(days=elapsed_days),
+                )
+                warning = warnings.get(pair)
+                if expected_remaining is None:
+                    self.assertNotIn(pair, warnings)
+                    continue
+
+                self.assertIsNotNone(warning)
+                self.assertEqual(warning.elapsed_days, elapsed_days)
+                self.assertEqual(warning.validity_days, item.validity_days)
+                self.assertEqual(warning.remaining_days, expected_remaining)
+
     def test_historical_request_counts_as_previous_issue(self):
         today = timezone.localdate()
         issue_date = today - timedelta(days=120)

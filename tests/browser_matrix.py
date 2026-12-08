@@ -834,7 +834,8 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
             request_id = data["request"]
             employee_id = data["people"][2]
             item_id = data["items"][0]["id"]
-            issue_date = timezone.localdate() - timedelta(days=9)
+            validity_days = data["items"][0]["validity_days"]
+            issue_date = timezone.localdate() - timedelta(days=validity_days - 1)
 
             def create_history():
                 historical = make_historical_request(
@@ -883,6 +884,7 @@ def check_matrix(actor, executable, artifacts, engine="chromium", axe_script=Non
             assert warning["previous_request_date"] == issue_date.isoformat()
             assert warning["validity_days"] == snapshot_validity
             assert warning["remaining_days"] == snapshot_validity - elapsed_days
+            assert warning["remaining_days"] == 1
 
             expect(cell).to_have_attribute('aria-pressed', 'true')
             expect(cell).to_have_class(re.compile(r'\bwarn\b'))
