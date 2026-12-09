@@ -105,3 +105,34 @@ body { min-width: 320px; }
   --bs-pagination-active-bg: #293747;
   --bs-pagination-active-border-color: #293747;
 }
+
+/* Контраст вторичных и опасных действий по WCAG 2.1 AA. */
+.btn-outline-secondary {
+  --bs-btn-color: #5d6876;
+  --bs-btn-border-color: #5d6876;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #5d6876;
+  --bs-btn-hover-border-color: #5d6876;
+  --bs-btn-focus-shadow-rgb: 93, 104, 118;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: #5d6876;
+  --bs-btn-active-border-color: #5d6876;
+  --bs-btn-disabled-color: #5d6876;
+  --bs-btn-disabled-border-color: #5d6876;
+}
+.btn-outline-danger {
+  --bs-btn-color: #a4423d;
+  --bs-btn-border-color: #a4423d;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #a4423d;
+  --bs-btn-hover-border-color: #a4423d;
+  --bs-btn-focus-shadow-rgb: 164, 66, 61;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: #a4423d;
+  --bs-btn-active-border-color: #a4423d;
+  --bs-btn-disabled-color: #a4423d;
+  --bs-btn-disabled-border-color: #a4423d;
+}
+.pagination {
+  --bs-pagination-disabled-color: #5d6876;
+}
