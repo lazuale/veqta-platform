@@ -1,0 +1,95 @@
+/* Фирменная тема и компоновка. Поведение стандартных компонентов остаётся Bootstrap. */
+:root,
+[data-bs-theme="light"] {
+  color-scheme: light;
+  --bs-primary: #293747;
+  --bs-primary-rgb: 41, 55, 71;
+  --bs-primary-text-emphasis: #293747;
+  --bs-primary-bg-subtle: #eef0fa;
+  --bs-primary-border-subtle: #cdd2ee;
+  --bs-secondary: #626f7f;
+  --bs-secondary-rgb: 98, 111, 127;
+  --bs-success: #2e6c50;
+  --bs-success-rgb: 46, 108, 80;
+  --bs-warning: #805a29;
+  --bs-warning-rgb: 128, 90, 41;
+  --bs-danger: #a4423d;
+  --bs-danger-rgb: 164, 66, 61;
+  --bs-body-color: #283442;
+  --bs-body-bg: #f6f7f9;
+  --bs-secondary-color: #626f7f;
+  --bs-tertiary-color: #8290a1;
+  --bs-border-color: #e4e8ed;
+  --bs-link-color: #4858a7;
+  --bs-link-hover-color: #3d4b93;
+  --bs-font-sans-serif: Inter, "Segoe UI", Arial, sans-serif;
+  --bs-body-font-family: var(--bs-font-sans-serif);
+  --bs-body-font-size: .875rem;
+  --bs-body-line-height: 1.5;
+  --bs-border-radius: .5rem;
+  --bs-border-radius-sm: .25rem;
+  --bs-border-radius-lg: .75rem;
+  --bs-focus-ring-color: rgba(72, 88, 167, .25);
+  --bs-nav-pills-link-active-color: #4858a7;
+  --bs-nav-pills-link-active-bg: #eef0fa;
+  --bs-dropdown-link-active-color: #fff;
+  --bs-dropdown-link-active-bg: #293747;
+  --bs-card-border-color: #e4e8ed;
+  --bs-card-cap-bg: #fff;
+  --bs-card-bg: #fff;
+  --bs-table-hover-bg: #f6f7f9;
+}
+
+html { min-width: 320px; }
+body { min-width: 320px; }
+.min-vh-60 { min-height: 60px; }
+.brand-mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: .5rem; background: #293747; color: #fff; font-size: 18px; font-weight: 800; line-height: 1; }
+.brand-name { color: #283442; font-size: 15px; font-weight: 800; letter-spacing: 1.1px; }
+.avatar { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eef0fa; color: #4858a7; font-weight: 700; }
+.app-sidebar { min-height: calc(100vh - 60px); }
+.app-sidebar-mobile { --bs-offcanvas-width: min(19rem, 88vw); }
+.app-main { min-width: 0; }
+.sidebar-note { background: #f6f7f9; }
+.alert-mark { display: inline-grid; place-items: center; flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; border: 1px solid currentColor; border-radius: 50%; font-size: .75rem; font-weight: 700; }
+
+@media (min-width: 992px) {
+  .app-sidebar { position: sticky; top: 60px; height: calc(100vh - 60px); overflow-y: auto; }
+}
+
+.btn-primary {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: #293747;
+  --bs-btn-border-color: #293747;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #404d5c;
+  --bs-btn-hover-border-color: #404d5c;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: #404d5c;
+  --bs-btn-active-border-color: #404d5c;
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: #293747;
+  --bs-btn-disabled-border-color: #293747;
+}
+
+.btn-outline-primary {
+  --bs-btn-color: #293747;
+  --bs-btn-border-color: #293747;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #293747;
+  --bs-btn-hover-border-color: #293747;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: #293747;
+  --bs-btn-active-border-color: #293747;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
+
+/* Тёмный статус ожидания сохраняет контраст белого текста. */
+.text-bg-warning { color: #fff !important; }
+
+.nav-pills {
+  --bs-nav-pills-link-active-color: #4858a7;
+  --bs-nav-pills-link-active-bg: #eef0fa;
+}
