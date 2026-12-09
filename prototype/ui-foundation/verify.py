@@ -47,7 +47,8 @@ def main() -> int:
         require(page.title() == "VEQTA — UI Foundation", "Заголовок страницы", results)
         css_header = (ROOT / "vendor/bootstrap/bootstrap.min.css").read_text(encoding="utf-8")[:180]
         expected_version = os.environ.get("VEQTA_BOOTSTRAP_VERSION", "5.3.9")
-        require(f"Bootstrap  V{expected_version}" in css_header or f"Bootstrap v{expected_version}" in css_header,
+        version_match = re.search(r"Bootstrap\s+v([0-9]+\.[0-9]+\.[0-9]+)", css_header)
+        require(version_match is not None and version_match.group(1) == expected_version,
                 f"Используется закреплённый Bootstrap {expected_version}", results)
         require(page.locator(".navbar").count() == 1, "Единая верхняя навигация", results)
         require(page.locator(".table-responsive table tbody tr").count() == 5, "Реестр отображает пять строк", results)
