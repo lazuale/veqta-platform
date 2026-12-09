@@ -10,10 +10,11 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from workwear import services
-from workwear.api import payload, query_organization_id
+from workwear.api import payload
 from workwear.employee_lookup import resolve_many
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
 from workwear.models import Employee, EmployeeImport, Request, WorkwearEvent
+from workwear.queries import query_organization_id
 from workwear.sync import save_draft
 
 from .factories import (
@@ -70,6 +71,51 @@ class HttpTests(TestCase):
         self.assertEqual(self.client.get("/workwear/api/ui/requests/").json()["count"], 3)
         result = self.client.post("/workwear/api/requests/", {"organization_id": make_organization().pk}, content_type="application/json")
         self.assertEqual(result.status_code, 403)
+
+    def test_workwear_registry_serves_full_and_partial_html_from_same_filters(self):
+        day = timezone.localdate() - timedelta(days=90)
+        older = make_historical_request(
+            employee=self.people[0], item=self.items[0], actor=self.actor, issue_date=day,
+        )
+        newer = services.create_request(organization_id=self.people[0].organization_id, actor=self.actor)
+        api_url = "/workwear/api/ui/requests/"
+        filters = {"limit": 1, "sort": "oldest"}
+        full = self.client.get("/workwear/", filters)
+        self.assertContains(full, f"Открыть заявку {older.pk}")
+        self.assertContains(full, day.strftime("%d.%m.%Y"))
+        self.assertNotContains(full, f"Открыть заявку {newer.pk}")
+        self.assertEqual(full.context["page"]["results"][0].pk, self.client.get(api_url, filters).json()["results"][0]["id"])
+        self.assertIn("HX-Request", full.headers["Vary"])
+        self.assertIn("no-store", full.headers["Cache-Control"])
+
+        partial = self.client.get(full.context["page"]["next_url"], headers={"HX-Request": "true"})
+        self.assertContains(partial, f"Открыть заявку {newer.pk}")
+        self.assertContains(partial, 'id="registry-results"')
+        self.assertNotContains(partial, "<html")
+        self.assertIn("sort=oldest", partial.context["page"]["previous_url"])
+        history = self.client.get(full.context["page"]["next_url"], headers={
+            "HX-Request": "true", "HX-History-Restore-Request": "true",
+        })
+        self.assertContains(history, "<html")
+        bad = self.client.get("/workwear/", {"date_from": "2026-03-01", "date_to": "2026-01-01"},
+                              headers={"HX-Request": "true"})
+        self.assertContains(bad, "Начало периода позже окончания", status_code=400)
+
+    def test_workwear_html_creation_uses_service_and_requires_permission(self):
+        url = "/workwear/requests/new/"
+        self.assertContains(self.client.get(url), "Выберите организацию")
+        blocked = make_organization("Организация без заявок", enabled=False)
+        self.assertEqual(self.client.post(url, {"organization_id": blocked.pk}).status_code, 200)
+        self.assertFalse(Request.objects.filter(organization=blocked).exists())
+        created = self.client.post(url, {"organization_id": self.people[0].organization_id})
+        draft = Request.objects.get()
+        self.assertRedirects(created, f"/workwear/?request={draft.pk}", fetch_redirect_response=False)
+        self.assertTrue(WorkwearEvent.objects.filter(request_number=draft.pk, event_type="created").exists())
+        reader = make_user(administrator=False)
+        reader.user_permissions.add(Permission.objects.get(content_type__app_label="workwear", codename="view_request"))
+        self.client.force_login(reader)
+        self.assertNotContains(self.client.get("/workwear/"), "Новая заявка")
+        self.assertEqual(self.client.post(url, {"organization_id": draft.organization_id}).status_code, 403)
 
     def test_csrf_required_for_writes(self):
         client = Client(enforce_csrf_checks=True)

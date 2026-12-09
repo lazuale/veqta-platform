@@ -92,16 +92,6 @@ def positive_int(value, field):
     return value
 
 
-def query_organization_id(value):
-    """Организацию определяем по ID, а не по названию."""
-    if not value or not value.isascii() or not value.isdecimal() or len(value) > 19:
-        raise ValidationError("Недопустимая организация")
-    number = int(value)
-    if number <= 0 or number > 9223372036854775807 or not Organization.objects.filter(pk=number).exists():
-        raise ValidationError("Недопустимая организация")
-    return number
-
-
 def version(obj):
     return positive_int(obj["expected_version"], "expected_version")
 

@@ -1,0 +1,86 @@
+{% extends "portal/app_shell.html" %}
+{% load static %}
+{% block title %}Заявки на спецодежду — VEQTA{% endblock %}
+{% block content %}
+<div id="workwear-registry">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+        <div>
+            <h1 class="h2">Заявки на спецодежду</h1>
+            <p class="text-body-secondary mb-0">
+                {% if latest_import %}
+                Выгрузка 1С от {{ latest_import.source_export_date|date:"d.m.Y" }}, принята {{ latest_import.accepted_at|date:"d.m.Y H:i" }}.
+                {% else %}
+                Выгрузка 1С ещё не принята.
+                {% endif %}
+            </p>
+        </div>
+        {% if perms.workwear.add_request %}
+        <a class="btn btn-primary" href="{% url 'workwear_page:create' %}"><span data-vq-icon="plus" aria-hidden="true"></span> Новая заявка</a>
+        {% endif %}
+    </div>
+
+    <form class="card card-body mb-3" method="get" action="{% url 'workwear_page:index' %}"
+          hx-get="{% url 'workwear_page:index' %}" hx-target="#registry-results" hx-select="#registry-results"
+          hx-swap="outerHTML" hx-push-url="true" hx-indicator="#registry-loading" hx-sync="#workwear-registry:replace"
+          hx-status:400="swap:outerHTML push:false">
+        <div class="row g-3">
+            <div class="col-12 col-lg-6">
+                <label class="form-label" for="registry-q">Номер заявки, ФИО, табельный номер или организация</label>
+                <input class="form-control" type="search" id="registry-q" name="q" value="{{ filters.q }}" maxlength="120">
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label" for="registry-organization">Организация</label>
+                <select class="form-select" id="registry-organization" name="organization_id">
+                    <option value="">Все организации</option>
+                    {% for organization in organizations %}
+                    <option value="{{ organization.pk }}"{% if filters.organization_id|stringformat:"s" == organization.pk|stringformat:"s" %} selected{% endif %}>{{ organization.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label" for="registry-status">Состояние</label>
+                <select class="form-select" id="registry-status" name="status">
+                    <option value="">Все состояния</option>
+                    {% for value, label in statuses %}
+                    <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label" for="registry-date-basis">Дата для отбора и сортировки</label>
+                <select class="form-select" id="registry-date-basis" name="date_basis">
+                    <option value="created">Дата заявки</option>
+                    <option value="completed"{% if filters.date_basis == "completed" %} selected{% endif %}>Дата завершения</option>
+                </select>
+            </div>
+            <div class="col-6 col-lg-3">
+                <label class="form-label" for="registry-date-from">С даты</label>
+                <input class="form-control" type="date" id="registry-date-from" name="date_from" value="{{ filters.date_from }}">
+            </div>
+            <div class="col-6 col-lg-3">
+                <label class="form-label" for="registry-date-to">По дату</label>
+                <input class="form-control" type="date" id="registry-date-to" name="date_to" value="{{ filters.date_to }}">
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label" for="registry-sort">Порядок</label>
+                <select class="form-select" id="registry-sort" name="sort">
+                    <option value="newest">Сначала новые</option>
+                    <option value="oldest"{% if filters.sort == "oldest" %} selected{% endif %}>Сначала старые</option>
+                </select>
+            </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+            <button type="submit" class="btn btn-primary">Найти</button>
+            <a class="btn btn-outline-secondary" href="{% url 'workwear_page:index' %}">Сбросить фильтры</a>
+            <span id="registry-loading" class="htmx-indicator" role="status">
+                <span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Загрузка заявок…
+            </span>
+        </div>
+    </form>
+    <p id="registry-error" class="alert alert-danger" role="alert" hidden></p>
+    <div aria-live="polite">
+        {% include "workwear/registry_results.html" %}
+    </div>
+</div>
+{% endblock %}
+{% block extra_js %}<script type="module" src="{% static 'workwear/registry.js' %}"></script>{% endblock %}

@@ -1,17 +1,15 @@
 """API интерфейса использует общие сервисы для записи и предупреждений. Читать заявки могут аналитики всех организаций."""
-from datetime import date
-
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.db.models import Case, CharField, Count, DateField, F, Func, IntegerField, Q, Value, When
-from django.db.models.functions import TruncDate
+from django.db.models import Case, CharField, F, Func, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
-from .api import endpoint, payload, positive_int, query_organization_id, require_permission, respond, version
+from .api import endpoint, payload, positive_int, require_permission, respond, version
 from .eligibility import latest_import
 from .employee_lookup import employee_data, resolve_many
 from .ingest_lock import lock_for_membership
+from .queries import find_requests, query_num, query_organization_id, query_text
 from .repeats import scan_repeats
 from .sync import save_draft
 from .models import (
@@ -19,27 +17,6 @@ from .models import (
     RequestStatus, WorkwearEvent, WorkwearItem,
 )
 from .validators import validate_text
-
-
-def _query_text(request, key, *, limit=120):
-    value = request.GET.get(key, "").strip()
-    if len(value) > limit:
-        raise ValidationError(f"Слишком длинный параметр {key}")
-    validate_text(value)
-    return value
-
-
-def _query_num(request, key, *, default, maximum):
-    raw = request.GET.get(key, str(default))
-    if not raw.isascii() or not raw.isdigit():
-        raise ValidationError(f"Некорректный параметр {key}")
-    digits = raw.lstrip("0") or "0"
-    if len(digits) > len(str(maximum)):
-        raise ValidationError(f"Параметр {key} вне допустимого диапазона")
-    number = int(digits)
-    if number > maximum:
-        raise ValidationError(f"Параметр {key} вне допустимого диапазона")
-    return number
 
 
 @endpoint("GET")
@@ -83,99 +60,21 @@ def metadata(request):
 def registry(request):
     """Поиск по сохранённым данным заявок не зависит от текущего справочника."""
     require_permission(request, "view_request")
-    org = _query_text(request, "organization_id", limit=19)
-    status = _query_text(request, "status", limit=12)
-    q = _query_text(request, "q", limit=120)
-    if org:
-        org = query_organization_id(org)
-    if status and status not in RequestStatus.values:
-        raise ValidationError("Недопустимый статус")
-    offset = _query_num(request, "offset", default=0, maximum=1_000_000)
-    limit = _query_num(request, "limit", default=30, maximum=100)
-    if limit == 0:
-        raise ValidationError("Лимит должен быть положительным")
-    date_basis = _query_text(request, "date_basis", limit=16) or "created"
-    date_from = _query_text(request, "date_from", limit=10)
-    date_to = _query_text(request, "date_to", limit=10)
-    sort_order = _query_text(request, "sort", limit=8) or "newest"
-    if date_basis not in ("created", "completed") or sort_order not in ("newest", "oldest"):
-        raise ValidationError("Недопустимые параметры сортировки или даты")
-    def parse_date(raw):
-        if not raw:
-            return None
-        try:
-            if len(raw) != 10 or raw[4] != "-" or raw[7] != "-":
-                raise ValueError
-            return date.fromisoformat(raw)
-        except ValueError:
-            raise ValidationError("Дата должна иметь формат YYYY-MM-DD")
-    since, until = parse_date(date_from), parse_date(date_to)
-    if since and until and since > until:
-        raise ValidationError("Начало периода позже окончания")
-    qs = Request.objects.all()
-    if date_basis == "created":
-        if since:
-            qs = qs.filter(
-                Q(status=RequestStatus.HISTORICAL, historical_date__gte=since)
-                | (~Q(status=RequestStatus.HISTORICAL) & Q(created_at__date__gte=since))
-            )
-        if until:
-            qs = qs.filter(
-                Q(status=RequestStatus.HISTORICAL, historical_date__lte=until)
-                | (~Q(status=RequestStatus.HISTORICAL) & Q(created_at__date__lte=until))
-            )
-        qs = qs.annotate(
-            _registry_date=Case(
-                When(status=RequestStatus.HISTORICAL, then=F("historical_date")),
-                default=TruncDate("created_at"),
-                output_field=DateField(),
-            )
-        )
-        sort_date = F("_registry_date")
-    else:
-        if since:
-            qs = qs.filter(completed_at__date__gte=since)
-        if until:
-            qs = qs.filter(completed_at__date__lte=until)
-        sort_date = F("completed_at")
-    if org:
-        qs = qs.filter(organization_id=org)
-    if status:
-        qs = qs.filter(status=status)
-    if q:
-        query = Q(snapshot_organization_name__icontains=q) | Q(members__snapshot_full_name__icontains=q) | Q(
-            members__snapshot_personnel_number__icontains=q
-        )
-        if q.isascii() and q.isdecimal() and len(q) <= 19:
-            numeric_id = int(q)
-            if numeric_id <= 9223372036854775807:
-                query |= Q(pk=numeric_id)
-        qs = qs.filter(query).distinct()
-    count = qs.count()
-    ordering = (
-        (sort_date.desc(nulls_last=True), "-pk")
-        if sort_order == "newest"
-        else (sort_date.asc(nulls_last=True), "pk")
-    )
-    requests = list(qs.order_by(*ordering)[offset:offset + limit])
-    ids = [r.pk for r in requests]
-    member_counts = {
-        row["request_id"]: row["total"]
-        for row in RequestEmployee.objects.filter(request_id__in=ids)
-        .values("request_id").annotate(total=Count("pk"))
-    }
+    page = find_requests(request.GET)
     return respond({
-        "count": count,
-        "offset": offset,
-        "limit": limit,
+        "count": page["count"],
+        "offset": page["offset"],
+        "limit": page["limit"],
         "results": [
-            {"id": r.pk, "organization_id": r.organization_id, "snapshot_organization_name": r.snapshot_organization_name,
-             "status": r.status, "version": r.version,
-             "created_at": r.created_at.isoformat(),
-             "historical_date": r.historical_date.isoformat() if r.historical_date else None,
-             "completed_at": r.completed_at.isoformat() if r.completed_at else None,
-             "members_count": member_counts.get(r.pk, 0)}
-            for r in requests
+            {
+                "id": row.pk, "organization_id": row.organization_id,
+                "snapshot_organization_name": row.snapshot_organization_name,
+                "status": row.status, "version": row.version, "created_at": row.created_at.isoformat(),
+                "historical_date": row.historical_date.isoformat() if row.historical_date else None,
+                "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+                "members_count": row.members_count,
+            }
+            for row in page["results"]
         ],
     })
 
@@ -185,11 +84,11 @@ def registry(request):
 def employees(request):
     """Ранжируем результаты в SQL до применения LIMIT/OFFSET."""
     require_permission(request, "view_employee")
-    org = _query_text(request, "organization_id", limit=19)
+    org = query_text(request.GET, "organization_id", limit=19)
     org = query_organization_id(org)
-    q = _query_text(request, "q", limit=120)
-    offset = _query_num(request, "offset", default=0, maximum=1_000_000)
-    limit = _query_num(request, "limit", default=40, maximum=40)
+    q = query_text(request.GET, "q", limit=120)
+    offset = query_num(request.GET, "offset", default=0, maximum=1_000_000)
+    limit = query_num(request.GET, "limit", default=40, maximum=40)
     if limit == 0:
         raise ValidationError("Лимит должен быть положительным")
     # Согласуем чтение снимка и сотрудников с публикацией новой выгрузки.
@@ -281,8 +180,8 @@ def events(request, request_id):
     """События удалённого черновика остаются доступны в истории."""
     require_permission(request, "view_request")
     require_permission(request, "view_workwearevent")
-    offset = _query_num(request, "offset", default=0, maximum=1_000_000)
-    limit = _query_num(request, "limit", default=100, maximum=100)
+    offset = query_num(request.GET, "offset", default=0, maximum=1_000_000)
+    limit = query_num(request.GET, "limit", default=100, maximum=100)
     if limit == 0:
         raise ValidationError("Лимит должен быть положительным")
     qs = WorkwearEvent.objects.filter(request_number=request_id)
