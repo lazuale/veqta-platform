@@ -102,7 +102,7 @@ def main() -> int:
         drawer.wait_for(state="hidden")
         page.wait_for_timeout(600)
         require(page.locator(".offcanvas-backdrop").count() == 0, "После закрытия Offcanvas не остаётся подложка", results)
-        require(open_drawer.evaluate("el === document.activeElement"), "После закрытия Offcanvas восстанавливается фокус", results)
+        require(open_drawer.evaluate("el => el === document.activeElement"), "После закрытия Offcanvas восстанавливается фокус", results)
 
         # Toast.
         page.get_by_role("button", name="Показать уведомление").click()
