@@ -20,7 +20,7 @@ def require(condition, message, results):
 
 
 def main():
-    if not (ROOT / "vendor/htmx.min.js").is_file():
+    if not (ROOT.parents[1] / "portal" / "static" / "portal" / "vendor" / "htmx" / "4.0.2" / "htmx.min.js").is_file():
         raise SystemExit("Не найден локальный файл HTMX.")
     server = make_server(port=0)
     thread = Thread(target=server.serve_forever, daemon=True)

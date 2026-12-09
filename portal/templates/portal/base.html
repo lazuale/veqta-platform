@@ -1,21 +1,21 @@
 {% load static %}
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-bs-theme="light">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <title>{% block title %}VEQTA Platform{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'portal/tokens.css' %}">
-    <link rel="stylesheet" href="{% static 'portal/base.css' %}">
-    <link rel="stylesheet" href="{% static 'portal/components.css' %}">
-    <link rel="stylesheet" href="{% static 'portal/layout.css' %}">
-    <link rel="stylesheet" href="{% static 'portal/portal.css' %}">
+    <link rel="stylesheet" href="{% static 'portal/vendor/bootstrap/5.3.9/bootstrap.min.css' %}">
+    <link rel="stylesheet" href="{% static 'portal/theme.css' %}">
+    {% block legacy_css %}{% endblock %}
     {% block extra_css %}{% endblock %}
 </head>
-<body class="veq-platform">
-    <a href="#{% block skip_target %}main{% endblock %}" class="vq-skip">К содержимому</a>
+<body class="veq-platform {% block body_class %}{% endblock %}">
+    <a href="#{% block skip_target %}main{% endblock %}" class="vq-skip visually-hidden-focusable position-fixed top-0 start-0 z-3 bg-white p-3">К содержимому</a>
     {% block body %}{% endblock %}
+    <script defer src="{% static 'portal/vendor/bootstrap/5.3.9/bootstrap.bundle.min.js' %}"></script>
+    <script defer src="{% static 'portal/vendor/htmx/4.0.2/htmx.min.js' %}"></script>
     <script type="module" src="{% static 'portal/ui.js' %}"></script>
     {% block extra_js %}{% endblock %}
 </body>

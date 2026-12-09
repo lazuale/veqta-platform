@@ -136,3 +136,30 @@ body { min-width: 320px; }
 .pagination {
   --bs-pagination-disabled-color: #5d6876;
 }
+
+
+/* Единая оболочка VEQTA. Сетка и компоненты остаются штатными Bootstrap. */
+:root {
+  --vq-icon-chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23626f7f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --vq-select-chevron: var(--vq-icon-chevron-down);
+}
+.app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.app-main-content { width: 100%; max-width: 1680px; margin-inline: auto; }
+.auth-card { width: min(100%, 28rem); }
+.error-panel { width: min(100%, 36rem); margin: 4rem auto; }
+.app-icon { width: 2.75rem; height: 2.75rem; }
+.dropdown-toggle::after {
+  width: 12px;
+  height: 12px;
+  margin-left: .5rem;
+  vertical-align: middle;
+  border: 0;
+  background-color: currentColor;
+  mask: var(--vq-icon-chevron-down) center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+.dropdown-toggle.show::after { transform: rotate(180deg); }
+.form-select { --bs-form-select-bg-img: var(--vq-select-chevron); }
+@media (prefers-reduced-motion: reduce) {
+  .dropdown-toggle::after { transition: none; }
+}

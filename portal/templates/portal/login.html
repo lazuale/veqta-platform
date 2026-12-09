@@ -1,22 +1,30 @@
 {% extends "portal/base.html" %}
 {% block title %}Вход — VEQTA Platform{% endblock %}
 {% block body %}
-<div class="vq-auth-page">
-    <header class="vq-auth-brand"><span class="vq-brand"><span class="vq-mark">V</span><span class="vq-logo">VEQTA</span></span><span class="vq-caption">Корпоративная платформа</span></header>
-    <main id="main" class="vq-auth-main" tabindex="-1">
-        <section class="vq-auth-panel">
-            <h1>Вход в систему</h1>
-            <p class="vq-sub">Введите логин и пароль, выданные администратором.</p>
-            {% if form.errors %}<div class="vq-notice error" role="alert">Проверьте логин и пароль.</div>{% endif %}
-            <form method="post" class="vq-form">
+<main id="main" class="container min-vh-100 d-flex align-items-center justify-content-center py-5" tabindex="-1">
+    <section class="card shadow-sm auth-card">
+        <div class="card-body p-4 p-md-5">
+            <div class="d-flex align-items-center gap-2 mb-4">
+                <span class="brand-mark">V</span><span class="brand-name">VEQTA</span>
+            </div>
+            <h1 class="h3 mb-2">Вход в систему</h1>
+            <p class="text-secondary mb-4">Введите логин и пароль, выданные администратором.</p>
+            {% if form.errors %}<div class="alert alert-danger" role="alert">Проверьте логин и пароль.</div>{% endif %}
+            <form method="post" class="d-grid gap-3">
                 {% csrf_token %}
-                <div class="vq-form-field"><label class="vq-field-label" for="{{ form.username.id_for_label }}">Логин</label>{{ form.username }}</div>
-                <div class="vq-form-field"><label class="vq-field-label" for="{{ form.password.id_for_label }}">Пароль</label>{{ form.password }}</div>
+                <div>
+                    <label class="form-label" for="{{ form.username.id_for_label }}">Логин</label>
+                    {{ form.username }}
+                </div>
+                <div>
+                    <label class="form-label" for="{{ form.password.id_for_label }}">Пароль</label>
+                    {{ form.password }}
+                </div>
                 {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-                <button class="vq-btn primary" type="submit">Войти</button>
+                <button class="btn btn-primary w-100" type="submit">Войти</button>
             </form>
-            <p class="vq-help">Учётные записи создаёт администратор. Он же назначает права доступа.</p>
-        </section>
-    </main>
-</div>
+            <p class="small text-secondary mt-4 mb-0">Учётные записи создаёт администратор. Он же назначает права доступа.</p>
+        </div>
+    </section>
+</main>
 {% endblock %}

@@ -12,6 +12,10 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent
 PAGE = ROOT / "index.html"
+STATIC = ROOT.parents[1] / "portal" / "static" / "portal"
+BOOTSTRAP_CSS = STATIC / "vendor" / "bootstrap" / "5.3.9" / "bootstrap.min.css"
+BOOTSTRAP_JS = STATIC / "vendor" / "bootstrap" / "5.3.9" / "bootstrap.bundle.min.js"
+THEME_CSS = STATIC / "theme.css"
 CHROMIUM = os.environ.get("CHROMIUM_PATH", "/usr/bin/chromium")
 
 
@@ -34,18 +38,18 @@ def main() -> int:
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("pageerror", lambda error: errors.append(str(error)))
         html = PAGE.read_text(encoding="utf-8")
-        html = re.sub(r'<link rel="stylesheet" href="vendor/bootstrap/bootstrap.min\.css">', "", html)
-        html = re.sub(r'<link rel="stylesheet" href="theme\.css">', "", html)
-        html = re.sub(r'<script defer src="vendor/bootstrap/bootstrap\.bundle\.min\.js"></script>', "", html)
+        html = re.sub(r'<link rel="stylesheet" href="/portal/static/portal/vendor/bootstrap/5\.3\.9/bootstrap\.min\.css">', "", html)
+        html = re.sub(r'<link rel="stylesheet" href="/portal/static/portal/theme\.css">', "", html)
+        html = re.sub(r'<script defer src="/portal/static/portal/vendor/bootstrap/5\.3\.9/bootstrap\.bundle\.min\.js"></script>', "", html)
         html = re.sub(r'<script defer src="demo\.js"></script>', "", html)
         page.set_content(html, wait_until="domcontentloaded")
-        page.add_style_tag(content=(ROOT / "vendor/bootstrap/bootstrap.min.css").read_text(encoding="utf-8"))
-        page.add_style_tag(content=(ROOT / "theme.css").read_text(encoding="utf-8"))
-        page.add_script_tag(content=(ROOT / "vendor/bootstrap/bootstrap.bundle.min.js").read_text(encoding="utf-8"))
+        page.add_style_tag(content=BOOTSTRAP_CSS.read_text(encoding="utf-8"))
+        page.add_style_tag(content=THEME_CSS.read_text(encoding="utf-8"))
+        page.add_script_tag(content=BOOTSTRAP_JS.read_text(encoding="utf-8"))
         page.add_script_tag(content=(ROOT / "demo.js").read_text(encoding="utf-8"))
         page.wait_for_timeout(100)
         require(page.title() == "VEQTA — UI Foundation", "Заголовок страницы", results)
-        css_header = (ROOT / "vendor/bootstrap/bootstrap.min.css").read_text(encoding="utf-8")[:180]
+        css_header = BOOTSTRAP_CSS.read_text(encoding="utf-8")[:180]
         expected_version = os.environ.get("VEQTA_BOOTSTRAP_VERSION", "5.3.9")
         version_match = re.search(r"Bootstrap\s+v([0-9]+\.[0-9]+\.[0-9]+)", css_header)
         require(version_match is not None and version_match.group(1) == expected_version,

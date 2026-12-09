@@ -1,29 +1,39 @@
-<header class="vq-header">
-    <div class="vq-header-start">
-        <a class="vq-brand" href="{% url 'home' %}" aria-label="VEQTA — приложения"><span class="vq-mark">V</span><span class="vq-logo">VEQTA</span></a>
-        <span class="vq-sep" aria-hidden="true"></span>
-        <details class="vq-menu">
-            <summary class="vq-menu-trigger">{% if platform_current_app %}<span class="vq-menu-label">{{ platform_current_app.label }}</span><span class="vq-menu-short-label">Приложения</span>{% else %}Приложения{% endif %}</summary>
-            <nav class="vq-menu-popover" aria-label="Приложения">
-                <div class="vq-menu-caption">Рабочее пространство</div>
-                <a href="{% url 'home' %}" {% if not platform_current_app %}aria-current="page"{% endif %}>Все приложения</a>
-                {% for app in platform_apps %}<a href="{{ app.url }}" {% if platform_current_app.key == app.key %}aria-current="page"{% endif %}>{{ app.label }}</a>{% endfor %}
-            </nav>
-        </details>
-    </div>
-    <div class="vq-header-right">
-        {% if user.is_authenticated %}
-        <details class="vq-menu">
-            <summary class="vq-menu-trigger" aria-label="Меню пользователя {{ user.username }}"><span class="vq-account-name">{{ user.username }}</span><span class="vq-avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span></summary>
-            <div class="vq-menu-popover end">
-                <div class="vq-menu-caption">{{ user.username }}</div>
-                <a href="{% url 'profile' %}">Профиль</a>
-                {% if user.is_staff %}<a href="{% url 'admin:index' %}">Администрирование</a>{% endif %}
-                <a href="{% url 'password_change' %}">Сменить пароль</a>
-                <div class="vq-menu-divider"></div>
-                <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">Выйти</button></form>
+<header class="navbar bg-white border-bottom sticky-top py-0 vq-header">
+    <div class="container-fluid px-3 px-xl-4">
+        <a class="navbar-brand d-flex align-items-center gap-2 me-3" href="{% url 'home' %}" aria-label="VEQTA — приложения">
+            <span class="brand-mark">V</span><span class="brand-name">VEQTA</span>
+        </a>
+        <div class="d-flex align-items-center gap-2 ms-auto">
+            <div class="dropdown">
+                <button class="btn btn-light btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                    <span class="d-none d-sm-inline">{% if platform_current_app %}{{ platform_current_app.label }}{% else %}Приложения{% endif %}</span>
+                    <span class="d-sm-none">Приложения</span>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                    <li><a class="dropdown-item" href="{% url 'home' %}" {% if not platform_current_app %}aria-current="page"{% endif %}>Все приложения</a></li>
+                    {% for app in platform_apps %}
+                    <li><a class="dropdown-item" href="{{ app.url }}" {% if platform_current_app.key == app.key %}aria-current="page"{% endif %}>{{ app.label }}</a></li>
+                    {% endfor %}
+                </ul>
             </div>
-        </details>
-        {% else %}<a href="{% url 'login' %}" class="vq-btn small">Войти</a>{% endif %}
+            {% if user.is_authenticated %}
+            <div class="dropdown">
+                <button class="btn btn-light btn-sm dropdown-toggle d-flex align-items-center gap-2" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Меню пользователя {{ user.username }}">
+                    <span class="avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
+                    <span class="d-none d-sm-inline">{{ user.username }}</span>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                    <li><h2 class="dropdown-header">{{ user.username }}</h2></li>
+                    <li><a class="dropdown-item" href="{% url 'profile' %}">Профиль</a></li>
+                    {% if user.is_staff %}<li><a class="dropdown-item" href="{% url 'admin:index' %}">Администрирование</a></li>{% endif %}
+                    <li><a class="dropdown-item" href="{% url 'password_change' %}">Сменить пароль</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit" class="dropdown-item">Выйти</button></form></li>
+                </ul>
+            </div>
+            {% else %}
+            <a href="{% url 'login' %}" class="btn btn-primary btn-sm">Войти</a>
+            {% endif %}
+        </div>
     </div>
 </header>

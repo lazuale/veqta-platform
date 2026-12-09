@@ -1,4 +1,4 @@
-import { decorateIcons } from "./icons.js";
+import { decorateIcons } from "/portal/static/portal/icons.js";
 
 function initialize() {
     decorateIcons();
