@@ -12,7 +12,7 @@ def axe_report(page, script):
         page.add_script_tag(path=str(Path(script).resolve()))
     return page.evaluate("""async () => {
         const {violations, incomplete, passes} = await axe.run(document, {
-            runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}
+            runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa']}
         });
         const describe = ({id, impact, nodes}) => ({
             id, impact, nodes: nodes.map(({target, failureSummary}) => ({target, failureSummary}))

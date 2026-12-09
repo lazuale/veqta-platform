@@ -144,19 +144,19 @@ def main() -> int:
             page.add_script_tag(path=axe_path)
             axe = page.evaluate("""async () => {
               const result = await axe.run(document, {
-                runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }
+                runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] }
               });
               return { violations: result.violations.map(item => ({
                 id: item.id, impact: item.impact, description: item.description,
                 nodes: item.nodes.map(node => ({ target: node.target, summary: node.failureSummary }))
               })) };
             }""")
-            results.append({"check": "axe-core WCAG 2.1 AA", "result": "PASS" if not axe["violations"] else "FAIL", "details": axe["violations"]})
+            results.append({"check": "axe-core WCAG 2.2 AA", "result": "PASS" if not axe["violations"] else "FAIL", "details": axe["violations"]})
             if axe["violations"]:
                 print(json.dumps(axe["violations"], ensure_ascii=False, indent=2), flush=True)
                 raise AssertionError("axe-core обнаружил нарушения доступности")
         else:
-            results.append({"check": "axe-core WCAG 2.1 AA", "result": "SKIP", "details": "VEQTA_TEST_AXE не задан"})
+            results.append({"check": "axe-core WCAG 2.2 AA", "result": "SKIP", "details": "VEQTA_TEST_AXE не задан"})
 
         require(not errors, "Нет ошибок JavaScript в браузере", results)
         browser.close()

@@ -1,4 +1,4 @@
-"""Браузерная проверка HTMX и Lucide на изолированном тестовом сервере."""
+"""Браузерная проверка Bootstrap, HTMX и Lucide на изолированном тестовом сервере."""
 import json
 import os
 from pathlib import Path
@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 from server import make_server
 
 ROOT = Path(__file__).resolve().parent
+REPOSITORY_ROOT = ROOT.parents[1]
 AXE = os.environ.get("VEQTA_TEST_AXE", "")
 
 
@@ -20,8 +21,13 @@ def require(condition, message, results):
 
 
 def main():
-    if not (ROOT.parents[1] / "portal" / "static" / "portal" / "vendor" / "htmx" / "4.0.2" / "htmx.min.js").is_file():
+    bootstrap = REPOSITORY_ROOT / "portal" / "static" / "portal" / "vendor" / "bootstrap" / "5.3.9"
+    htmx = REPOSITORY_ROOT / "portal" / "static" / "portal" / "vendor" / "htmx" / "4.0.2" / "htmx.min.js"
+    if not (bootstrap / "bootstrap.min.css").is_file() or not (bootstrap / "bootstrap.bundle.min.js").is_file():
+        raise SystemExit("Не найдены локальные файлы Bootstrap.")
+    if not htmx.is_file():
         raise SystemExit("Не найден локальный файл HTMX.")
+
     server = make_server(port=0)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -45,13 +51,16 @@ def main():
             page.on("request", lambda request: requests.append(request.url))
             page.goto(base, wait_until="load")
             page.wait_for_function("typeof window.htmx === 'object'")
+            page.wait_for_function("typeof window.bootstrap === 'object'")
             page.wait_for_function("document.querySelectorAll('#taskRows tr[data-task-row]').length === 4")
-            page.wait_for_function("document.querySelectorAll('svg.icon-svg').length >= 5")
+            page.wait_for_function("document.querySelectorAll('#summary [data-summary-value]').length === 4")
 
-            require(page.title() == "VEQTA — HTMX и Lucide", "Страница загружена", results)
+            require(page.title() == "VEQTA — Bootstrap, HTMX и Lucide", "Страница загружена", results)
             require(page.evaluate("typeof htmx.process === 'function'"), "HTMX загружен из локального файла", results)
+            require(page.evaluate("typeof bootstrap.Modal === 'function' && typeof bootstrap.Offcanvas === 'function'"),
+                    "Bootstrap загружен из локального файла", results)
             require(page.locator("#taskRows tr[data-task-row]").count() == 4, "Список получен HTML-фрагментом с сервера", results)
-            require(page.locator("[data-lucide]").count() == 0, "Все значки обработаны единым SVG-реестром", results)
+            require(page.locator("[data-lucide]").count() == 0, "Все значки обработаны общим SVG-реестром", results)
             icon_metrics = page.locator("svg.icon-svg").evaluate_all(
                 "els => els.map(el => ({viewBox:el.getAttribute('viewBox'), stroke:el.getAttribute('stroke-width'), cap:el.getAttribute('stroke-linecap'), join:el.getAttribute('stroke-linejoin')}))"
             )
@@ -60,57 +69,106 @@ def main():
                 for item in icon_metrics
             ), "Lucide: единая геометрия и толщина линий", results)
 
-            menu = page.locator(".account-menu")
-            menu.locator("summary").press("Enter")
-            require(menu.evaluate("el => el.open"), "Меню открывается клавиатурой", results)
+            dropdown_button = page.locator("#accountDropdown [data-bs-toggle='dropdown']")
+            dropdown_button.click()
+            dropdown_menu = page.locator("#accountDropdown .dropdown-menu")
+            page.wait_for_function("document.querySelector('#accountDropdown .dropdown-menu').classList.contains('show')")
+            require(dropdown_menu.is_visible(), "Bootstrap Dropdown открывается", results)
             page.keyboard.press("Escape")
-            require(not menu.evaluate("el => el.open"), "Меню закрывается клавишей Escape", results)
-            require(menu.locator("summary").evaluate("el => el === document.activeElement"),
-                    "Фокус возвращается к пункту меню", results)
+            page.wait_for_function("!document.querySelector('#accountDropdown .dropdown-menu').classList.contains('show')")
+            require(dropdown_button.evaluate("el => el === document.activeElement"), "Dropdown возвращает фокус после Escape", results)
 
             search = page.locator("#taskSearch")
             search.fill("путевых")
             page.wait_for_function("document.querySelectorAll('#taskRows tr[data-task-row]').length === 1")
             require("путевых" in page.locator("#taskRows").inner_text().casefold(),
                     "Поиск выполняется сервером и обновляет только строки таблицы", results)
+            require(page.locator("#taskRows [data-lucide]").count() == 0,
+                    "Значки после поискового HTMX swap обработаны", results)
+
+            row = page.locator("#taskRows tr[data-task-row]").first
+            open_details = row.locator("[data-bs-toggle='offcanvas']")
+            for cycle in range(2):
+                open_details.click()
+                page.wait_for_function("document.querySelector('#taskDetails').classList.contains('show')")
+                drawer = page.locator("#taskDetails")
+                require(drawer.is_visible(), f"Bootstrap Offcanvas открывается после HTMX swap ({cycle + 1})", results)
+                require(page.locator("#taskDetailsTitle").inner_text() == "Сверка путевых листов",
+                        "Карточка получает данные выбранной строки", results)
+                require(page.locator(".offcanvas-backdrop").count() == 1, "Offcanvas создаёт одну подложку", results)
+                page.locator("#taskDetails .btn-close").focus()
+                page.keyboard.press("Tab")
+                require(drawer.evaluate("el => el.contains(document.activeElement)"),
+                        "Offcanvas удерживает клавиатурный фокус", results)
+                page.keyboard.press("Escape")
+                page.wait_for_function("!document.querySelector('#taskDetails').classList.contains('show')")
+                page.wait_for_function("document.querySelectorAll('.offcanvas-backdrop').length === 0")
+                require(open_details.evaluate("el => el === document.activeElement"),
+                        "Offcanvas возвращает фокус после закрытия", results)
+
+            action = row.locator("[data-bs-toggle='modal']")
+            for cycle in range(2):
+                action.click()
+                page.wait_for_function("document.querySelector('#taskActionModal').classList.contains('show')")
+                modal = page.locator("#taskActionModal")
+                require(modal.is_visible(), f"Bootstrap Modal открывается после HTMX swap ({cycle + 1})", results)
+                require(page.locator(".modal-backdrop").count() == 1, "Modal создаёт одну подложку", results)
+                require(page.locator("#actionTaskTitle").inner_text() == "Сверка путевых листов",
+                        "Modal получает данные выбранной строки", results)
+                page.locator("#taskActionModal .btn-close").focus()
+                page.keyboard.press("Tab")
+                require(modal.evaluate("el => el.contains(document.activeElement)"),
+                        "Modal удерживает клавиатурный фокус", results)
+                page.keyboard.press("Escape")
+                page.wait_for_function("!document.querySelector('#taskActionModal').classList.contains('show')")
+                page.wait_for_function("document.querySelectorAll('.modal-backdrop').length === 0")
+                require(action.evaluate("el => el === document.activeElement"),
+                        "Modal возвращает фокус после закрытия", results)
 
             search.fill("")
+            page.wait_for_function("document.querySelectorAll('#taskRows tr[data-task-row]').length === 4")
             page.locator("#statusFilter").select_option("waiting")
             page.wait_for_function("document.querySelectorAll('#taskRows tr[data-task-row]').length === 1")
             require("Ожидание" in page.locator("#taskRows").inner_text(),
                     "Фильтр состояния выполняется сервером", results)
-
             page.locator("#statusFilter").select_option("")
             page.wait_for_function("document.querySelectorAll('#taskRows tr[data-task-row]').length === 4")
-            open_dialog = page.locator('[data-dialog-open="#taskDialog"]')
-            open_dialog.click()
-            dialog = page.locator("#taskDialog")
-            page.wait_for_function("document.querySelector('#taskDialog').open")
-            require(dialog.evaluate("el => el.contains(document.activeElement)"),
-                    "Нативный диалог переводит фокус внутрь", results)
-            page.keyboard.press("Escape")
-            page.wait_for_function("!document.querySelector('#taskDialog').open")
-            require(open_dialog.evaluate("el => el === document.activeElement"),
-                    "Нативный диалог возвращает фокус после закрытия", results)
 
-            open_dialog.click()
+            create_button = page.locator("#createTask")
+            create_button.click()
+            page.wait_for_function("document.querySelector('#taskModal').classList.contains('show')")
+            create_modal = page.locator("#taskModal")
+            require(create_modal.is_visible(), "Форма создания открывается штатным Bootstrap Modal", results)
+            require(page.locator(".modal-backdrop").count() == 1, "Форма создания создаёт одну подложку", results)
+            page.keyboard.press("Escape")
+            page.wait_for_function("!document.querySelector('#taskModal').classList.contains('show')")
+            page.wait_for_function("document.querySelectorAll('.modal-backdrop').length === 0")
+            require(create_button.evaluate("el => el === document.activeElement"),
+                    "Форма создания возвращает фокус после закрытия", results)
+
+            create_button.click()
+            page.wait_for_function("document.querySelector('#taskModal').classList.contains('show')")
             page.locator("#taskName").fill("Проверка <script>alert(1)</script>")
             page.locator("#taskSource").select_option(label="Внутренняя задача")
             page.locator("#taskDue").fill("2026-12-15")
             page.locator('#taskForm button[type="submit"]').click()
-            page.wait_for_function("document.querySelector('#taskRows').innerText.includes('Проверка <script>alert(1)</script>')")
-            page.wait_for_function("!document.querySelector('#taskDialog').open")
+            page.wait_for_function("document.querySelectorAll('#taskRows tr[data-task-row]').length === 5")
             page.wait_for_function("document.querySelector('#summary').dataset.totalCount === '5'")
-            require(page.locator("#taskRows tr[data-task-row]").count() == 5,
-                    "Создание задачи добавляет одну серверную строку", results)
+            page.wait_for_function("!document.querySelector('#taskModal').classList.contains('show')")
+            page.wait_for_function("document.querySelector('#taskToast').classList.contains('show')")
+            require(page.locator("#taskRows").inner_text().count("Проверка <script>alert(1)</script>") == 1,
+                    "Новая строка добавлена сервером без потери текста", results)
             require(page.locator("#taskRows script").count() == 0,
-                    "Текст задачи экранируется, HTML не исполняется", results)
-            require(page.locator("#feedback").inner_text() == "Задача создана.",
-                    "Пользователь получает подтверждение результата", results)
-            require(open_dialog.evaluate("el => el === document.activeElement"),
-                    "После отправки формы фокус возвращается к кнопке открытия", results)
+                    "Пользовательский текст экранируется, HTML не исполняется", results)
             require(page.locator("#taskRows [data-lucide]").count() == 0,
-                    "Значки в новых HTML-фрагментах обрабатываются после HTMX swap", results)
+                    "Значки в новой строке обработаны после HTMX swap", results)
+            require(page.locator("#toastMessage").inner_text() == "Задача создана.",
+                    "Пользователь получает подтверждение через Bootstrap Toast", results)
+            require(page.locator(".modal-backdrop").count() == 0,
+                    "После сохранения Modal очищает подложку", results)
+
+            page.locator("#taskToast .btn-close").click()
+            page.wait_for_function("!document.querySelector('#taskToast').classList.contains('show')")
 
             for width, height in ((1920, 1080), (1440, 900), (1366, 768), (1024, 768), (768, 1024), (390, 844), (320, 740)):
                 page.set_viewport_size({"width": width, "height": height})
@@ -126,7 +184,7 @@ def main():
                 page.add_script_tag(path=str(Path(AXE).resolve()))
                 axe = page.evaluate("""async () => {
                     const result = await axe.run(document, {
-                        runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}
+                        runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa']}
                     });
                     return {
                         violations: result.violations.map(item => ({
@@ -136,9 +194,9 @@ def main():
                         passes: result.passes.length
                     };
                 }""")
-                require(not axe["violations"], "axe-core: нарушений WCAG 2.1 AA нет", results)
+                require(not axe["violations"], "axe-core: нарушений WCAG 2.2 AA нет", results)
             else:
-                results.append({"check": "axe-core WCAG 2.1 AA", "result": "SKIP"})
+                results.append({"check": "axe-core WCAG 2.2 AA", "result": "SKIP"})
 
             require(not errors, "Нет ошибок JavaScript в браузере", results)
             browser.close()

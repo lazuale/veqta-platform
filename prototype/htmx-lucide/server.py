@@ -8,11 +8,11 @@ from urllib.parse import parse_qs, urlsplit
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_SOURCES = {"Входящая почта", "Поручение руководства", "Внутренняя задача"}
-STATUS_CLASSES = {
-    "В работе": "status-in-progress",
-    "Ожидание": "status-waiting",
-    "Завершена": "status-done",
-    "Свободна": "status-free",
+STATUS_BADGES = {
+    "В работе": "primary",
+    "Ожидание": "warning",
+    "Завершена": "success",
+    "Свободна": "secondary",
 }
 STATUS_KEYS = {
     "В работе": "in_progress",
@@ -38,20 +38,33 @@ def format_date(value):
 
 
 def render_row(task):
-    """Возвращаем только строку таблицы, а не всю страницу."""
+    """Возвращаем строку таблицы со штатными компонентами Bootstrap."""
     status = task["status"]
-    icon = "check" if status == "Завершена" else "clock"
+    icon = "check" if status == "Завершена" else "clock" if status in {"В работе", "Ожидание"} else "plus"
+    task_id = task["id"]
+    title = safe(task["title"])
+    source = safe(task["source"])
+    assignee = safe(task["assignee"])
+    due = safe(task["due"])
+    status_text = safe(status)
     return (
-        f'<tr data-task-row data-task-id="{task["id"]}">'
-        f'<th scope="row"><a class="task-title" href="#task-{task["id"]}">{safe(task["title"])}</a>'
-        f'<span class="task-meta">№ {task["id"]} · {safe(task["source"])}</span></th>'
-        f'<td>{safe(task["assignee"])}</td>'
-        f'<td>{safe(task["due"])}</td>'
-        f'<td><span class="status {STATUS_CLASSES[status]}">'
-        f'<span class="icon-slot" data-lucide="{icon}"></span>{safe(status)}</span></td>'
-        "</tr>"
+        f'<tr data-task-row data-task-id="{task_id}">'
+        f'<th scope="row"><a class="link-body-emphasis fw-semibold text-decoration-none" href="#task-{task_id}">{title}</a>'
+        f'<span class="d-block small text-secondary">№ {task_id} · {source}</span></th>'
+        f'<td>{assignee}</td>'
+        f'<td>{due}</td>'
+        f'<td><span class="badge text-bg-{STATUS_BADGES[status]}">'
+        f'<span class="d-inline-flex me-1" data-lucide="{icon}" aria-hidden="true"></span>{status_text}</span></td>'
+        f'<td><div class="d-flex gap-1 text-nowrap">'
+        f'<button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="offcanvas" '
+        f'data-bs-target="#taskDetails" data-task-id="{task_id}" data-task-title="{title}" '
+        f'data-task-source="{source}" data-task-assignee="{assignee}" data-task-due="{due}" '
+        f'data-task-status="{status_text}" aria-label="Открыть задачу {title}">Открыть</button>'
+        f'<button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" '
+        f'data-bs-target="#taskActionModal" data-task-id="{task_id}" data-task-title="{title}" '
+        f'aria-label="Действия по задаче {title}">Действие</button>'
+        f'</div></td></tr>'
     )
-
 
 def render_summary(state):
     """Считаем показатели по текущему снимку задач."""
@@ -62,15 +75,26 @@ def render_summary(state):
         "waiting": sum(task["status"] == "Ожидание" for task in tasks),
         "done": sum(task["status"] == "Завершена" for task in tasks),
     }
+    total = counts["total"]
+    in_progress = counts["in_progress"]
+    waiting = counts["waiting"]
+    done = counts["done"]
     return (
-        f'<section id="summary" class="summary-grid" aria-label="Сводка задач" '
-        f'hx-get="/summary/" hx-trigger="load, task-created from:body" hx-swap="outerHTML" '
-        f'data-total-count="{counts["total"]}">'
-        f'<article class="summary-card"><span>Всего задач</span><strong>{counts["total"]}</strong></article>'
-        f'<article class="summary-card"><span>В работе</span><strong>{counts["in_progress"]}</strong></article>'
-        f'<article class="summary-card"><span>Ожидание</span><strong>{counts["waiting"]}</strong></article>'
-        f'<article class="summary-card"><span>Завершено</span><strong>{counts["done"]}</strong></article>'
-        "</section>"
+        f'<section id="summary" class="row g-3 mb-4" aria-label="Сводка задач" '
+        f'data-total-count="{total}" hx-get="/summary/" hx-trigger="load, task-created from:body" hx-swap="outerHTML">'
+        f'<div class="col-6 col-xl-3"><div class="card h-100"><div class="card-body">'
+        f'<div class="small text-secondary">Всего задач</div><strong class="fs-2 fw-semibold" data-summary-value>{total}</strong>'
+        f'</div></div></div>'
+        f'<div class="col-6 col-xl-3"><div class="card h-100"><div class="card-body">'
+        f'<div class="small text-secondary">В работе</div><strong class="fs-2 fw-semibold" data-summary-value>{in_progress}</strong>'
+        f'</div></div></div>'
+        f'<div class="col-6 col-xl-3"><div class="card h-100"><div class="card-body">'
+        f'<div class="small text-secondary">Ожидание</div><strong class="fs-2 fw-semibold" data-summary-value>{waiting}</strong>'
+        f'</div></div></div>'
+        f'<div class="col-6 col-xl-3"><div class="card h-100"><div class="card-body">'
+        f'<div class="small text-secondary">Завершено</div><strong class="fs-2 fw-semibold" data-summary-value>{done}</strong>'
+        f'</div></div></div>'
+        '</section>'
     )
 
 
@@ -165,7 +189,7 @@ def make_server(host="127.0.0.1", port=8761):
                 )
                 body = "".join(render_row(task) for task in tasks)
                 if not body:
-                    body = '<tr><td colspan="4" class="table-message">По заданным условиям задач нет.</td></tr>'
+                    body = '<tr><td colspan="5" class="text-center text-secondary py-4">По заданным условиям задач нет.</td></tr>'
                 return self.send_html(body)
             if parsed.path == "/summary/":
                 return self.send_html(render_summary(state))

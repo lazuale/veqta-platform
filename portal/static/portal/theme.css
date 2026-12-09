@@ -106,7 +106,7 @@ body { min-width: 320px; }
   --bs-pagination-active-border-color: #293747;
 }
 
-/* Контраст вторичных и опасных действий по WCAG 2.1 AA. */
+/* Контраст вторичных и опасных действий по WCAG 2.2 AA. */
 .btn-outline-secondary {
   --bs-btn-color: #5d6876;
   --bs-btn-border-color: #5d6876;
