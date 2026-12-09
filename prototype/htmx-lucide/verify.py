@@ -99,11 +99,13 @@ def main():
                 require(page.locator(".offcanvas-backdrop").count() == 1, "Offcanvas создаёт одну подложку", results)
                 page.locator("#taskDetails .btn-close").focus()
                 page.keyboard.press("Tab")
+                page.wait_for_timeout(50)
                 require(drawer.evaluate("el => el.contains(document.activeElement)"),
                         "Offcanvas удерживает клавиатурный фокус", results)
                 page.keyboard.press("Escape")
                 page.wait_for_function("!document.querySelector('#taskDetails').classList.contains('show')")
                 page.wait_for_function("document.querySelectorAll('.offcanvas-backdrop').length === 0")
+                page.wait_for_timeout(600)
                 require(open_details.evaluate("el => el === document.activeElement"),
                         "Offcanvas возвращает фокус после закрытия", results)
 
@@ -119,11 +121,13 @@ def main():
                         "Modal получает данные выбранной строки", results)
                 page.locator("#taskActionModal .btn-close").focus()
                 page.keyboard.press("Tab")
+                page.wait_for_timeout(50)
                 require(modal.evaluate("el => el.contains(document.activeElement)"),
                         "Modal удерживает клавиатурный фокус", results)
                 page.keyboard.press("Escape")
                 page.wait_for_function("!document.querySelector('#taskActionModal').classList.contains('show')")
                 page.wait_for_function("document.querySelectorAll('.modal-backdrop').length === 0")
+                page.wait_for_timeout(600)
                 require(action.evaluate("el => el === document.activeElement"),
                         "Modal возвращает фокус после закрытия", results)
 
