@@ -66,11 +66,17 @@ jobs:
           for script in portal/static/portal/*.js workwear/static/workwear/*.js workwear/static/workwear/js/*.js; do
             node --input-type=module --check < "$script"
           done
+          node --check prototype/ui-foundation/demo.js
+          python -m compileall -q prototype/ui-foundation
           git show --check --format= HEAD
       - name: Install browser engines
         run: |
           python -m playwright install --with-deps chromium firefox webkit
           npm install --prefix "$RUNNER_TEMP/veqta-axe" --no-save --ignore-scripts --no-audit --no-fund axe-core@4.11.0
+      - name: Verify Bootstrap UI Foundation
+        run: |
+          export VEQTA_TEST_AXE="$RUNNER_TEMP/veqta-axe/node_modules/axe-core/axe.min.js"
+          python prototype/ui-foundation/verify.py
       - name: Cold Start, role isolation, restore, Django and browser matrix
         run: |
           export VEQTA_TEST_AXE="$RUNNER_TEMP/veqta-axe/node_modules/axe-core/axe.min.js"
