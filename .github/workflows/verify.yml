@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 
-# Для одной ветки проверяем только последнее состояние кода.
+# События push и pull_request одной ветки используют общую группу.
 concurrency:
-  group: verify-${{ github.ref }}
+  group: verify-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
   cancel-in-progress: true
 
 jobs:
