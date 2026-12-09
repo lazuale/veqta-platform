@@ -89,8 +89,9 @@ def main():
             row = page.locator("#taskRows tr[data-task-row]").first
             open_details = row.locator("[data-bs-toggle='offcanvas']")
             for cycle in range(2):
+                page.evaluate("""() => { window.drawerShown = new Promise(resolve => document.querySelector('#taskDetails').addEventListener('shown.bs.offcanvas', resolve, { once: true })); }""")
                 open_details.click()
-                page.wait_for_function("document.querySelector('#taskDetails').classList.contains('show')")
+                page.evaluate("() => window.drawerShown")
                 drawer = page.locator("#taskDetails")
                 require(drawer.is_visible(), f"Bootstrap Offcanvas открывается после HTMX swap ({cycle + 1})", results)
                 require(page.locator("#taskDetailsTitle").inner_text() == "Сверка путевых листов",
@@ -108,8 +109,9 @@ def main():
 
             action = row.locator("[data-bs-toggle='modal']")
             for cycle in range(2):
+                page.evaluate("""() => { window.actionModalShown = new Promise(resolve => document.querySelector('#taskActionModal').addEventListener('shown.bs.modal', resolve, { once: true })); }""")
                 action.click()
-                page.wait_for_function("document.querySelector('#taskActionModal').classList.contains('show')")
+                page.evaluate("() => window.actionModalShown")
                 modal = page.locator("#taskActionModal")
                 require(modal.is_visible(), f"Bootstrap Modal открывается после HTMX swap ({cycle + 1})", results)
                 require(page.locator(".modal-backdrop").count() == 1, "Modal создаёт одну подложку", results)
@@ -135,8 +137,9 @@ def main():
             page.wait_for_function("document.querySelectorAll('#taskRows tr[data-task-row]').length === 4")
 
             create_button = page.locator("#createTask")
+            page.evaluate("""() => { window.createModalShown = new Promise(resolve => document.querySelector('#taskModal').addEventListener('shown.bs.modal', resolve, { once: true })); }""")
             create_button.click()
-            page.wait_for_function("document.querySelector('#taskModal').classList.contains('show')")
+            page.evaluate("() => window.createModalShown")
             create_modal = page.locator("#taskModal")
             require(create_modal.is_visible(), "Форма создания открывается штатным Bootstrap Modal", results)
             require(page.locator(".modal-backdrop").count() == 1, "Форма создания создаёт одну подложку", results)
@@ -146,8 +149,9 @@ def main():
             require(create_button.evaluate("el => el === document.activeElement"),
                     "Форма создания возвращает фокус после закрытия", results)
 
+            page.evaluate("""() => { window.createModalShown = new Promise(resolve => document.querySelector('#taskModal').addEventListener('shown.bs.modal', resolve, { once: true })); }""")
             create_button.click()
-            page.wait_for_function("document.querySelector('#taskModal').classList.contains('show')")
+            page.evaluate("() => window.createModalShown")
             page.locator("#taskName").fill("Проверка <script>alert(1)</script>")
             page.locator("#taskSource").select_option(label="Внутренняя задача")
             page.locator("#taskDue").fill("2026-12-15")
