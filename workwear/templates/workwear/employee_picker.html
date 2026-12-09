@@ -1,0 +1,57 @@
+<div class="modal fade" id="employee-picker" tabindex="-1" aria-labelledby="employee-picker-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content" data-fragment-scope>
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="employee-picker-title">Подбор сотрудников</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть подбор"></button>
+            </div>
+            <div class="modal-body">
+                <p class="text-body-secondary">{{ record.snapshot_organization_name }}.
+                    {% if latest_import %}Выгрузка 1С от {{ latest_import.source_export_date|date:"d.m.Y" }}.{% else %}Выгрузка 1С ещё не принята.{% endif %}
+                </p>
+                <div class="nav nav-tabs mb-3" role="tablist" aria-label="Способ подбора">
+                    <button class="nav-link active" type="button" id="directory-tab" data-bs-toggle="tab" data-bs-target="#directory-panel" role="tab" aria-controls="directory-panel" aria-selected="true">Поиск</button>
+                    <button class="nav-link" type="button" id="bulk-tab" data-bs-toggle="tab" data-bs-target="#bulk-panel" role="tab" aria-controls="bulk-panel" aria-selected="false">По списку</button>
+                </div>
+                <p class="alert alert-danger" role="alert" data-fragment-error hidden></p>
+                <p class="alert alert-danger" role="alert" data-action-error hidden></p>
+                <p class="htmx-indicator" id="picker-loading" role="status"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Поиск сотрудников…</p>
+                <div class="tab-content">
+                    <div class="tab-pane active show" id="directory-panel" role="tabpanel" aria-labelledby="directory-tab" tabindex="0">
+                        <form class="mb-3" method="get" action="{% url 'workwear_page:employees' record.id %}"
+                              hx-get="{% url 'workwear_page:employees' record.id %}" hx-select="#directory-results"
+                              hx-target="#directory-results" hx-swap="outerHTML" hx-sync="#employee-picker:replace"
+                              hx-indicator="#picker-loading" hx-status:400="swap:outerHTML">
+                            <label for="directory-q" class="form-label">ФИО или табельный номер</label>
+                            <div class="d-flex gap-2">
+                                <input class="form-control" type="search" id="directory-q" name="q" minlength="2" maxlength="120" required>
+                                <button type="submit" class="btn btn-primary">Найти</button>
+                            </div>
+                        </form>
+                        <div id="directory-results" tabindex="-1">
+                            <p class="text-body-secondary">Введите не менее двух символов.</p>
+                        </div>
+                    </div>
+                    <div class="tab-pane" id="bulk-panel" role="tabpanel" aria-labelledby="bulk-tab" tabindex="0">
+                        <form id="bulk-lookup" method="post" action="{% url 'workwear_page:bulk_lookup' record.id %}"
+                              hx-post="{% url 'workwear_page:bulk_lookup' record.id %}" hx-select="#bulk-results"
+                              hx-target="#bulk-results" hx-swap="outerHTML" hx-sync="#employee-picker:replace"
+                              hx-indicator="#picker-loading" hx-status:400="swap:outerHTML">
+                            {% csrf_token %}
+                            <label for="bulk-lines" class="form-label">ФИО или табельные номера, по одному на строку</label>
+                            <textarea class="form-control mb-2" id="bulk-lines" name="lines" rows="5" required></textarea>
+                            <input type="hidden" name="present_employee_ids" value="[]">
+                            <button type="submit" class="btn btn-primary">Проверить список</button>
+                        </form>
+                        <div id="bulk-results" class="mt-3" tabindex="-1"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span class="text-body-secondary me-auto" id="picker-selection" role="status">Выбрано: 0</span>
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="button" class="btn btn-primary" id="apply-people" disabled>Добавить в черновик</button>
+            </div>
+        </div>
+    </div>
+</div>

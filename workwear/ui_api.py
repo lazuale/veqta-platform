@@ -1,22 +1,14 @@
 """API интерфейса использует общие сервисы для записи и предупреждений. Читать заявки могут аналитики всех организаций."""
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import transaction
-from django.db.models import Case, CharField, F, Func, IntegerField, Q, Value, When
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
 from .api import endpoint, payload, positive_int, require_permission, respond, version
 from .eligibility import latest_import
-from .employee_lookup import employee_data, resolve_many
-from .ingest_lock import lock_for_membership
-from .queries import find_requests, query_num, query_organization_id, query_text
+from .queries import find_employee_history, find_employees, find_events, find_requests, resolve_employees
 from .repeats import scan_repeats
 from .sync import save_draft
-from .models import (
-    Employee, Organization, Request, RequestEmployee,
-    RequestStatus, WorkwearEvent, WorkwearItem,
-)
-from .validators import validate_text
+from .models import Employee, Organization, Request, WorkwearItem
 
 
 @endpoint("GET")
@@ -80,99 +72,21 @@ def registry(request):
 
 
 @endpoint("GET")
-@transaction.atomic
 def employees(request):
-    """Ранжируем результаты в SQL до применения LIMIT/OFFSET."""
     require_permission(request, "view_employee")
-    org = query_text(request.GET, "organization_id", limit=19)
-    org = query_organization_id(org)
-    q = query_text(request.GET, "q", limit=120)
-    offset = query_num(request.GET, "offset", default=0, maximum=1_000_000)
-    limit = query_num(request.GET, "limit", default=40, maximum=40)
-    if limit == 0:
-        raise ValidationError("Лимит должен быть положительным")
-    # Согласуем чтение снимка и сотрудников с публикацией новой выгрузки.
-    lock_for_membership()
-    latest = latest_import()
-    if len(q) < 2 or latest is None:
-        return respond({"results": [], "min_query_length": 2,
-                        "count": 0, "offset": offset, "limit": limit, "has_more": False,
-                        "import_available": latest is not None})
-    # Точное совпадение фамилии должно быть выше совпадения в отчестве.
-    q = " ".join(q.split())
-    surname = Func(F("full_name"), Value(" "), Value(1),
-                   function="split_part", output_field=CharField())
-    given_name = Func(F("full_name"), Value(" "), Value(2),
-                      function="split_part", output_field=CharField())
-    patronymic = Func(F("full_name"), Value(" "), Value(3),
-                      function="split_part", output_field=CharField())
-    qs = (Employee.objects.select_related("organization")
-          .filter(organization_id=org, last_seen_import_id=latest.pk)
-          .filter(Q(full_name__icontains=q) | Q(personnel_number__icontains=q))
-          .annotate(_sr_surname=surname, _sr_given=given_name,
-                    _sr_patronymic=patronymic)
-          .annotate(_sr_rank=Case(
-              When(personnel_number__iexact=q, then=Value(0)),
-              When(_sr_surname__iexact=q, then=Value(0)),
-              When(full_name__iexact=q, then=Value(0)),
-              When(_sr_surname__istartswith=q, then=Value(1)),
-              When(personnel_number__istartswith=q, then=Value(1)),
-              When(full_name__istartswith=q, then=Value(1)),
-              When(_sr_given__iexact=q, then=Value(2)),
-              When(_sr_given__istartswith=q, then=Value(3)),
-              When(_sr_patronymic__iexact=q, then=Value(4)),
-              When(_sr_patronymic__istartswith=q, then=Value(5)),
-              default=Value(6), output_field=IntegerField(),
-          ))
-          .order_by("_sr_rank", "full_name", "pk"))
-    count = qs.count()
-    result = list(qs[offset:offset + limit])
-    return respond({"results": [employee_data(e, latest.pk) for e in result],
-                    "count": count, "offset": offset, "limit": limit,
-                    "has_more": offset + len(result) < count,
-                    "import_available": True})
+    return respond(find_employees(request.GET))
 
 
 @endpoint("POST")
-@transaction.atomic
 def resolve(request):
-    """Поиск ничего не записывает. Новое включение повторно проверяет сервис."""
     require_permission(request, "view_employee")
     obj = payload(request, "organization_id", "lines",
                   optional_fields=("request_id", "present_employee_ids"))
-    org, lines = positive_int(obj["organization_id"], "organization_id"), obj["lines"]
-    if not Organization.objects.filter(pk=org).exists():
-        raise ValidationError("Недопустимая организация")
-    if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
-        raise ValidationError("Список должен содержать от 1 до 100 строк")
-    if any(not isinstance(line, str) or len(line) > 255 or not line.strip() for line in lines):
-        raise ValidationError("Каждая строка должна содержать ФИО или табельный номер")
-    for line in lines:
-        validate_text(line)
+    obj["organization_id"] = positive_int(obj["organization_id"], "organization_id")
     if "request_id" in obj:
         require_permission(request, "view_request")
-    # Читаем последний снимок и кадровый справочник под общей блокировкой с импортом.
-    lock_for_membership()
-    latest = latest_import()
-    present = obj.get("present_employee_ids", [])
-    if not isinstance(present, list) or len(present) > MAX_REQUEST_MEMBERS or any(
-        type(employee_id) is not int or employee_id <= 0 for employee_id in present
-    ):
-        raise ValidationError("Недопустимый список сотрудников черновика")
-    already = set(present)
-    if "request_id" in obj:
-        request_id = positive_int(obj["request_id"], "request_id")
-        parent = Request.objects.get(pk=request_id)
-        if parent.organization_id != org:
-            raise ValidationError("Организация заявки не совпадает с запросом")
-        if "present_employee_ids" not in obj:
-            already.update(RequestEmployee.objects.filter(request_id=request_id).values_list("employee_id", flat=True))
-    return respond({"import_id": latest.pk if latest else None, "results": resolve_many(
-        lines=lines,
-        organization_id=org,
-        latest=latest,
-        already=already,
-    )})
+        obj["request_id"] = positive_int(obj["request_id"], "request_id")
+    return respond(resolve_employees(obj))
 
 
 @endpoint("GET")
@@ -180,22 +94,13 @@ def events(request, request_id):
     """События удалённого черновика остаются доступны в истории."""
     require_permission(request, "view_request")
     require_permission(request, "view_workwearevent")
-    offset = query_num(request.GET, "offset", default=0, maximum=1_000_000)
-    limit = query_num(request.GET, "limit", default=100, maximum=100)
-    if limit == 0:
-        raise ValidationError("Лимит должен быть положительным")
-    qs = WorkwearEvent.objects.filter(request_number=request_id)
-    count = qs.count()
-    if count == 0 and not Request.objects.filter(pk=request_id).exists():
-        raise ObjectDoesNotExist("Неизвестная заявка")
-    rows = qs.order_by("-occurred_at", "-pk")[offset:offset + limit]
-    return respond({"results": [
-        {"id": r.pk, "event_type": r.event_type,
-         "occurred_at": r.occurred_at.isoformat(),
-         "actor_username": r.actor_username, "details": r.details}
-        for r in rows
-    ], "count": count, "offset": offset, "limit": limit,
-       "has_more": offset + len(rows) < count})
+    page = find_events(request.GET, request_id)
+    page["results"] = [
+        {"id": row.pk, "event_type": row.event_type, "occurred_at": row.occurred_at.isoformat(),
+         "actor_username": row.actor_username, "details": row.details}
+        for row in page["results"]
+    ]
+    return respond(page)
 
 
 @endpoint("GET")
@@ -203,31 +108,10 @@ def employee_history(request, request_id, employee_id):
     """Историю сотрудника можно посмотреть до сохранения его в заявке."""
     require_permission(request, "view_request")
     require_permission(request, "view_workwearevent")
-    # История доступна до сохранения сотрудника; организацию проверяет сервер.
-    req = Request.objects.get(pk=request_id)
-    Employee.objects.get(pk=employee_id, organization_id=req.organization_id)
-    rows = list(
-        RequestEmployee.objects.filter(
-            employee_id=employee_id,
-            request__status=RequestStatus.CLOSED,
-        ).exclude(request_id=request_id)
-        .select_related("request")
-        .prefetch_related("assignments")
-        .order_by("-request__completed_at", "-request_id")[:100]
-    )
-    return respond({"results": [{
-        "request_id": m.request_id,
-        "completed_at": m.request.completed_at.isoformat(),
-        "snapshot_organization_name": m.snapshot_organization_name,
-        "full_name": m.snapshot_full_name,
-        "personnel_number": m.snapshot_personnel_number,
-        "department_name": m.snapshot_department_name,
-        "items": [{
-            "id": a.item_id, "name": a.snapshot_item_name,
-            "category": a.snapshot_item_category, "code": a.snapshot_item_code,
-            "validity_days": a.snapshot_validity_days,
-        } for a in m.assignments.all()],
-    } for m in rows], "limit": 100})
+    rows = find_employee_history(request_id, employee_id)
+    for row in rows:
+        row["completed_at"] = row["completed_at"].isoformat()
+    return respond({"results": rows, "limit": 100})
 
 
 @endpoint("POST")

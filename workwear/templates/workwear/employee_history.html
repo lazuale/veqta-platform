@@ -1,0 +1,18 @@
+{% if rows %}
+<ul class="list-group list-group-flush">
+    {% for allocation in rows %}
+    <li class="list-group-item px-0">
+        <b><a href="{% url 'workwear_page:detail' allocation.request_id %}">Заявка № {{ allocation.request_id }}</a> · {{ allocation.completed_at|date:"d.m.Y" }}</b>
+        <p class="mb-1 text-body-secondary">{{ allocation.snapshot_organization_name }} · {{ allocation.full_name }} · {{ allocation.personnel_number }}</p>
+        {% if allocation.department_name %}<p class="mb-1">{{ allocation.department_name }}</p>{% endif %}
+        <ul class="mb-0">
+            {% for item in allocation.items %}
+            <li>{{ item.name }} · {{ item.category }} · {{ item.validity_days }} дн.</li>
+            {% endfor %}
+        </ul>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="text-body-secondary">Предыдущих выдач нет.</p>
+{% endif %}

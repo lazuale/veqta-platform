@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}Заявки на спецодежду — VEQTA{% endblock %}
 {% block content %}
-<div id="workwear-registry">
+<div id="workwear-registry" data-fragment-scope>
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
         <div>
             <h1 class="h2">Заявки на спецодежду</h1>
@@ -77,10 +77,10 @@
             </span>
         </div>
     </form>
-    <p id="registry-error" class="alert alert-danger" role="alert" hidden></p>
+    <p data-fragment-error class="alert alert-danger" role="alert" hidden></p>
     <div aria-live="polite">
         {% include "workwear/registry_results.html" %}
     </div>
 </div>
 {% endblock %}
-{% block extra_js %}<script type="module" src="{% static 'workwear/registry.js' %}"></script>{% endblock %}
+{% block extra_js %}<script type="module" src="{% static 'workwear/fragments.js' %}"></script>{% endblock %}

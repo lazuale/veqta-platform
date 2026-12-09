@@ -1,0 +1,41 @@
+<section id="directory-results" tabindex="-1" aria-label="Результаты поиска сотрудников">
+    {% if error %}
+    <p class="alert alert-danger" role="alert">{{ error }}</p>
+    {% elif not page.import_available %}
+    <p class="text-body-secondary" role="status">Выгрузка 1С ещё не принята.</p>
+    {% elif q|length < 2 %}
+    <p class="text-body-secondary" role="status">Введите не менее двух символов.</p>
+    {% elif page.results %}
+    <p class="text-body-secondary" role="status">Найдено: {{ page.count }}</p>
+    <div class="table-responsive" role="region" tabindex="0" aria-label="Кадровый справочник">
+        <table class="table table-hover align-middle">
+            <thead>
+                <tr><th scope="col">Выбор</th><th scope="col">ФИО</th><th scope="col">Табельный номер</th><th scope="col">Организация</th><th scope="col">Состояние</th></tr>
+            </thead>
+            <tbody>
+                {% for employee in page.results %}
+                <tr>
+                    <td>{% include "workwear/employee_checkbox.html" %}</td>
+                    <th scope="row">{{ employee.full_name }}</th>
+                    <td>{{ employee.personnel_number }}</td>
+                    <td>{{ employee.organization_name }}</td>
+                    <td data-picker-status>В актуальной выгрузке</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="text-body-secondary" role="status">Совпадений нет.</p>
+    {% endif %}
+    {% if page.previous_url or page.next_url %}
+    <nav aria-label="Страницы сотрудников" class="d-flex flex-wrap gap-2">
+        {% if page.previous_url %}<a class="btn btn-outline-secondary" id="directory-previous" href="{{ page.previous_url }}"
+           hx-get="{{ page.previous_url }}" hx-select="#directory-results" hx-target="#directory-results" hx-swap="outerHTML"
+           hx-sync="#employee-picker:replace" hx-indicator="#picker-loading">Предыдущая</a>{% endif %}
+        {% if page.next_url %}<a class="btn btn-outline-secondary" id="directory-next" href="{{ page.next_url }}"
+           hx-get="{{ page.next_url }}" hx-select="#directory-results" hx-target="#directory-results" hx-swap="outerHTML"
+           hx-sync="#employee-picker:replace" hx-indicator="#picker-loading">Следующая</a>{% endif %}
+    </nav>
+    {% endif %}
+</section>

@@ -1,0 +1,18 @@
+<tr data-member-id="{{ member.employee_id }}">
+    {% if editable %}
+    <td><input type="checkbox" class="form-check-input m-1" data-select-member aria-label="Выбрать {{ member.full_name }}"></td>
+    {% endif %}
+    <th scope="row">
+        <button type="button" class="btn btn-link text-start p-1" data-bs-toggle="offcanvas" data-bs-target="#employee-detail" data-member-detail>
+            {{ member.full_name }}
+        </button>
+        <span class="badge text-bg-light border" data-local-member hidden>К добавлению</span>
+    </th>
+    <td data-member-number>{{ member.personnel_number }}</td>
+    <td data-member-position>{{ member.position_name|default:"—" }}</td>
+    <td>
+        <span data-member-assignment-count>{{ member.assignments|length }}</span>
+        <span class="d-block text-body-secondary small" data-member-assignment-summary>{{ member.assignments.0.name }}{% if member.assignments|length > 1 %} и ещё {{ member.assignments|length|add:"-1" }}{% endif %}</span>
+        <span class="badge text-bg-warning" data-member-repeat hidden>Повтор</span>
+    </td>
+</tr>

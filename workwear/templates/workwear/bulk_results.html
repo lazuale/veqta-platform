@@ -1,0 +1,36 @@
+<section id="bulk-results" class="mt-3" tabindex="-1" aria-label="Результаты проверки списка">
+    {% if error %}
+    <p class="alert alert-danger" role="alert">{{ error }}</p>
+    {% else %}
+    <p class="text-body-secondary" role="status">Проверено строк: {{ rows|length }}</p>
+    {% if rows %}
+    <ul class="list-group">
+        {% for row in rows %}
+        <li class="list-group-item text-break">
+            {% if row.status == "matched" %}
+                <label>{% include "workwear/employee_checkbox.html" with employee=row.candidates.0 picked=True %} {{ row.candidates.0.full_name }} · {{ row.candidates.0.personnel_number }}</label>
+            {% elif row.status == "ambiguous" %}
+                <fieldset>
+                    <legend class="fs-6 fw-semibold mb-1">{{ row.input }} · Найдено несколько сотрудников</legend>
+                    {% for employee in row.candidates %}
+                    <label class="d-block mb-1">{% include "workwear/employee_checkbox.html" with group=forloop.parentloop.counter %} {{ employee.full_name }} · {{ employee.personnel_number }}</label>
+                    {% endfor %}
+                    {% if row.candidate_count > row.candidates|length %}<small>Показано {{ row.candidates|length }} из {{ row.candidate_count }}. Уточните запрос во вкладке «Поиск».</small>{% endif %}
+                </fieldset>
+            {% else %}
+                <b>{{ row.input }}</b>
+                <span class="text-body-secondary">
+                    {% if row.status == "included" %}Уже в заявке
+                    {% elif row.status == "duplicate" %}Повтор в списке
+                    {% elif row.status == "outdated" %}Нет в актуальной выгрузке
+                    {% elif row.status == "other_organization" %}Другая организация
+                    {% elif row.status == "import_unavailable" %}Выгрузка 1С ещё не принята
+                    {% else %}Сотрудник не найден{% endif %}
+                </span>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% endif %}
+</section>

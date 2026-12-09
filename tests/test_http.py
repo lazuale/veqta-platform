@@ -109,7 +109,7 @@ class HttpTests(TestCase):
         self.assertFalse(Request.objects.filter(organization=blocked).exists())
         created = self.client.post(url, {"organization_id": self.people[0].organization_id})
         draft = Request.objects.get()
-        self.assertRedirects(created, f"/workwear/?request={draft.pk}", fetch_redirect_response=False)
+        self.assertRedirects(created, f"/workwear/requests/{draft.pk}/", fetch_redirect_response=False)
         self.assertTrue(WorkwearEvent.objects.filter(request_number=draft.pk, event_type="created").exists())
         reader = make_user(administrator=False)
         reader.user_permissions.add(Permission.objects.get(content_type__app_label="workwear", codename="view_request"))

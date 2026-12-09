@@ -1,4 +1,4 @@
-<section id="registry-results" aria-label="Результаты поиска">
+<section id="registry-results" tabindex="-1" aria-label="Результаты поиска">
     {% if registry_error %}
     <p class="alert alert-danger" role="alert">{{ registry_error }}</p>
     {% else %}
@@ -19,7 +19,7 @@
             <tbody>
                 {% for row in page.results %}
                 <tr>
-                    <th scope="row"><a class="d-inline-block py-1 text-nowrap" href="{% url 'workwear_page:index' %}?request={{ row.pk }}" aria-label="Открыть заявку {{ row.pk }}">№ {{ row.pk }}</a></th>
+                    <th scope="row"><a class="d-inline-block py-1 text-nowrap" href="{% url 'workwear_page:detail' row.pk %}{% if registry_query %}?registry={{ registry_query|urlencode:'' }}{% endif %}" aria-label="Открыть заявку {{ row.pk }}">№ {{ row.pk }}</a></th>
                     <td>{{ row.snapshot_organization_name }}</td>
                     <td>{% if row.historical_date %}{{ row.historical_date|date:"d.m.Y" }}{% else %}{{ row.created_at|date:"d.m.Y" }}{% endif %}</td>
                     <td>{{ row.completed_at|date:"d.m.Y"|default:"—" }}</td>
