@@ -68,9 +68,9 @@ jobs:
           done
           node --check prototype/ui-foundation/demo.js
           python -m compileall -q prototype/ui-foundation prototype/htmx-lucide
-          node --input-type=module --check < prototype/htmx-lucide/icons.js
+          node --input-type=module --check < portal/static/portal/icons.js
           node --input-type=module --check < prototype/htmx-lucide/ui.js
-          node --check prototype/htmx-lucide/vendor/htmx.min.js
+          node --check portal/static/portal/vendor/htmx/4.0.2/htmx.min.js
           git show --check --format= HEAD
       - name: Install browser engines
         run: |
