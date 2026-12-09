@@ -108,7 +108,7 @@ def check_http_load(server, organization_id, employee_ids, item_ids):
     import urllib.parse
     import urllib.request
     from .browser_support import database_call
-    from .browser_matrix import persisted
+    from .browser_workwear import persisted
     from .factories import make_user
 
     def identities():
@@ -309,7 +309,7 @@ def check_registry(page, base, actor, organization_id, organization_name):
         Employee, EmployeeImport, Request, RequestEmployee, RequestAssignment, WorkwearEvent, WorkwearItem,
     )
     from workwear.services import create_request
-    from .browser_support import database_call, delayed_requests
+    from .browser_support import database_call
 
     page_size = 30
 
@@ -370,87 +370,81 @@ def check_registry(page, base, actor, organization_id, organization_name):
 
     total, historical_id = database_call(seed)
     page.goto(base + "/workwear/")
-    counter = page.locator("#registryCount")
-    footer = page.locator("#registryFooter")
-    rows = page.locator("tr.registry-row")
-    organization = page.get_by_role("combobox", name="Организация", exact=True)
-    status = page.get_by_role("combobox", name="Состояние")
-    search = page.get_by_role("textbox", name="Номер, ФИО или табельный")
+    rows = page.locator("#registry-results tbody tr")
+    counter = page.locator("#registry-results [role='status']")
+    organization = page.get_by_label("Организация", exact=True)
+    status = page.get_by_label("Состояние", exact=True)
+    search = page.get_by_role("searchbox")
+    submit = page.get_by_role("button", name="Найти")
 
-    def expect_results(matched, shown):
-        expect(counter).to_have_text(f"Найдено: {matched}")
+    def results(matched, shown):
+        expect(counter).to_contain_text(f"Найдено: {matched}")
         expect(rows).to_have_count(shown)
 
-    expect_results(total, page_size)
-    expect(footer).to_contain_text(f"Показано 1–{page_size} из {total}")
-    next_page = page.get_by_role("button", name="Далее", exact=True)
-    with delayed_requests(page, "**/ui/requests/?*"):
-        next_page.dblclick()
-        expect(next_page).to_be_disabled()
-    expect_results(total, total - page_size)
-    expect(footer).to_contain_text(f"Показано {page_size + 1}–{total} из {total}")
-    page.get_by_role("button", name="Назад", exact=True).click()
-    expect_results(total, page_size)
-    organization.select_option(str(organization_id))
-    expect_results(page_size + 1, page_size)
-    status.select_option("closed")
-    expect_results(0, 0)
-    expect(footer).to_have_text("")
-    organization.select_option("")
-    expect_results(1, 1)
-    status.select_option("")
-    expect_results(total, page_size)
-    status.select_option("historical")
-    expect_results(1, 1)
-    historical_row = page.locator(f'tr[data-open="{historical_id}"]')
-    expect(historical_row).to_contain_text("01.01.2026")
-    historical_row.click()
-    expect(page.locator(".vq-badge")).to_have_text("Историческая")
-    expect(page.locator(".vq-sub")).to_contain_text("Дата заявки 01.01.2026")
-    expect(page.locator(".vq-sub")).to_contain_text("Импортировано")
-    expect(page.locator('[data-action="reopen"]')).to_have_count(0)
-    expect(page.locator('[data-action="save"]')).to_have_count(0)
-    expect(page.locator('[data-action="finish"]')).to_have_count(0)
-    expect(page.locator('[data-action="delete-draft"]')).to_have_count(0)
-    expect(page.locator('[data-action="add"]')).to_have_count(0)
-    expect(page.locator(".save-state")).to_have_text("Только просмотр")
-    page.locator('[data-action="events"]').click()
-    expect(page.locator(".vq-event-list")).to_contain_text("Историческая заявка загружена")
-    expect(page.locator(".vq-event-list")).to_contain_text("Дата заявки: 01.01.2026")
-    page.locator('[data-action="cancel"]').click()
-    page.locator('[data-action="back"]').click()
-    status.select_option("")
-    expect_results(total, page_size)
-    search.fill(organization_name)
-    expect_results(page_size + 1, page_size)
-    search.fill("Учебный запрос без совпадений")
-    expect_results(0, 0)
-    page.get_by_role("button", name="Сбросить фильтры").click()
-    expect_results(total, page_size)
+    results(total, page_size)
+    with page.expect_response(lambda response: "/workwear/?" in response.url and "offset=30" in response.url) as listing:
+        page.get_by_role("link", name="Следующая").click()
+    assert "<html" not in listing.value.text()
+    results(total, total - page_size)
+    expect(rows.first.locator("svg")).to_have_attribute("aria-hidden", "true")
+    page.go_back()
+    results(total, page_size)
+    page.go_forward()
+    results(total, total - page_size)
+    page.reload()
+    results(total, total - page_size)
+    page.get_by_role("link", name="Предыдущая").click()
+    results(total, page_size)
 
-    page.get_by_role("button", name="Период и сортировка").click()
-    page.get_by_label("Начало периода").fill("2026-01-01")
-    page.get_by_label("Конец периода").fill("2026-01-01")
-    expect_results(1, 1)
-    page.get_by_label("Начало периода").fill("")
-    page.get_by_label("Конец периода").fill("")
-    expect_results(total, page_size)
-    page.get_by_label("Начало периода").fill("2000-01-02")
-    with page.expect_response(lambda response: "/ui/requests/?" in response.url
-                              and "date_to=2000-01-01" in response.url) as invalid_period:
-        page.get_by_label("Конец периода").fill("2000-01-01")
-    response = invalid_period.value
-    assert response.status == 400
-    expect(page.get_by_text("Не удалось загрузить заявки")).to_be_visible()
-    expect(counter).to_have_text("")
-    expect(footer).to_have_text("")
-    page.get_by_label("Конец периода").fill("")
-    expect_results(total, page_size)
-    expect(page.locator("#vq-period-error")).to_have_text("")
-    page.get_by_role("button", name="Сбросить период и порядок").click()
-    expect_results(total, page_size)
-    print("Реестр: счётчик, страницы, фильтры, поиск, пустой результат и ошибка периода — успешно", flush=True)
-    return response.status, response.url
+    organization.select_option(str(organization_id))
+    submit.click()
+    results(page_size + 1, page_size)
+    status.select_option("closed")
+    submit.click()
+    results(0, 0)
+    status.select_option("historical")
+    submit.click()
+    results(1, 1)
+    historical = rows.filter(has=page.get_by_role("link", name=f"Открыть заявку {historical_id}", exact=True))
+    expect(historical).to_contain_text("01.01.2026")
+    historical.get_by_role("link").click()
+    expect(page.get_by_text("Только просмотр")).to_be_visible()
+    expect(page.get_by_text("Дата заявки 01.01.2026", exact=False)).to_contain_text("Импортировано")
+    for action in ("Сохранить", "Завершить заявку", "Вернуть в работу", "Удалить черновик", "Добавить сотрудников"):
+        expect(page.get_by_role("button", name=action, exact=True)).to_have_count(0)
+    page.get_by_role("button", name="История операций").click()
+    expect(page.locator("#event-results")).to_contain_text("Историческая заявка загружена")
+    expect(page.locator("#event-results")).to_contain_text("Дата заявки: 01.01.2026")
+    page.get_by_role("button", name="Закрыть историю").click()
+    page.get_by_role("link", name="К реестру").click()
+    expect(status).to_have_value("historical")
+    expect(organization).to_have_value(str(organization_id))
+    page.get_by_role("link", name="Сбросить фильтры").click()
+    results(total, page_size)
+
+    search.fill(organization_name)
+    submit.click()
+    results(page_size + 1, page_size)
+    search.fill("Учебный запрос без совпадений")
+    submit.click()
+    results(0, 0)
+    expect(page.get_by_text("Заявки по заданным условиям не найдены.")).to_be_visible()
+    page.get_by_role("link", name="Сбросить фильтры").click()
+
+    page.get_by_label("С даты").fill("2026-01-01")
+    page.get_by_label("По дату").fill("2026-01-01")
+    submit.click()
+    results(1, 1)
+    page.get_by_label("С даты").fill("2026-01-02")
+    with page.expect_response(lambda response: response.status == 400 and "/workwear/?" in response.url) as invalid:
+        submit.click()
+    expect(page.get_by_role("alert", name="").filter(has_text="Начало периода позже окончания")).to_be_visible()
+    page.get_by_label("С даты").fill("")
+    page.get_by_label("По дату").fill("")
+    submit.click()
+    results(total, page_size)
+    print("Реестр: серверная выдача, история URL, даты, поиск, права исторической заявки и ошибка периода — успешно", flush=True)
+    return invalid.value.status, invalid.value.url
 
 
 def check_browser(actor, people, executable, engine="chromium", server_options=None):
@@ -489,38 +483,6 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         expect(page).to_have_url(base + "/")
         page.locator('a[href="/workwear/"]:visible').first.click()
         expect(page.locator('h1')).to_have_text("Заявки на спецодежду")
-        page.locator('[data-action="create"]').click()
-        page.locator('[data-action="create-now"]').click()
-        expect(page.locator('h1')).to_have_text("Состав заявки")
-        page.locator('[data-action="add"]').first.click()
-        page.locator('#bulkText').fill("\n".join(p.personnel_number for p in people[:2]))
-        page.locator('[data-action="check-bulk"]').click()
-        page.locator('[data-action="apply-bulk"]').click()
-        expect(page.locator('tbody tr[data-row]')).to_have_count(2)
-        page.locator('[data-check="all"]').check()
-        page.locator('[data-action="batch-add"]').click()
-        page.locator('input[data-choice]').first.check()
-        page.locator('[data-action="apply-batch"]').click()
-        page.locator('[data-action="save"]').click()
-        expect(page.locator('[data-action="save"]')).to_be_disabled()
-        page.locator('[data-mode="matrix"]').click()
-        expect(page.locator('table.matrix')).to_be_visible()
-        page.locator('[data-action="finish"]').click()
-        page.locator('#finishAck').check()
-        page.locator('[data-action="apply-finish"]').click()
-        expect(page.locator('[data-action="reopen"]')).to_be_visible()
-        expect(page.locator('input[data-check]')).to_have_count(0)
-        page.locator('[data-action="reopen"]').click()
-        page.locator('#reopenAck').check()
-        page.locator('[data-action="apply-reopen"]').click()
-        expect(page.locator('[data-action="save"]')).to_be_visible()
-        page.set_viewport_size({"width": 390, "height": 844})
-        page.reload()
-        expect(page.locator('h1')).to_have_text("Состав заявки")
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Горизонтальный выход страницы за экран"
-        draft_url = page.url
-
-        page.set_viewport_size({"width": 1440, "height": 1000})
         page.goto(base + "/admin/workwear/organization/add/")
         page.locator('[name="name"]').fill("Организация из браузерного теста")
         page.locator('[name="external_id"]').fill(str(uuid4()))
@@ -537,47 +499,20 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         page.locator('[name="_save"]').click()
         expect(page.locator('#changelist')).to_be_visible()
         metadata = page.request.get(base + "/workwear/api/ui/metadata/").json()
-        item = next(item for item in metadata["items"] if item["code"] == "BROWSER-90")
+        assert any(item["code"] == "BROWSER-90" and item["validity_days"] == 90 for item in metadata["items"])
         added_org = next(org for org in metadata["organizations"]
             if org["label"] == "Организация из браузерного теста")
         page.goto(base + "/workwear/")
-        page.locator('[data-action="create"]').click()
-        expect(page.locator(f'#newOrg option[value="{added_org["value"]}"]')).to_have_text(added_org["label"])
-        page.locator('#newOrg').select_option(str(people[0].organization_id))
-        page.locator('[data-action="create-now"]').click()
-        expect(page.locator('h1')).to_have_text("Состав заявки")
-        page.locator('[data-action="add"]').first.click()
-        page.locator('#bulkText').fill(people[0].personnel_number)
-        page.locator('[data-action="check-bulk"]').click()
-        page.locator('[data-action="apply-bulk"]').click()
-        page.locator('[data-check="all"]').check()
-        page.locator('[data-action="batch-add"]').click()
-        page.locator(f'input[data-choice="{item["id"]}"]').check()
-        page.locator('[data-action="apply-batch"]').click()
-        page.locator('[data-action="save"]').click()
-        expect(page.locator('[data-action="save"]')).to_be_disabled()
-        page.locator('[data-action="finish"]').click()
-        page.locator('#finishAck').check()
-        page.locator('[data-action="apply-finish"]').click()
-        expect(page.locator('[data-action="reopen"]')).to_be_visible()
-        closed_url = page.url
-        page.goto(base + f"/admin/workwear/workwearitem/{item["id"]}/change/")
-        page.locator('[name="name"]').fill("Изменённое название после завершения")
-        page.locator('[name="validity_days"]').fill("1095")
-        page.locator('[name="is_active"]').uncheck()
-        page.locator('[name="_save"]').click()
-        expect(page.locator('#changelist')).to_be_visible()
-        page.goto(closed_url)
-        expect(page.locator('.vq-assignment-tags .vitem')).to_have_text("Позиция из браузерного теста")
-        page.locator('[data-mode="matrix"]').click()
-        expect(page.locator('.matrix-leaf')).to_contain_text("Изменённое название после завершения")
-        expect(page.locator('.matrix-leaf')).to_contain_text("1095 дн. · каталог")
-        expect(page.locator('[data-cell]')).to_have_attribute('title',
-            "Позиция из браузерного теста · Новая категория из Admin · 90 дней")
+        page.get_by_role("link", name="Новая заявка").click()
+        expect(page.get_by_label("Организация").locator(f'option[value="{added_org["value"]}"]')).to_have_text(added_org["label"])
+        page.get_by_label("Организация").select_option(str(people[0].organization_id))
+        page.get_by_role("button", name="Создать заявку").click()
+        expect(page.get_by_role("heading", name="Состав заявки")).to_be_visible()
+        draft_url = page.url
+
         expected_failure = check_registry(page, base, actor, added_org["value"], added_org["label"])
         failures.remove(expected_failure)
 
-        metadata = page.request.get(base + "/workwear/api/ui/metadata/").json()
         for org in metadata["organizations"]:
             page.goto(base + f'/admin/workwear/organization/{org["value"]}/change/')
             page.locator('[name="requests_enabled"]').uncheck()
@@ -590,13 +525,11 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
             page.locator('[name="is_active"]').uncheck()
             page.locator('[name="_save"]').click()
             expect(page.locator('#changelist')).to_be_visible()
-        page.goto(base + "/workwear/")
-        page.locator('[data-action="create"]').click()
-        expect(page.locator('[data-action="create-now"]')).to_be_disabled()
-        expect(page.locator('.vq-modal-body')).to_contain_text("Нет организаций, для которых разрешены заявки")
+        page.goto(base + "/workwear/requests/new/")
+        expect(page.get_by_role("button", name="Создать заявку")).to_be_disabled()
+        expect(page.get_by_text("Нет организаций, для которых разрешены заявки.")).to_be_visible()
         page.goto(draft_url)
-        expect(page.locator('h1')).to_have_text("Состав заявки")
-        expect(page.locator('.vq-banner[role="status"]')).to_contain_text("Нет активных позиций спецодежды")
+        expect(page.get_by_text("Нет активных позиций спецодежды", exact=False)).to_be_visible()
 
         page.goto(base + "/admin/auth/group/add/")
         page.locator('[name="name"]').fill("Группа браузерного теста")
@@ -622,12 +555,15 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         sign_in(reader, base, "rc_browser_user", user_password)
         reader.goto(base + "/workwear/")
         expect(reader.locator('h1')).to_have_text("Заявки на спецодежду")
-        assert reader.locator('[data-action="create"]').count() == 0
+        expect(reader.get_by_role("link", name="Новая заявка")).to_have_count(0)
+        reader.goto(draft_url)
+        expect(reader.get_by_text("Только просмотр")).to_be_visible()
+        expect(reader.get_by_role("button", name="Сохранить", exact=True)).to_have_count(0)
+        assert reader.request.get(base + "/workwear/requests/new/").status == 403
         reader_context.close()
         assert not errors, errors
         assert not failures, failures
-        print(f"Браузер {browser.version}: вход, Portal, подбор, назначение, сохранение, матрица, завершение, возврат, ширина 390 px — успешно")
-        print("Django Admin и интерфейс: новая организация, новая позиция со сроком 90 дней, переименование/отключение и сохранение истории — успешно")
+        print(f"Браузер {browser.version}: вход, Portal, создание заявки, реестр, права и справочники Django Admin — успешно")
         print("Профиль, смена пароля, создание пользователя/группы и назначение штатного разрешения через Admin — успешно")
         print("Пустые состояния: создание без разрешённых организаций заблокировано, отсутствие активных СИЗ объяснено — успешно")
         browser.close()
@@ -638,15 +574,14 @@ def main():
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--browser-executable")
     parser.add_argument("--nginx-executable", help="Путь к изолированному Nginx для HTTPS-приёмки")
-    parser.add_argument("--http-load", action="store_true", help="Восемь одновременных HTTP-пользователей; требует --matrix")
+    parser.add_argument("--http-load", action="store_true", help="Восемь одновременных HTTP-пользователей; требует --browser")
     parser.add_argument("--engine", choices=["chromium", "firefox", "webkit"], default="chromium")
     parser.add_argument("--axe-script", help="Локальный axe.min.js для расширенной проверки доступности")
     parser.add_argument("--ui-baseline", help="Каталог исходной ревизии для сравнения снимков")
-    parser.add_argument("--matrix", action="store_true", help="Расширенная приёмка матрицы и профилей нагрузки")
     parser.add_argument("--artifacts", default="test-results/rc", help="Скриншоты и измерения браузера")
     args = parser.parse_args()
-    if args.http_load and not args.matrix:
-        parser.error("--http-load требует --matrix")
+    if args.http_load and not args.browser:
+        parser.error("--http-load требует --browser")
     server_options = {"nginx_executable": args.nginx_executable}
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tests.settings")
     import django
@@ -659,7 +594,7 @@ def main():
 
     if settings.SETTINGS_MODULE != "tests.settings":
         raise RuntimeError("Приёмка требует настройки одноразовой базы")
-    if (args.browser or args.matrix) and not os.environ.get("DB_RUNTIME_PASSWORD"):
+    if args.browser and not os.environ.get("DB_RUNTIME_PASSWORD"):
         raise RuntimeError("Браузерный сервер требует DB_RUNTIME_PASSWORD прикладной роли")
     verify_connection(connection, "test_veqta_dev", "svc_platform_dev_migrator")
     if connection.introspection.table_names():
@@ -672,10 +607,9 @@ def main():
     if args.browser:
         check_browser(actor, people, args.browser_executable, args.engine,
             server_options | {"artifacts": Path(args.artifacts) / "servers/basic"})
-    if args.matrix:
-        from .browser_matrix import check_matrix
-        check_matrix(actor, args.browser_executable, Path(args.artifacts), args.engine, args.axe_script,
-            server_options=server_options | {"artifacts": Path(args.artifacts) / "servers/matrix"},
+        from .browser_workwear import check_workwear
+        check_workwear(actor, args.browser_executable, Path(args.artifacts), args.engine, args.axe_script,
+            server_options=server_options | {"artifacts": Path(args.artifacts) / "servers/workwear"},
             http_load=args.http_load, ui_baseline=args.ui_baseline)
 
 

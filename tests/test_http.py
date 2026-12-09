@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.core.exceptions import RequestDataTooBig, ValidationError
+from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -116,6 +117,118 @@ class HttpTests(TestCase):
         self.client.force_login(reader)
         self.assertNotContains(self.client.get("/workwear/"), "Новая заявка")
         self.assertEqual(self.client.post(url, {"organization_id": draft.organization_id}).status_code, 403)
+
+    def test_workwear_creation_checks_availability_after_form_validation(self):
+        org = self.people[0].organization
+        updated = False
+
+        def disable_after_choice(execute, sql, params, many, context):
+            nonlocal updated
+            result = execute(sql, params, many, context)
+            if not updated and sql.startswith("SELECT") and '"workwear_organization"' in sql and "FOR UPDATE" not in sql:
+                updated = True
+                type(org).objects.filter(pk=org.pk).update(requests_enabled=False)
+            return result
+
+        url = "/workwear/requests/new/"
+        with connection.execute_wrapper(disable_after_choice):
+            response = self.client.post(url, {"organization_id": org.pk})
+        self.assertTrue(updated)
+        self.assertContains(response, "Создание заявок для организации не разрешено")
+        self.assertFalse(Request.objects.filter(organization=org).exists())
+
+    def test_workwear_detail_preserves_saved_snapshots_and_permissions(self):
+        draft = services.create_request(organization_id=self.people[0].organization_id, actor=self.actor)
+        saved = save_draft(
+            request_id=draft.pk, actor=self.actor, expected_version=draft.version,
+            members=[{"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]}], finish=True,
+        )
+        self.assertEqual(saved.version, draft.version + 2)
+        original_name = self.items[0].name
+        self.items[0].name = "Актуальное название позиции"
+        self.items[0].save(update_fields=["name"])
+        path = f"/workwear/requests/{draft.pk}/"
+        self.assertRedirects(self.client.get("/workwear/", {"request": draft.pk}), path)
+        self.assertEqual(self.client.get("/workwear/", {"request": "не номер"}).status_code, 404)
+        self.assertEqual(self.client.get("/workwear/requests/999999/").status_code, 404)
+        detail = self.client.get(path)
+        self.assertContains(detail, original_name)
+        self.assertNotContains(detail, self.items[0].name)
+        self.assertContains(detail, "Только просмотр")
+        self.assertContains(detail, "Вернуть в работу")
+        self.assertEqual(self.client.get(path + "employees/", {"q": "Тест"}).status_code, 404)
+        reader = make_user(administrator=False)
+        reader.user_permissions.add(Permission.objects.get(content_type__app_label="workwear", codename="view_request"))
+        self.client.force_login(reader)
+        self.assertContains(self.client.get(path), original_name)
+        self.assertNotContains(self.client.get(path), "Вернуть в работу")
+        self.assertEqual(self.client.get(path + "events/").status_code, 403)
+
+    def test_workwear_registry_normalizes_page_after_last_result_disappears(self):
+        org = self.people[0].organization_id
+        for _ in range(2):
+            services.create_request(organization_id=org, actor=self.actor)
+        path = "/workwear/"
+        params = {"limit": 1, "offset": 2}
+        normal = self.client.get(path, params)
+        self.assertRedirects(normal, "/workwear/?offset=1&limit=1")
+        htmx = self.client.get(path, params, headers={"HX-Request": "true"})
+        self.assertEqual(htmx.headers["HX-Push-Url"], "/workwear/?offset=1&limit=1")
+        json_page = self.client.get("/workwear/api/ui/requests/", params).json()
+        self.assertEqual(json_page["results"], [])
+        self.assertEqual(json_page["offset"], 2)
+
+    def test_employee_directory_and_bulk_html_use_latest_organization_snapshot(self):
+        org = self.people[0].organization
+        draft = services.create_request(organization_id=org.pk, actor=self.actor)
+        path = f"/workwear/requests/{draft.pk}/employees/"
+        directory = self.client.get(path, {"q": "Тест", "limit": 1})
+        self.assertContains(directory, "Найдено: 2")
+        self.assertContains(directory, self.people[0].personnel_number)
+        second_page = self.client.get(directory.context["page"]["next_url"])
+        self.assertContains(second_page, self.people[1].full_name)
+        self.assertIn("limit=1", second_page.context["page"]["previous_url"])
+        foreign = self.client.get(path, {"q": self.foreign_person.full_name, "organization_id": self.foreign_person.organization_id})
+        self.assertEqual([e["id"] for e in foreign.context["page"]["results"]], [self.people[0].pk])
+        bad_request = self.client.get(path, {"limit": 0, "q": "Тест"})
+        self.assertContains(bad_request, "Лимит должен быть положительным", status_code=400)
+
+        lookup = path + "lookup/"
+        self.assertEqual(self.client.post(lookup, {"lines": " ", "present_employee_ids": "{}"}).status_code, 400)
+        self.assertEqual(self.client.post(lookup, {"lines": "А" * 256, "present_employee_ids": "[]"}).status_code, 400)
+        lines = [self.people[0].personnel_number] + [f"Неизвестный сотрудник {i}" for i in range(99)] + [self.people[0].personnel_number]
+        response = self.client.post(lookup, {"lines": "\n".join(lines), "present_employee_ids": "[]"})
+        self.assertContains(response, "Проверено строк: 101")
+        self.assertEqual([response.context["rows"][i]["status"] for i in (0, 100)], ["matched", "duplicate"])
+        self.assertEqual(draft.members.count(), 0)
+        self.assertEqual(WorkwearEvent.objects.filter(request_number=draft.pk).count(), 1)
+        self.assertEqual(Client(enforce_csrf_checks=True).post(lookup, {"lines": lines[0]}).status_code, 403)
+
+    def test_workwear_html_history_paginates_and_protects_employee_context(self):
+        org = self.people[0].organization
+        finished = services.create_request(organization_id=org.pk, actor=self.actor)
+        save_draft(
+            request_id=finished.pk, actor=self.actor, expected_version=finished.version,
+            members=[{"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]}], finish=True,
+        )
+        current = services.create_request(organization_id=org.pk, actor=self.actor)
+        path = f"/workwear/requests/{finished.pk}/events/"
+        response = self.client.get(path, {"limit": 1})
+        self.assertContains(response, "Заявка завершена")
+        second = self.client.get(response.context["page"]["next_url"])
+        self.assertEqual(second.context["page"]["limit"], 1)
+        self.assertIn("offset=0", second.context["page"]["previous_url"])
+        self.assertContains(self.client.get(path, {"limit": 0}), "Лимит должен быть положительным", status_code=400)
+        self.assertEqual(self.client.get("/workwear/requests/999999/events/").status_code, 404)
+
+        current_events = self.client.get(f"/workwear/requests/{current.pk}/events/")
+        self.assertContains(current_events, "Заявка создана")
+        self.assertNotContains(current_events, "Следующая")
+        history = f"/workwear/requests/{current.pk}/employees/"
+        response = self.client.get(history + f"{self.people[0].pk}/history/")
+        self.assertContains(response, self.items[0].name)
+        self.assertContains(response, f"Заявка № {finished.pk}")
+        self.assertEqual(self.client.get(history + f"{self.foreign_person.pk}/history/").status_code, 404)
 
     def test_csrf_required_for_writes(self):
         client = Client(enforce_csrf_checks=True)

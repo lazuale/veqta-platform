@@ -8,8 +8,8 @@ const catalog = new Map(state.catalog.map(item => [item.id, item]));
 const selected = new Set();
 const warnings = new Map();
 const checkedPairs = new Set();
-let members = new Map(state.members.map(member => [member.employee_id, member]));
-let version = Number(root.dataset.version);
+let members = restoreMembers(state);
+let version = state.version;
 let memberPage = Number(root.dataset.currentPage);
 let currentEmployee = null;
 let busy = false;
@@ -21,9 +21,30 @@ const recordPayload = () => [...members.values()].map(member => ({
     employee_id: member.employee_id,
     item_ids: member.assignments.map(item => item.item_id).sort((a, b) => a - b),
 }));
-let savedPayload = JSON.stringify(recordPayload());
-const isDirty = () => editable && JSON.stringify(recordPayload()) !== savedPayload;
+const signature = payload => JSON.stringify([...payload].sort((a, b) => a.employee_id - b.employee_id));
+let savedPayload = signature(recordPayload());
+const isDirty = () => editable && signature(recordPayload()) !== savedPayload;
 const pairKey = (employee, item) => employee + ":" + item;
+
+function restoreMembers(display) {
+    const snapshots = display.snapshots.map(([item_id, name, category, validity_days]) => ({
+        item_id, name, category, validity_days,
+    }));
+    return new Map(display.members.map(member => [
+        member.employee_id, { ...member, assignments: member.assignments.map(index => snapshots[index]) },
+    ]));
+}
+
+async function refreshComposition() {
+    const response = await fetch(location.href);
+    if (!response.ok || response.redirected) throw new Error("Не удалось прочитать состав заявки.");
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    const fresh = doc.getElementById("request-state");
+    if (!fresh) throw new Error("Не удалось прочитать состав заявки.");
+    const display = JSON.parse(fresh.textContent);
+    if (display.version !== version) throw new Error("Появилась более новая версия заявки.");
+    members = restoreMembers(display);
+}
 
 function report(message, origin = root) {
     const alert = (origin.closest(".modal") || root).querySelector("[data-action-error]");
@@ -42,10 +63,18 @@ async function json(url, { method = "GET", data, signal } = {}) {
         options.headers = { "Content-Type": "application/json", "X-CSRFToken": csrf };
         options.body = JSON.stringify(data);
     }
-    const response = await fetch(url, options);
+    let response;
+    const fallback = method === "GET" ? "Не удалось получить данные. Повторите запрос."
+        : "Сервер не подтвердил операцию. Проверьте соединение и повторите запрос.";
+    try {
+        response = await fetch(url, options);
+    } catch (error) {
+        if (error.name === "AbortError") throw error;
+        throw new Error(fallback);
+    }
     const result = await response.json().catch(() => null);
     if (!response.ok || !result) {
-        const message = result?.error?.message || "Сервер не подтвердил операцию. Проверьте соединение и повторите запрос.";
+        const message = result?.error?.message || fallback;
         const error = new Error(message);
         error.code = result?.error?.code;
         throw error;
@@ -215,7 +244,7 @@ function renderEmployee(member) {
         list.append(empty);
     }
     for (const assignment of member.assignments) {
-        const item = assignment.id ? assignment : catalog.get(assignment.item_id);
+        const item = "name" in assignment ? assignment : catalog.get(assignment.item_id);
         const row = element("employee-assignment-template").content.firstElementChild.cloneNode(true);
         row.querySelector("[data-item-name]").textContent = item.name;
         row.querySelector("[data-item-label]").textContent = item.category + " · " + item.validity_days + " дн.";
@@ -430,6 +459,15 @@ if (assignmentModal) {
             review = { adding, changes, found };
             summary.textContent = (adding ? "Будет назначено: " : "Будет снято: ") + changes.length
                 + ". Предупреждений о повторах: " + found.length + ".";
+            const countByItem = new Map();
+            for (const change of changes) countByItem.set(change.item_id, (countByItem.get(change.item_id) || 0) + 1);
+            const summaryList = document.createElement("ul");
+            for (const [id, count] of countByItem) {
+                const line = element("assignment-warning-template").content.firstElementChild.cloneNode(true);
+                line.textContent = catalog.get(id).name + " · сотрудников " + count;
+                summaryList.append(line);
+            }
+            preview.append(summaryList);
             if (found.length) {
                 const list = document.createElement("ul");
                 for (const warning of found.slice(0, 20)) {
@@ -501,22 +539,21 @@ function save(origin, finish) {
     const payload = recordPayload();
     void write(origin, root.dataset.syncUrl, "POST", { members: payload, finish }, async result => {
         version = result.version;
-        savedPayload = JSON.stringify(payload);
+        savedPayload = signature(payload);
         if (finish) {
             busy = false;
             reloadWithMessage("Заявка завершена. Исключено без позиций: " + result.completion.excluded_members + ".");
             return;
         }
         try {
-            const fresh = await json(root.dataset.requestApi);
-            if (fresh.request.version !== version) throw new Error("Появилась более новая версия заявки.");
-            members = new Map(fresh.request.members.map(member => [member.employee_id, member]));
-            savedPayload = JSON.stringify(recordPayload());
+            await refreshComposition();
+            savedPayload = signature(recordPayload());
             renderRows();
             toast("Заявка сохранена.");
         } catch (error) {
             stale = true;
-            report("Сохранение подтверждено. Обновите заявку. " + error.message, origin);
+            const detail = error instanceof TypeError ? "" : " " + error.message;
+            report("Сохранение подтверждено. Обновите заявку." + detail, origin);
         }
     });
 }
@@ -535,17 +572,23 @@ element("finish-form")?.addEventListener("submit", event => {
     event.preventDefault();
     save(event.currentTarget, true);
 });
+element("reopen-modal")?.addEventListener("shown.bs.modal", () => element("reopen-reason").focus());
+for (const name of ["reopen", "delete"]) {
+    element(name + "-modal")?.addEventListener("show.bs.modal", () => {
+        element(name + "-confirmation").checked = false;
+    });
+}
 element("reopen-form")?.addEventListener("submit", event => {
     event.preventDefault();
     const form = event.currentTarget;
-    void write(form, root.dataset.reopenUrl, "POST", { reason: form.elements.reason.value }, () => {
+    void write(form, root.dataset.reopenUrl, "POST", { reason: element("reopen-reason").value }, () => {
         reloadWithMessage("Заявка возвращена в работу.");
     });
 });
 element("delete-form")?.addEventListener("submit", event => {
     event.preventDefault();
     void write(event.currentTarget, root.dataset.requestApi, "DELETE", {}, () => {
-        savedPayload = JSON.stringify(recordPayload());
+        savedPayload = signature(recordPayload());
         busy = false;
         location.assign(element("registry-back").href);
     });

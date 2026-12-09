@@ -24,8 +24,8 @@
                               hx-indicator="#picker-loading" hx-status:400="swap:outerHTML">
                             <label for="directory-q" class="form-label">ФИО или табельный номер</label>
                             <div class="d-flex gap-2">
-                                <input class="form-control" type="search" id="directory-q" name="q" minlength="2" maxlength="120" required>
-                                <button type="submit" class="btn btn-primary">Найти</button>
+                                <input class="form-control py-2 border-2" type="search" id="directory-q" name="q" minlength="2" maxlength="120" required>
+                                <button type="submit" class="btn btn-primary py-2 border-2">Найти</button>
                             </div>
                         </form>
                         <div id="directory-results" tabindex="-1">
@@ -39,9 +39,9 @@
                               hx-indicator="#picker-loading" hx-status:400="swap:outerHTML">
                             {% csrf_token %}
                             <label for="bulk-lines" class="form-label">ФИО или табельные номера, по одному на строку</label>
-                            <textarea class="form-control mb-2" id="bulk-lines" name="lines" rows="5" required></textarea>
+                            <textarea class="form-control py-2 border-2 mb-2" id="bulk-lines" name="lines" rows="5" required></textarea>
                             <input type="hidden" name="present_employee_ids" value="[]">
-                            <button type="submit" class="btn btn-primary">Проверить список</button>
+                            <button type="submit" class="btn btn-primary py-2 border-2">Проверить список</button>
                         </form>
                         <div id="bulk-results" class="mt-3" tabindex="-1"></div>
                     </div>
@@ -50,7 +50,7 @@
             <div class="modal-footer">
                 <span class="text-body-secondary me-auto" id="picker-selection" role="status">Выбрано: 0</span>
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
-                <button type="button" class="btn btn-primary" id="apply-people" disabled>Добавить в черновик</button>
+                <button type="button" class="btn btn-primary py-2 border-2" id="apply-people" disabled>Добавить в черновик</button>
             </div>
         </div>
     </div>

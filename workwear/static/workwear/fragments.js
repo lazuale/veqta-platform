@@ -30,13 +30,18 @@ document.addEventListener("htmx:error", event => {
     report(event, "Не удалось получить данные. Проверьте соединение и повторите запрос.");
 });
 
+const focusOrigins = new WeakMap();
+
 document.addEventListener("htmx:before:swap", event => {
-    const { sourceElement, target } = event.detail.ctx;
-    if (!scope(event) || sourceElement !== document.activeElement || !sourceElement.matches("nav a")) return;
-    const sourceId = sourceElement.id;
-    document.addEventListener("htmx:after:swap", settled => {
-        if (settled.detail.ctx !== event.detail.ctx) return;
-        const fragment = document.getElementById(target.id);
-        (document.getElementById(sourceId) || fragment?.querySelector("nav a") || fragment)?.focus();
-    }, { once: true });
+    const { ctx } = event.detail;
+    if (scope(event) && ctx.sourceElement === document.activeElement && ctx.sourceElement.matches("nav a")) {
+        focusOrigins.set(ctx, { sourceId: ctx.sourceElement.id, targetId: ctx.target.id });
+    }
+});
+
+document.addEventListener("htmx:after:swap", event => {
+    const origin = focusOrigins.get(event.detail.ctx);
+    if (!origin) return;
+    const fragment = document.getElementById(origin.targetId);
+    (document.getElementById(origin.sourceId) || fragment?.querySelector("nav a") || fragment)?.focus();
 });

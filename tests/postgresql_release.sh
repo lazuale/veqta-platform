@@ -279,7 +279,7 @@ python manage.py test tests.performance --keepdb --noinput --verbosity 2
 
 if [[ ${1:-} == --browser ]]; then
   export DB_RUNTIME_PASSWORD="$VEQTA_TEST_DEV_RUNTIME"
-  options=(--browser --matrix)
+  options=(--browser)
   [[ -z "${VEQTA_TEST_AXE:-}" ]] || options+=(--axe-script "$VEQTA_TEST_AXE")
   [[ -z "${VEQTA_TEST_NGINX:-}" ]] || options+=(--nginx-executable "$VEQTA_TEST_NGINX")
   baseline=${VEQTA_TEST_UI_BASELINE:-}

@@ -15,7 +15,7 @@
             </p>
         </div>
         {% if perms.workwear.add_request %}
-        <a class="btn btn-primary" href="{% url 'workwear_page:create' %}"><span data-vq-icon="plus" aria-hidden="true"></span> Новая заявка</a>
+        <a class="btn btn-primary py-2 border-2" href="{% url 'workwear_page:create' %}"><span data-vq-icon="plus" aria-hidden="true"></span> Новая заявка</a>
         {% endif %}
     </div>
 
@@ -26,11 +26,11 @@
         <div class="row g-3">
             <div class="col-12 col-lg-6">
                 <label class="form-label" for="registry-q">Номер заявки, ФИО, табельный номер или организация</label>
-                <input class="form-control" type="search" id="registry-q" name="q" value="{{ filters.q }}" maxlength="120">
+                <input class="form-control py-2 border-2" type="search" id="registry-q" name="q" value="{{ filters.q }}" maxlength="120">
             </div>
             <div class="col-sm-6 col-lg-3">
                 <label class="form-label" for="registry-organization">Организация</label>
-                <select class="form-select" id="registry-organization" name="organization_id">
+                <select class="form-select py-2 border-2" id="registry-organization" name="organization_id">
                     <option value="">Все организации</option>
                     {% for organization in organizations %}
                     <option value="{{ organization.pk }}"{% if filters.organization_id|stringformat:"s" == organization.pk|stringformat:"s" %} selected{% endif %}>{{ organization.name }}</option>
@@ -39,7 +39,7 @@
             </div>
             <div class="col-sm-6 col-lg-3">
                 <label class="form-label" for="registry-status">Состояние</label>
-                <select class="form-select" id="registry-status" name="status">
+                <select class="form-select py-2 border-2" id="registry-status" name="status">
                     <option value="">Все состояния</option>
                     {% for value, label in statuses %}
                     <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
@@ -48,29 +48,29 @@
             </div>
             <div class="col-sm-6 col-lg-3">
                 <label class="form-label" for="registry-date-basis">Дата для отбора и сортировки</label>
-                <select class="form-select" id="registry-date-basis" name="date_basis">
+                <select class="form-select py-2 border-2" id="registry-date-basis" name="date_basis">
                     <option value="created">Дата заявки</option>
                     <option value="completed"{% if filters.date_basis == "completed" %} selected{% endif %}>Дата завершения</option>
                 </select>
             </div>
             <div class="col-6 col-lg-3">
                 <label class="form-label" for="registry-date-from">С даты</label>
-                <input class="form-control" type="date" id="registry-date-from" name="date_from" value="{{ filters.date_from }}">
+                <input class="form-control py-2 border-2" type="date" id="registry-date-from" name="date_from" value="{{ filters.date_from }}">
             </div>
             <div class="col-6 col-lg-3">
                 <label class="form-label" for="registry-date-to">По дату</label>
-                <input class="form-control" type="date" id="registry-date-to" name="date_to" value="{{ filters.date_to }}">
+                <input class="form-control py-2 border-2" type="date" id="registry-date-to" name="date_to" value="{{ filters.date_to }}">
             </div>
             <div class="col-sm-6 col-lg-3">
                 <label class="form-label" for="registry-sort">Порядок</label>
-                <select class="form-select" id="registry-sort" name="sort">
+                <select class="form-select py-2 border-2" id="registry-sort" name="sort">
                     <option value="newest">Сначала новые</option>
                     <option value="oldest"{% if filters.sort == "oldest" %} selected{% endif %}>Сначала старые</option>
                 </select>
             </div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
-            <button type="submit" class="btn btn-primary">Найти</button>
+            <button type="submit" class="btn btn-primary py-2 border-2">Найти</button>
             <a class="btn btn-outline-secondary" href="{% url 'workwear_page:index' %}">Сбросить фильтры</a>
             <span id="registry-loading" class="htmx-indicator" role="status">
                 <span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Загрузка заявок…

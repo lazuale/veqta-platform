@@ -45,7 +45,7 @@ def query_organization_id(value):
     return number
 
 
-def find_requests(params):
+def find_requests(params, *, clamp_offset=False):
     """Поиск по сохранённым данным заявок не зависит от текущего справочника."""
     org = query_text(params, "organization_id", limit=19)
     status = query_text(params, "status", limit=12)
@@ -118,6 +118,9 @@ def find_requests(params):
                 query |= Q(pk=numeric_id)
         qs = qs.filter(query).distinct()
     count = qs.count()
+    requested_offset = offset
+    if clamp_offset and offset and offset >= count:
+        offset = max(0, (count - 1) // limit * limit)
     ordering = (
         (sort_date.desc(nulls_last=True), "-pk")
         if sort_order == "newest"
@@ -133,7 +136,7 @@ def find_requests(params):
     for row in requests:
         row.members_count = member_counts.get(row.pk, 0)
     return {
-        "count": count, "offset": offset, "limit": limit, "results": requests,
+        "count": count, "offset": offset, "requested_offset": requested_offset, "limit": limit, "results": requests,
         "filters": {
             "organization_id": org, "status": status, "q": q, "date_basis": date_basis,
             "date_from": date_from, "date_to": date_to, "sort": sort_order,

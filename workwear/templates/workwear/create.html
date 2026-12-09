@@ -7,7 +7,7 @@
         <form method="post" class="card card-body">
             {% csrf_token %}
             <div class="mb-3">
-                {{ form.organization_id.label_tag }}
+                <label class="form-label" for="{{ form.organization_id.id_for_label }}">{{ form.organization_id.label }}</label>
                 {{ form.organization_id }}
                 {% if form.organization_id.errors %}
                 <div class="text-danger mt-2" role="alert">{{ form.organization_id.errors }}</div>
@@ -15,7 +15,7 @@
             </div>
             {% if not has_organizations %}<p role="status">Нет организаций, для которых разрешены заявки.</p>{% endif %}
             <div class="d-flex flex-wrap gap-2">
-                <button type="submit" class="btn btn-primary"{% if not has_organizations %} disabled{% endif %}>Создать заявку</button>
+                <button type="submit" class="btn btn-primary py-2 border-2"{% if not has_organizations %} disabled{% endif %}>Создать заявку</button>
                 <a class="btn btn-outline-secondary" href="{% url 'workwear_page:index' %}">Отмена</a>
             </div>
         </form>

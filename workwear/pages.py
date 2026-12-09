@@ -21,7 +21,7 @@ class CreateRequestForm(forms.Form):
     organization_id = forms.ModelChoiceField(
         label="Организация",
         queryset=Organization.objects.filter(requests_enabled=True),
-        widget=forms.Select(attrs={"class": "form-select"}),
+        widget=forms.Select(attrs={"class": "form-select py-2 border-2"}),
         empty_label="Выберите организацию",
     )
 
@@ -51,14 +51,20 @@ def index(request):
 
     context = {}
     status = 200
+    canonical_url = None
+    fragment = request.headers.get("HX-Request") == "true" and not request.headers.get("HX-History-Restore-Request")
     try:
-        page = find_requests(request.GET)
+        page = find_requests(request.GET, clamp_offset=True)
     except ValidationError as error:
         context.update(filters=request.GET, registry_error=error.messages[0])
         status = 400
     else:
         offset, limit, count = page["offset"], page["limit"], page["count"]
         end = offset + len(page["results"])
+        if offset != page["requested_offset"]:
+            canonical_url = registry_link(request.GET, offset=offset)
+            if not fragment:
+                return redirect(canonical_url)
         if offset:
             previous = min(max(0, offset - limit), max(0, (count - 1) // limit * limit))
             page["previous_url"] = registry_link(request.GET, offset=previous)
@@ -66,10 +72,12 @@ def index(request):
             page["next_url"] = registry_link(request.GET, offset=end)
         context.update(page=page, filters=page["filters"], end=end)
 
-    fragment = request.headers.get("HX-Request") == "true" and not request.headers.get("HX-History-Restore-Request")
-    context["registry_query"] = registry_link(request.GET).partition("?")[2]
+    context["registry_query"] = (canonical_url or registry_link(request.GET)).partition("?")[2]
     if fragment:
-        return render(request, "workwear/registry_results.html", context, status=status)
+        response = render(request, "workwear/registry_results.html", context, status=status)
+        if canonical_url:
+            response["HX-Push-Url"] = canonical_url
+        return response
     context.update(
         organizations=Organization.objects.all(),
         statuses=RequestStatus.choices,
@@ -97,6 +105,19 @@ def create(request):
     })
 
 
+def composition_state(members):
+    """Передаём одинаковые снимки СИЗ один раз, сохраняя различия между выдачами."""
+    snapshots = {}
+    rows = []
+    for member in members:
+        choices = []
+        for assignment in member["assignments"]:
+            snapshot = (assignment["item_id"], assignment["name"], assignment["category"], assignment["validity_days"])
+            choices.append(snapshots.setdefault(snapshot, len(snapshots)))
+        rows.append(member | {"assignments": choices})
+    return {"members": rows, "snapshots": list(snapshots)}
+
+
 @login_required
 @permission_required("workwear.view_request", raise_exception=True)
 @require_safe
@@ -122,8 +143,8 @@ def detail(request, request_id):
         "catalog": catalog, "active_catalog": any(item["is_active"] for item in catalog),
         "page": page, "registry_url": registry_link(query), "registry_query": query.urlencode(),
         "state": {
-            "members": record["members"] if editable else page.object_list,
-            "catalog": catalog,
+            **composition_state(record["members"] if editable else page.object_list),
+            "version": record["version"], "catalog": catalog,
             "limit_members": MAX_REQUEST_MEMBERS, "limit_assignments": MAX_ITEMS_PER_MEMBER,
             "limit_repeat_pairs": MAX_REPEAT_PAIRS, "page_size": MEMBERS_PER_PAGE,
         },
@@ -147,9 +168,9 @@ def employees(request, request_id):
     offset, limit = page["offset"], page["limit"]
     url = "workwear_page:employees"
     if offset:
-        page["previous_url"] = reverse(url, args=[request_id], query={"q": context["q"], "offset": max(0, offset - limit)})
+        page["previous_url"] = reverse(url, args=[request_id], query={"q": context["q"], "limit": limit, "offset": max(0, offset - limit)})
     if page["has_more"]:
-        page["next_url"] = reverse(url, args=[request_id], query={"q": context["q"], "offset": offset + limit})
+        page["next_url"] = reverse(url, args=[request_id], query={"q": context["q"], "limit": limit, "offset": offset + limit})
     return render(request, "workwear/employee_results.html", context | {"page": page})
 
 
@@ -195,9 +216,9 @@ def events(request, request_id):
     offset, limit = page["offset"], page["limit"]
     url = "workwear_page:events"
     if offset:
-        page["previous_url"] = reverse(url, args=[request_id], query={"offset": max(0, offset - limit)})
+        page["previous_url"] = reverse(url, args=[request_id], query={"limit": limit, "offset": max(0, offset - limit)})
     if page["has_more"]:
-        page["next_url"] = reverse(url, args=[request_id], query={"offset": offset + limit})
+        page["next_url"] = reverse(url, args=[request_id], query={"limit": limit, "offset": offset + limit})
     return render(request, template, {"page": page})
 
 

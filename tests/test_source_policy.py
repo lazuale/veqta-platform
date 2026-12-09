@@ -26,10 +26,10 @@ class SvgSourcePolicyTests(SimpleTestCase):
             )
         }
         paths = [
-            *root.joinpath("workwear/static/workwear/js").rglob("*.js"),
+            *root.joinpath("workwear/static/workwear").rglob("*.js"),
             *root.joinpath("portal/static/portal").rglob("*.js"),
             *root.joinpath("portal/templates").rglob("*.html"),
-            *root.joinpath("prototype").rglob("*.html"),
+            *root.joinpath("workwear/templates").rglob("*.html"),
             root / "config/base.py",
         ]
         sources = "\n".join(path.read_text(encoding="utf-8") for path in paths)
@@ -39,14 +39,7 @@ class SvgSourcePolicyTests(SimpleTestCase):
             name for name in re.findall(r"""data-vq-icon=["']([^"']+)["']""", sources)
             if "{" not in name and "}" not in name
         )
-        used.update(
-            name for name in re.findall(r"""data-lucide=["']([^"']+)["']""", sources)
-            if "{" not in name and "}" not in name
-        )
         used.update(re.findall(r"""['"]icon['"]\s*:\s*['"]([^'"]+)['"]""", sources))
-        token_icons = re.search(r"""for \(const name of \[(.*?)\]\)""", icon_source, re.S)
-        self.assertIsNotNone(token_icons)
-        used.update(re.findall(r"""['"]([^'"]+)['"]""", token_icons.group(1)))
         self.assertEqual(defined, used)
 
     def test_simple_svg_is_allowed_in_static_resources(self):
@@ -81,27 +74,6 @@ class SvgSourcePolicyTests(SimpleTestCase):
         content = b'<svg xmlns="http://www.w3.org/2000/svg"><path fill="url(http://example.invalid/a)" d="M2 2h20"/></svg>'
         problems = inspect(Path("portal/static/portal/icons/example.svg"), content)
         self.assertIn("SVG не должен содержать ссылки или исполняемые значения", problems)
-
-
-class FrontendModuleBoundaryTests(SimpleTestCase):
-    """Проверяем границы общей оболочки и прикладного интерфейса."""
-
-    def test_workwear_uses_shared_accessibility_module(self):
-        root = Path(__file__).resolve().parents[1]
-        controller = (root / "workwear/static/workwear/js/controller.js").read_text(encoding="utf-8")
-        overlays = (root / "workwear/static/workwear/js/overlays.js").read_text(encoding="utf-8")
-        for source in (controller, overlays):
-            self.assertIn("../../portal/accessibility.js", source)
-            self.assertNotIn("../../portal/ui.js", source)
-
-    def test_shell_does_not_own_shared_accessibility_helpers(self):
-        root = Path(__file__).resolve().parents[1]
-        shell = (root / "portal/static/portal/ui.js").read_text(encoding="utf-8")
-        shared = (root / "portal/static/portal/accessibility.js").read_text(encoding="utf-8")
-        self.assertNotIn("function cycleFocus", shell)
-        self.assertNotIn("function syncModalInert", shell)
-        self.assertIn("export function cycleFocus", shared)
-        self.assertIn("export function syncModalInert", shared)
 
 
 class GitSourcePolicyTests(SimpleTestCase):

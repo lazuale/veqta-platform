@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}Заявка № {{ record.id }} — VEQTA{% endblock %}
 {% block content %}
-<div id="workwear-request" data-version="{{ record.version }}"
+<div id="workwear-request"
      data-request-api="{% url 'workwear:request_detail' record.id %}"
      data-sync-url="{% url 'workwear:ui_sync' record.id %}"
      data-reopen-url="{% url 'workwear:reopen' record.id %}"
