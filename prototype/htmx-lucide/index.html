@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ru" data-ui="htmx-lucide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <base href="/prototype/htmx-lucide/">
+  <title>VEQTA — HTMX и Lucide</title>
+  <link rel="stylesheet" href="/portal/static/portal/tokens.css">
+  <link rel="stylesheet" href="/portal/static/portal/base.css">
+  <link rel="stylesheet" href="ui.css">
+  <script defer src="vendor/htmx.min.js"></script>
+  <script type="module" src="ui.js"></script>
+</head>
+<body class="veq-platform">
+  <a class="vq-skip" href="#main">К содержимому</a>
+  <div class="app">
+    <header class="app-header">
+      <a class="brand" href="#main" aria-label="VEQTA Platform — главная">
+        <span class="brand-mark">V</span><span class="brand-name">VEQTA</span>
+      </a>
+      <nav class="primary-nav" aria-label="Основная навигация">
+        <a href="#tasks" aria-current="page">Задачи</a>
+        <a href="#workwear">Спецодежда</a>
+        <a href="#reports">Отчёты</a>
+      </nav>
+      <details class="account-menu">
+        <summary aria-label="Меню пользователя">
+          <span class="icon-slot" data-lucide="user-round" aria-hidden="true"></span>
+          <span>Аналитик</span>
+          <span class="icon-slot chevron" data-lucide="chevron-down" aria-hidden="true"></span>
+        </summary>
+        <div class="menu-panel">
+          <a href="#profile">Профиль</a>
+          <a href="#password">Сменить пароль</a>
+        </div>
+      </details>
+    </header>
+
+    <main class="main" id="main" tabindex="-1">
+      <div class="page-heading">
+        <div>
+          <div class="breadcrumb">Рабочее пространство / Задачи</div>
+          <h1>Задачи</h1>
+          <p class="secondary">Реестр работ и поручений департамента.</p>
+        </div>
+        <button class="button button-primary" type="button" data-dialog-open="#taskDialog">
+          <span class="icon-slot" data-lucide="plus" aria-hidden="true"></span>
+          Создать задачу
+        </button>
+      </div>
+
+      <div class="prototype-note" role="note">
+        Изолированный прототип. Данные хранятся в памяти тестового сервера и не попадают в VEQTA.
+      </div>
+
+      <section id="summary" class="summary-grid" aria-label="Сводка задач"
+        hx-get="/summary/" hx-trigger="load, task-created from:body" hx-swap="outerHTML">
+        <article class="summary-card"><span>Всего задач</span><strong>Загрузка…</strong></article>
+        <article class="summary-card"><span>В работе</span><strong>—</strong></article>
+        <article class="summary-card"><span>Ожидание</span><strong>—</strong></article>
+        <article class="summary-card"><span>Завершено</span><strong>—</strong></article>
+      </section>
+
+      <section class="panel" id="tasks" aria-labelledby="registryTitle">
+        <div class="panel-heading">
+          <h2 id="registryTitle">Реестр задач</h2>
+          <span class="secondary small">Данные поступают HTML-фрагментами с сервера</span>
+        </div>
+
+        <div class="toolbar" id="taskFilters">
+          <label class="search-field">
+            <span class="icon-slot" data-lucide="search" aria-hidden="true"></span>
+            <span class="vq-sr-only">Поиск по задачам</span>
+            <input id="taskSearch" name="q" type="search" autocomplete="off"
+              placeholder="Поиск по задаче, исполнителю или источнику"
+              hx-get="/tasks/" hx-trigger="input changed delay:250ms"
+              hx-target="#taskRows" hx-swap="innerHTML" hx-include="#statusFilter">
+          </label>
+          <label class="filter-field">
+            <span class="icon-slot" data-lucide="list-filter" aria-hidden="true"></span>
+            <span class="vq-sr-only">Фильтр по состоянию</span>
+            <select id="statusFilter" name="status" aria-label="Состояние"
+              hx-get="/tasks/" hx-trigger="change" hx-target="#taskRows"
+              hx-swap="innerHTML" hx-include="#taskSearch">
+              <option value="">Все состояния</option>
+              <option value="in_progress">В работе</option>
+              <option value="waiting">Ожидание</option>
+              <option value="done">Завершённые</option>
+              <option value="free">Свободные</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="table-wrap" role="region" aria-label="Таблица задач" tabindex="0">
+          <table class="task-table">
+            <caption class="vq-sr-only">Реестр задач департамента</caption>
+            <thead>
+              <tr><th scope="col">Задача</th><th scope="col">Исполнитель</th><th scope="col">Срок</th><th scope="col">Состояние</th></tr>
+            </thead>
+            <tbody id="taskRows" hx-get="/tasks/" hx-trigger="load" hx-swap="innerHTML">
+              <tr><td colspan="4" class="table-message">Загрузка задач…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-footer">
+          <span class="secondary small">Поиск и фильтрация выполняются на сервере.</span>
+          <span id="feedback" role="status" aria-live="polite"></span>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span>VEQTA Platform</span>
+      <span>HTMX 4.0.2 · Lucide 1.89.0 · без Bootstrap</span>
+    </footer>
+  </div>
+
+  <dialog class="task-dialog" id="taskDialog" aria-labelledby="taskDialogTitle">
+    <form id="taskForm" hx-post="/tasks/" hx-target="#taskRows" hx-swap="beforeend">
+      <div class="dialog-header">
+        <h2 id="taskDialogTitle">Новая задача</h2>
+        <button class="icon-button" type="button" data-dialog-close aria-label="Закрыть">
+          <span class="icon-slot" data-lucide="x" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <div class="form-field">
+          <label for="taskName">Наименование задачи</label>
+          <input id="taskName" name="title" type="text" maxlength="200" required autofocus
+            placeholder="Что необходимо выполнить">
+          <div id="formError" class="field-error" role="alert"></div>
+        </div>
+        <div class="form-field">
+          <label for="taskSource">Источник</label>
+          <select id="taskSource" name="source">
+            <option>Входящая почта</option>
+            <option>Поручение руководства</option>
+            <option>Внутренняя задача</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="taskDue">Срок исполнения</label>
+          <input id="taskDue" name="due" type="date">
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button class="button button-secondary" type="button" data-dialog-close>Отмена</button>
+        <button class="button button-primary" type="submit">Создать задачу</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

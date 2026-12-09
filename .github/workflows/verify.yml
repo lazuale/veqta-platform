@@ -67,7 +67,10 @@ jobs:
             node --input-type=module --check < "$script"
           done
           node --check prototype/ui-foundation/demo.js
-          python -m compileall -q prototype/ui-foundation
+          python -m compileall -q prototype/ui-foundation prototype/htmx-lucide
+          node --input-type=module --check < prototype/htmx-lucide/icons.js
+          node --input-type=module --check < prototype/htmx-lucide/ui.js
+          node --check prototype/htmx-lucide/vendor/htmx.min.js
           git show --check --format= HEAD
       - name: Install browser engines
         run: |
@@ -77,6 +80,10 @@ jobs:
         run: |
           export VEQTA_TEST_AXE="$RUNNER_TEMP/veqta-axe/node_modules/axe-core/axe.min.js"
           python prototype/ui-foundation/verify.py
+      - name: Verify HTMX and Lucide UI Foundation
+        run: |
+          export VEQTA_TEST_AXE="$RUNNER_TEMP/veqta-axe/node_modules/axe-core/axe.min.js"
+          python prototype/htmx-lucide/verify.py
       - name: Cold Start, role isolation, restore, Django and browser matrix
         run: |
           export VEQTA_TEST_AXE="$RUNNER_TEMP/veqta-axe/node_modules/axe-core/axe.min.js"
