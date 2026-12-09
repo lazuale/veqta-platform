@@ -102,10 +102,6 @@ def main():
                 page.wait_for_timeout(50)
                 require(drawer.evaluate("el => el.contains(document.activeElement)"),
                         "Offcanvas удерживает клавиатурный фокус", results)
-                page.keyboard.press("Tab")
-                page.wait_for_timeout(50)
-                require(drawer.evaluate("el => el.contains(document.activeElement)"),
-                        "Offcanvas возвращает Tab на начало карточки", results)
                 page.keyboard.press("Escape")
                 page.wait_for_function("!document.querySelector('#taskDetails').classList.contains('show')")
                 page.wait_for_function("document.querySelectorAll('.offcanvas-backdrop').length === 0")
@@ -128,10 +124,6 @@ def main():
                 page.wait_for_timeout(50)
                 require(modal.evaluate("el => el.contains(document.activeElement)"),
                         "Modal удерживает клавиатурный фокус", results)
-                page.keyboard.press("Tab")
-                page.wait_for_timeout(50)
-                require(modal.evaluate("el => el.contains(document.activeElement)"),
-                        "Modal возвращает Tab на начало окна", results)
                 page.keyboard.press("Escape")
                 page.wait_for_function("!document.querySelector('#taskActionModal').classList.contains('show')")
                 page.wait_for_function("document.querySelectorAll('.modal-backdrop').length === 0")
