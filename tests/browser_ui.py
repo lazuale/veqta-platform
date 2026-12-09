@@ -100,15 +100,26 @@ def capture_screens(browser, server, data, viewports, destination, axe_script, *
             open_page("/", ".vq-app-entry")
             capture("portal", detailed=detailed)
             if detailed:
-                menus = page.locator(".navbar .dropdown")
-                for index, name in enumerate(("apps-menu", "account-menu")):
-                    trigger = menus.nth(index).locator('[data-bs-toggle="dropdown"]')
-                    trigger.press("Enter")
-                    expect(menus.nth(index).locator(".dropdown-menu")).to_be_visible()
-                    capture(name, detailed=True)
-                    page.keyboard.press("Escape")
-                    expect(trigger).to_be_focused()
-                    expect(menus.nth(index).locator(".dropdown-menu")).to_be_hidden()
+                if reference:
+                    menus = page.locator("details.vq-menu")
+                    for index, name in enumerate(("apps-menu", "account-menu")):
+                        trigger = menus.nth(index).locator("summary")
+                        trigger.press("Enter")
+                        expect(menus.nth(index).locator(".vq-menu-popover")).to_be_visible()
+                        capture(name, detailed=True)
+                        page.keyboard.press("Escape")
+                        expect(trigger).to_be_focused()
+                        expect(menus.nth(index).locator(".vq-menu-popover")).to_be_hidden()
+                else:
+                    menus = page.locator(".navbar .dropdown")
+                    for index, name in enumerate(("apps-menu", "account-menu")):
+                        trigger = menus.nth(index).locator('[data-bs-toggle="dropdown"]')
+                        trigger.press("Enter")
+                        expect(menus.nth(index).locator(".dropdown-menu")).to_be_visible()
+                        capture(name, detailed=True)
+                        page.keyboard.press("Escape")
+                        expect(trigger).to_be_focused()
+                        expect(menus.nth(index).locator(".dropdown-menu")).to_be_hidden()
 
             open_page("/profile/", ".vq-profile")
             capture("profile", detailed=detailed)
