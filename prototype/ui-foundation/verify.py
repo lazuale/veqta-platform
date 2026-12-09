@@ -75,6 +75,8 @@ def main() -> int:
         page.keyboard.press("Shift+Tab")
         page.wait_for_timeout(50)
         require(modal.evaluate("el => el.contains(document.activeElement)"), "Modal удерживает клавиатурный фокус", results)
+        require(modal.locator(".btn-close").get_attribute("type") == "button", "Кнопка закрытия Modal не отправляет форму", results)
+        require(page.get_by_role("button", name="Отмена").get_attribute("type") == "button", "Кнопка отмены не отправляет форму", results)
         task_name = page.locator("#taskName")
         require(not task_name.evaluate("el => el.checkValidity()"), "Обязательное поле действительно обязательно", results)
         task_name.fill("Проверка прототипа")
@@ -147,6 +149,7 @@ def main() -> int:
             }""")
             results.append({"check": "axe-core WCAG 2.1 AA", "result": "PASS" if not axe["violations"] else "FAIL", "details": axe["violations"]})
             if axe["violations"]:
+                print(json.dumps(axe["violations"], ensure_ascii=False, indent=2), flush=True)
                 raise AssertionError("axe-core обнаружил нарушения доступности")
         else:
             results.append({"check": "axe-core WCAG 2.1 AA", "result": "SKIP", "details": "VEQTA_TEST_AXE не задан"})
