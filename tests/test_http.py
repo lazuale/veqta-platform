@@ -51,14 +51,15 @@ class HttpTests(TestCase):
         for name in ("old_password", "new_password1", "new_password2"):
             self.assertIn(f'name="{name}"', body)
 
-    def test_login_page_uses_large_bootstrap_fields(self):
+    def test_login_page_uses_accessible_bootstrap_touch_targets(self):
         response = Client().get("/login/")
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
-        self.assertEqual(body.count('class="form-control form-control-lg"'), 2)
+        self.assertEqual(body.count('class="form-control py-2 border-2"'), 2)
         self.assertIn('autocomplete="username"', body)
         self.assertIn('autocomplete="current-password"', body)
         self.assertIn('autofocus', body)
+        self.assertIn('class="btn btn-primary py-2 border-2 w-100"', body)
 
     def test_reader_sees_all_organizations(self):
         for name in ("Тестовая организация А", "Тестовая организация Б", "Тестовая организация В"):
