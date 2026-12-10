@@ -74,6 +74,39 @@ class ApplicationSourcePolicyTests(SimpleTestCase):
         self.assertEqual(form_classes, {"CreateRequestForm", "BulkLookupForm"})
         self.assertEqual(filter_classes, {"RegistryFiltersForm"})
 
+    def test_employee_read_workflows_are_outside_general_queries(self):
+        root = Path(__file__).resolve().parents[1]
+        queries = ast.parse((root / "workwear/queries.py").read_text(encoding="utf-8"))
+        employee_queries = ast.parse(
+            (root / "workwear/employee_queries.py").read_text(encoding="utf-8")
+        )
+
+        def imports(tree):
+            return {
+                (node.level, node.module)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+            }
+
+        def functions(tree):
+            return {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+        query_imports = imports(queries)
+        employee_query_imports = imports(employee_queries)
+        query_functions = functions(queries)
+        employee_query_functions = functions(employee_queries)
+
+        self.assertNotIn((1, "employee_lookup"), query_imports)
+        self.assertNotIn((1, "ingest_lock"), query_imports)
+        self.assertNotIn((0, "django.db"), query_imports)
+        self.assertNotIn("find_employees", query_functions)
+        self.assertNotIn("resolve_employees", query_functions)
+        self.assertIn((1, "employee_lookup"), employee_query_imports)
+        self.assertIn((1, "ingest_lock"), employee_query_imports)
+        self.assertIn((0, "django.db"), employee_query_imports)
+        self.assertIn("find_employees", employee_query_functions)
+        self.assertIn("resolve_employees", employee_query_functions)
+
 
 class SvgSourcePolicyTests(SimpleTestCase):
     """Разрешаем только простой SVG в каталогах статических ресурсов."""

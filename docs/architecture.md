@@ -12,11 +12,13 @@ VEQTA — проект Django с отдельной базой PostgreSQL для
 | `workwear/pages.py`, `workwear/page_urls.py` | HTML-представления и маршруты страниц Workwear |
 | `workwear/forms.py` | Штатные Django-формы POST-операций создания и массового подбора |
 | `workwear/filters.py` | Общая проверка и нормализация GET-параметров выборок |
-| `workwear/queries.py` | ORM-выборки, согласованное чтение и подготовка данных для HTML и JSON |
+| `workwear/queries.py` | ORM-выборки заявок, событий и истории для HTML и JSON |
+| `workwear/employee_queries.py` | Согласованный поиск кадрового справочника и сценарий массового подбора |
 | `workwear/composition.py` | Подготовка снимка состава для редактора |
 | `workwear/services.py` | Жизненный цикл, атомарное изменение состава и журнал |
 | `workwear/eligibility.py`, `workwear/ingest_lock.py` | Проверка актуальности сотрудника и блокировка справочника |
-| `workwear/employee_lookup.py`, `workwear/repeats.py` | Разрешение строк массового подбора и расчёт повторов |
+| `workwear/employee_lookup.py` | Нормализация строк, поиск кандидатов и ранжирование совпадений |
+| `workwear/repeats.py` | Расчёт повторных выдач по сохранённым снимкам |
 | `workwear/limits.py`, `workwear/validators.py` | Общие ограничения и проверка пользовательского текста |
 | `workwear/http.py` | Общие HTTP-механизмы JSON API: методы, сессия, CSRF, разбор JSON, права и преобразование ошибок |
 | `workwear/api.py`, `workwear/ui_api.py` | Раздельные конечные маршруты базовых операций заявок и специализированных операций интерфейса |

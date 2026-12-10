@@ -13,17 +13,11 @@ from django.views.decorators.vary import vary_on_headers
 from . import services
 from .composition import CompositionJSONEncoder, composition_state
 from .eligibility import latest_import
+from .employee_queries import find_employees, resolve_employees
 from .forms import BulkLookupForm, CreateRequestForm
 from .limits import MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_REQUEST_MEMBERS
 from .models import Organization, Request, RequestStatus, WorkwearItem
-from .queries import (
-    find_employee_history,
-    find_employees,
-    find_events,
-    find_request_page,
-    find_requests,
-    resolve_employees,
-)
+from .queries import find_employee_history, find_events, find_request_page, find_requests
 
 REGISTRY_FILTERS = (
     "q",

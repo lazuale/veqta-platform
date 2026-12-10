@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from .eligibility import latest_import
+from .employee_queries import find_employees, resolve_employees
 from .http import endpoint, payload, positive_int, require_permission, respond, version
 from .limits import (
     MAX_ITEMS_PER_MEMBER,
@@ -13,13 +14,7 @@ from .limits import (
     MAX_SYNC_JSON_BYTES,
 )
 from .models import Organization, WorkwearItem
-from .queries import (
-    find_employee_history,
-    find_employees,
-    find_events,
-    find_requests,
-    resolve_employees,
-)
+from .queries import find_employee_history, find_events, find_requests
 from .repeats import scan_request_repeats
 from .services import save_draft
 
