@@ -3,7 +3,7 @@
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.http import Http404, QueryDict
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.html import json_script
 from django.views.decorators.cache import never_cache
@@ -16,8 +16,15 @@ from .eligibility import latest_import
 from .employee_queries import find_employees, resolve_employees
 from .forms import BulkLookupForm, CreateRequestForm
 from .limits import MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_REQUEST_MEMBERS
-from .models import Organization, Request, RequestStatus, WorkwearItem
-from .queries import find_employee_history, find_events, find_request_page, find_requests
+from .models import RequestStatus
+from .queries import (
+    find_draft_request,
+    find_employee_history,
+    find_events,
+    find_request_page,
+    find_requests,
+)
+from .reference_queries import find_organizations, find_workwear_catalog
 
 REGISTRY_FILTERS = (
     "q",
@@ -38,6 +45,13 @@ def registry_link(params, **updates):
     for key, value in updates.items():
         values[key] = value
     return reverse("workwear_page:index", query=values)
+
+
+def _draft_or_404(request_id):
+    try:
+        return find_draft_request(request_id)
+    except ObjectDoesNotExist as error:
+        raise Http404 from error
 
 
 @login_required
@@ -84,7 +98,7 @@ def index(request):
             response["HX-Push-Url"] = canonical_url
         return response
     context.update(
-        organizations=Organization.objects.all(),
+        organizations=find_organizations(),
         statuses=RequestStatus.choices,
         latest_import=latest_import(),
     )
@@ -129,17 +143,13 @@ def detail(request, request_id):
             page_size=MEMBERS_PER_PAGE,
             can_change=can_change,
         )
-    except Request.DoesNotExist as error:
+    except ObjectDoesNotExist as error:
         raise Http404 from error
     status = RequestStatus(record["status"])
     editable = status == RequestStatus.DRAFT and can_change
     can_pick = editable and request.user.has_perm("workwear.view_employee")
     can_assign = can_pick and request.user.has_perm("workwear.view_workwearitem")
-    catalog = (
-        list(WorkwearItem.objects.values("id", "name", "category", "validity_days", "is_active"))
-        if can_assign
-        else []
-    )
+    catalog = find_workwear_catalog() if can_assign else []
     query = QueryDict(request.GET.get("registry", ""))
     state = {
         **composition_state(record["members"] if editable else page.object_list),
@@ -177,7 +187,7 @@ def detail(request, request_id):
 @require_safe
 @never_cache
 def employees(request, request_id):
-    draft = get_object_or_404(Request, pk=request_id, status=RequestStatus.DRAFT)
+    draft = _draft_or_404(request_id)
     params = request.GET
     context = {"q": params.get("q", "").strip()}
     try:
@@ -214,7 +224,7 @@ def employees(request, request_id):
 @require_POST
 @never_cache
 def bulk_lookup(request, request_id):
-    draft = get_object_or_404(Request, pk=request_id, status=RequestStatus.DRAFT)
+    draft = _draft_or_404(request_id)
     form = BulkLookupForm(request.POST)
     template = "workwear/bulk_results.html"
     if not form.is_valid():

@@ -13,8 +13,12 @@ from .limits import (
     MAX_REQUEST_MEMBERS,
     MAX_SYNC_JSON_BYTES,
 )
-from .models import Organization, WorkwearItem
 from .queries import find_employee_history, find_events, find_requests
+from .reference_queries import (
+    find_organizations,
+    find_request_enabled_organizations,
+    find_workwear_catalog,
+)
 from .repeats import scan_request_repeats
 from .services import save_draft
 
@@ -24,27 +28,18 @@ def metadata(request):
     """Дата приёма выгрузки не подтверждает период исходных данных."""
     require_permission(request, "view_request")
     latest = latest_import()
-    items = []
-    if request.user.has_perm("workwear.view_workwearitem"):
-        items = [
-            {
-                "id": item.pk,
-                "code": item.code,
-                "name": item.name,
-                "category": item.category,
-                "validity_days": item.validity_days,
-                "is_active": item.is_active,
-            }
-            for item in WorkwearItem.objects.all().order_by("sort_order", "pk")
-        ]
+    items = (
+        find_workwear_catalog(include_code=True)
+        if request.user.has_perm("workwear.view_workwearitem")
+        else []
+    )
     return respond(
         {
             "organizations": [
-                {"value": org.pk, "label": org.name}
-                for org in Organization.objects.filter(requests_enabled=True)
+                {"value": org.pk, "label": org.name} for org in find_request_enabled_organizations()
             ],
             "registry_organizations": [
-                {"value": org.pk, "label": org.name} for org in Organization.objects.all()
+                {"value": org.pk, "label": org.name} for org in find_organizations()
             ],
             "items": items,
             "import": {

@@ -205,6 +205,10 @@ class HttpTests(TestCase):
         self.assertContains(detail, "Только просмотр")
         self.assertContains(detail, "Вернуть в работу")
         self.assertEqual(self.client.get(path + "employees/", {"q": "Тест"}).status_code, 404)
+        self.assertEqual(
+            self.client.post(path + "employees/lookup/", {"lines": "TEST-00000"}).status_code,
+            404,
+        )
         reader = make_user(administrator=False)
         reader.user_permissions.add(
             Permission.objects.get(content_type__app_label="workwear", codename="view_request")
@@ -237,7 +241,21 @@ class HttpTests(TestCase):
         serialized = embedded[1]
         self.assertIn("Сотрудник".encode(), serialized)
         self.assertNotRegex(serialized, rb"[<>&]")
-        self.assertEqual(json.loads(serialized)["members"][0]["full_name"], person.full_name)
+        state = json.loads(serialized)
+        self.assertEqual(state["members"][0]["full_name"], person.full_name)
+        self.assertEqual(
+            state["catalog"],
+            [
+                {
+                    "id": item.pk,
+                    "name": item.name,
+                    "category": item.category,
+                    "validity_days": item.validity_days,
+                    "is_active": item.is_active,
+                }
+                for item in self.items
+            ],
+        )
 
     def test_workwear_registry_normalizes_page_after_last_result_disappears(self):
         org = self.people[0].organization_id
@@ -432,7 +450,28 @@ class HttpTests(TestCase):
         self.assertEqual(result.json()["error"]["code"], "stale_version")
 
     def test_metadata_reports_source_date_without_inventing_period(self):
+        disabled = make_organization("Организация без новых заявок", enabled=False)
         data = self.client.get("/workwear/api/ui/metadata/").json()
+        enabled_ids = {self.people[0].organization_id, self.foreign_person.organization_id}
+        self.assertEqual({row["value"] for row in data["organizations"]}, enabled_ids)
+        self.assertEqual(
+            {row["value"] for row in data["registry_organizations"]},
+            enabled_ids | {disabled.pk},
+        )
+        self.assertEqual(
+            data["items"],
+            [
+                {
+                    "id": item.pk,
+                    "code": item.code,
+                    "name": item.name,
+                    "category": item.category,
+                    "validity_days": item.validity_days,
+                    "is_active": item.is_active,
+                }
+                for item in self.items
+            ],
+        )
         self.assertNotIn("coverage_start", data["import"])
         self.assertEqual(
             data["import"]["source_export_date"],

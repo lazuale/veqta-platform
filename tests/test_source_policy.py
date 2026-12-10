@@ -107,6 +107,26 @@ class ApplicationSourcePolicyTests(SimpleTestCase):
         self.assertIn("find_employees", employee_query_functions)
         self.assertIn("resolve_employees", employee_query_functions)
 
+    def test_presentation_adapters_delegate_orm_reads_to_query_modules(self):
+        root = Path(__file__).resolve().parents[1]
+        for path in ("workwear/api.py", "workwear/pages.py", "workwear/ui_api.py"):
+            tree = ast.parse((root / path).read_text(encoding="utf-8"))
+            manager_accesses = [
+                f"{node.lineno}:{ast.unparse(node)}"
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Attribute) and node.attr == "objects"
+            ]
+            shortcuts = [
+                alias.name
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module == "django.shortcuts"
+                for alias in node.names
+            ]
+            with self.subTest(path=path):
+                self.assertEqual(manager_accesses, [])
+                self.assertNotIn("get_object_or_404", shortcuts)
+                self.assertNotIn("get_list_or_404", shortcuts)
+
 
 class SvgSourcePolicyTests(SimpleTestCase):
     """Разрешаем только простой SVG в каталогах статических ресурсов."""

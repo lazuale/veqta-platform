@@ -13,6 +13,7 @@ VEQTA — проект Django с отдельной базой PostgreSQL для
 | `workwear/forms.py` | Штатные Django-формы POST-операций создания и массового подбора |
 | `workwear/filters.py` | Общая проверка и нормализация GET-параметров выборок |
 | `workwear/queries.py` | ORM-выборки заявок, событий и истории для HTML и JSON |
+| `workwear/reference_queries.py` | Выборки организаций и каталога спецодежды для HTML и JSON |
 | `workwear/employee_queries.py` | Согласованный поиск кадрового справочника и сценарий массового подбора |
 | `workwear/composition.py` | Подготовка снимка состава для редактора |
 | `workwear/services.py` | Жизненный цикл, атомарное изменение состава и журнал |

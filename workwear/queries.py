@@ -9,6 +9,13 @@ from .filters import RegistryFiltersForm, query_num
 from .models import Employee, Request, RequestEmployee, RequestStatus, WorkwearEvent
 
 
+def find_draft_request(request_id):
+    """Вернуть черновик для кадрового поиска и массового подбора."""
+    return Request.objects.only("id", "organization_id").get(
+        pk=request_id, status=RequestStatus.DRAFT
+    )
+
+
 def find_requests(params, *, clamp_offset=False):
     """Поиск по сохранённым данным заявок не зависит от текущего справочника."""
     form = RegistryFiltersForm(params)
