@@ -6,6 +6,7 @@ from django.db.models import F, Q
 
 from .models import Employee
 
+
 def employee_data(employee, latest_id=None):
     return {
         "id": employee.pk,
