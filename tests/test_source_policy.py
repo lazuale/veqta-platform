@@ -9,6 +9,21 @@ from django.test import SimpleTestCase
 from scripts.check_source import inspect, inspect_index
 
 
+class ApplicationSourcePolicyTests(SimpleTestCase):
+    def test_application_imports_respect_module_ownership(self):
+        for path, source, unexpected_imports in (
+            ("portal/views.py", "import re, workwear.services as services\n", ("workwear.services",)),
+            ("workwear/pages.py", "from portal import views\n", ("portal",)),
+            ("workwear/importers/acceptance.py", "from .. import models\nfrom config.database import verify_connection\n", ()),
+            ("workwear/pages.py", '"""from portal import views"""\nfrom workwear import services\n', ()),
+        ):
+            with self.subTest(path=path, source=source):
+                problems = inspect(Path(path), source.encode())
+                self.assertEqual(len(problems), len(unexpected_imports))
+                for module, problem in zip(unexpected_imports, problems):
+                    self.assertIn(f"Прямой импорт {module}", problem)
+
+
 class SvgSourcePolicyTests(SimpleTestCase):
     """Разрешаем только простой SVG в каталогах статических ресурсов."""
 

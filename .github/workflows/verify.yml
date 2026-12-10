@@ -57,6 +57,7 @@ jobs:
       - name: Source, syntax and protected process environment
         run: |
           python scripts/check_source.py
+          python scripts/check_vendor.py
           python -m compileall -q config portal workwear tests scripts
           for script in scripts/*.sh tests/*.sh; do
             bash -n "$script"
