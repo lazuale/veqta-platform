@@ -136,6 +136,19 @@ def inventory(conn):
             state["workwear_request_without_historical_date"] = conn.execute(
                 legacy_columns.format(sql.Identifier(name))
             ).fetchall()
+        if name == "workwear_employee":
+            search_columns = sql.SQL("""
+                SELECT count(*), md5(string_agg(value, ',' ORDER BY value))
+                FROM (
+                    SELECT (
+                        to_jsonb(row) - 'normalized_full_name' - 'normalized_personnel_number'
+                    )::text AS value
+                    FROM public.{} AS row
+                ) AS table_rows
+            """)
+            state["workwear_employee_without_search_columns"] = conn.execute(
+                search_columns.format(sql.Identifier(name))
+            ).fetchall()
     return state
 
 
@@ -196,7 +209,8 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     previous_ids, current_ids = set(before_ids), set(after_ids)
     removed_ids, added_ids = previous_ids - current_ids, current_ids - previous_ids
     assert len(removed_ids) == 2, "Миграция пересоздала неожиданные объекты PostgreSQL"
-    assert len(added_ids) == 5, "Миграция добавила неожиданные объекты PostgreSQL"
+    # Миграция 0007 добавляет пять объектов, 0008 — два GIN-индекса.
+    assert len(added_ids) == 7, "Миграция добавила неожиданные объекты PostgreSQL"
 
     for label in ("база", "схема"):
         assert after[label] == before[label], f"Неожиданно изменились: {label}"
@@ -236,8 +250,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
 
     previous_relations = {row[0]: row for row in before["таблицы, последовательности, индексы"]}
     current_relations = {row[0]: row for row in after["таблицы, последовательности, индексы"]}
-    assert previous_relations.keys() == current_relations.keys(), (
-        "Изменился состав таблиц, последовательностей или индексов"
+    added_relations = current_relations.keys() - previous_relations.keys()
+    assert added_relations == {"ww_emp_name_trgm_idx", "ww_emp_number_trgm_idx"}, (
+        f"Неожиданно изменился состав индексов: {added_relations}"
     )
     acl_relations = {
         "django_migrations",
@@ -264,7 +279,14 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
                     == before["workwear_request_without_historical_date"]
                 ), "Миграция изменила существующие данные заявок"
             else:
-                assert after[name] == before[name], f"Миграция изменила данные public.{name}"
+                data_key = (
+                    "workwear_employee_without_search_columns"
+                    if name == "workwear_employee"
+                    else name
+                )
+                assert after[data_key] == before[data_key], (
+                    f"Миграция изменила исходные данные public.{name}"
+                )
         elif previous[1] == "S" and name != "django_migrations_id_seq":
             assert after[name] == before[name], (
                 f"Миграция изменила состояние последовательности public.{name}"
@@ -530,6 +552,7 @@ def check_upgrade(contour):
             ("0005_russian_guard_messages",),
             ("0006_employee_delete_protection",),
             ("0007_historical_requests",),
+            ("0008_employee_search_trigram",),
         ]
         assert workwear_migrations(owner) == expected_history
         after = inventory(owner)
