@@ -12,7 +12,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("dev", "prod"))
     parser.add_argument("--roles-only", action="store_true", help="Создать роли перед pg_restore")
+    parser.add_argument(
+        "--defer-access",
+        action="store_true",
+        help="Отложить ACL схемы и прав по умолчанию до завершения pg_restore",
+    )
     args = parser.parse_args()
+    if args.roles_only and args.defer_access:
+        parser.error("--roles-only и --defer-access несовместимы")
 
     environment = os.environ.copy()
     runtime_password = environment.pop("DB_PASSWORD", "")
@@ -37,6 +44,8 @@ def main():
     command = ["psql", "-Xw", "-d", "postgres", "-f", str(sql_file)]
     if args.roles_only:
         command.extend(["-v", "roles_only=1"])
+    if args.defer_access:
+        command.extend(["-v", "defer_access=1"])
     return subprocess.run(command, env=environment, check=False).returncode
 
 
