@@ -1,120 +1,294 @@
-/* Фирменная тема и компоновка. Поведение стандартных компонентов остаётся Bootstrap. */
+/* Единственная фирменная тема VEQTA. Поведение компонентов и utility-сетка принадлежат Bootstrap. */
 :root,
 [data-bs-theme="light"] {
   color-scheme: light;
-  --bs-primary: #293747;
-  --bs-primary-rgb: 41, 55, 71;
-  --bs-primary-text-emphasis: #293747;
-  --bs-primary-bg-subtle: #eef0fa;
-  --bs-primary-border-subtle: #cdd2ee;
-  --bs-secondary: #626f7f;
-  --bs-secondary-rgb: 98, 111, 127;
-  --bs-success: #2e6c50;
-  --bs-success-rgb: 46, 108, 80;
-  --bs-warning: #805a29;
-  --bs-warning-rgb: 128, 90, 41;
-  --bs-danger: #a4423d;
-  --bs-danger-rgb: 164, 66, 61;
-  --bs-body-color: #283442;
-  --bs-body-bg: #f6f7f9;
-  --bs-secondary-color: #626f7f;
-  --bs-tertiary-color: #8290a1;
-  --bs-border-color: #e4e8ed;
-  --bs-link-color: #4858a7;
-  --bs-link-color-rgb: 72, 88, 167;
-  --bs-link-hover-color: #3d4b93;
-  --bs-link-hover-color-rgb: 61, 75, 147;
-  --bs-font-sans-serif: Inter, "Segoe UI", Arial, sans-serif;
-  --bs-body-font-family: var(--bs-font-sans-serif);
-  --bs-body-font-size: .875rem;
-  --bs-body-line-height: 1.5;
-  --bs-border-radius: .5rem;
-  --bs-border-radius-sm: .25rem;
-  --bs-border-radius-lg: .75rem;
-  --bs-focus-ring-color: rgba(72, 88, 167, .25);
-  --bs-dropdown-link-active-color: #fff;
-  --bs-dropdown-link-active-bg: #293747;
-  --bs-card-border-color: #e4e8ed;
-  --bs-card-cap-bg: #fff;
-  --bs-card-bg: #fff;
-  --bs-table-hover-bg: #f6f7f9;
+
+  /* Семантическая палитра VEQTA. Остальные слои используют только эти значения. */
+  --vq-bg: #f6f7f9;
+  --vq-surface: #ffffff;
+  --vq-surface-muted: #f2f4f6;
+  --vq-text: #283442;
+  --vq-text-muted: #626f7f;
+  --vq-text-subtle: #8290a1;
+  --vq-text-strong: #5d6876;
+  --vq-text-strong-rgb: 93, 104, 118;
+  --vq-text-muted-rgb: 98, 111, 127;
+  --vq-border: #e4e8ed;
+  --vq-control-border: #8290a1;
+  --vq-primary: #293747;
+  --vq-primary-rgb: 41, 55, 71;
+  --vq-primary-hover: #404d5c;
+  --vq-accent: #4858a7;
+  --vq-accent-rgb: 72, 88, 167;
+  --vq-accent-hover: #3d4b93;
+  --vq-accent-hover-rgb: 61, 75, 147;
+  --vq-accent-soft: #eef0fa;
+  --vq-accent-border: #cdd2ee;
+  --vq-success: #2e6c50;
+  --vq-success-rgb: 46, 108, 80;
+  --vq-success-soft: #eaf5ef;
+  --vq-warning: #805a29;
+  --vq-warning-rgb: 128, 90, 41;
+  --vq-warning-soft: #fcf4e7;
+  --vq-danger: #a4423d;
+  --vq-danger-rgb: 164, 66, 61;
+  --vq-danger-hover: #8d3834;
+  --vq-danger-soft: #fff3f1;
+  --vq-focus: var(--vq-accent);
+  --vq-focus-ring: rgba(var(--vq-accent-rgb), .25);
+
+  /* Типографика. Интерфейс использует одну шкалу размеров. */
+  --vq-font: Inter, "Segoe UI", Arial, sans-serif;
+  --vq-text-xs: 12px;
+  --vq-text-sm: 13px;
+  --vq-text-md: 14px;
+  --vq-text-lg: 16px;
+  --vq-title-section: 20px;
+  --vq-title-page: 26px;
+  --vq-leading: 1.5;
+
+  /* Геометрия общих элементов и платформенной оболочки. */
+  --vq-radius-sm: 4px;
+  --vq-radius-control: 8px;
+  --vq-radius-panel: 12px;
+  --vq-control-height: 38px;
+  --vq-border-width: 1px;
+  --vq-control-small: 32px;
+  --vq-header-height: 60px;
+  --vq-content-width: 1680px;
+  --vq-motion: 120ms;
+
+  /* Значения SVG-маркеров устанавливает общий модуль иконок. */
+  --vq-icon-chevron-down: none;
+  --vq-select-chevron: none;
+
+  /* Адаптер семантических токенов к штатной системе Bootstrap. */
+  --bs-primary: var(--vq-primary);
+  --bs-primary-rgb: var(--vq-primary-rgb);
+  --bs-primary-text-emphasis: var(--vq-primary);
+  --bs-primary-bg-subtle: var(--vq-accent-soft);
+  --bs-primary-border-subtle: var(--vq-accent-border);
+  --bs-secondary: var(--vq-text-muted);
+  --bs-secondary-rgb: var(--vq-text-muted-rgb);
+  --bs-success: var(--vq-success);
+  --bs-success-rgb: var(--vq-success-rgb);
+  --bs-success-bg-subtle: var(--vq-success-soft);
+  --bs-warning: var(--vq-warning);
+  --bs-warning-rgb: var(--vq-warning-rgb);
+  --bs-warning-bg-subtle: var(--vq-warning-soft);
+  --bs-danger: var(--vq-danger);
+  --bs-danger-rgb: var(--vq-danger-rgb);
+  --bs-danger-bg-subtle: var(--vq-danger-soft);
+  --bs-body-color: var(--vq-text);
+  --bs-body-bg: var(--vq-bg);
+  --bs-secondary-color: var(--vq-text-muted);
+  --bs-tertiary-color: var(--vq-text-subtle);
+  --bs-secondary-bg: var(--vq-surface-muted);
+  --bs-tertiary-bg: var(--vq-surface-muted);
+  --bs-border-color: var(--vq-border);
+  --bs-link-color: var(--vq-accent);
+  --bs-link-color-rgb: var(--vq-accent-rgb);
+  --bs-link-hover-color: var(--vq-accent-hover);
+  --bs-link-hover-color-rgb: var(--vq-accent-hover-rgb);
+  --bs-font-sans-serif: var(--vq-font);
+  --bs-body-font-family: var(--vq-font);
+  --bs-body-font-size: var(--vq-text-md);
+  --bs-body-line-height: var(--vq-leading);
+  --bs-border-width: var(--vq-border-width);
+  --bs-border-radius: var(--vq-radius-control);
+  --bs-border-radius-sm: var(--vq-radius-sm);
+  --bs-border-radius-lg: var(--vq-radius-panel);
+  --bs-focus-ring-color: var(--vq-focus-ring);
+  --bs-dropdown-link-active-color: var(--vq-surface);
+  --bs-dropdown-link-active-bg: var(--vq-primary);
+  --bs-card-border-color: var(--vq-border);
+  --bs-card-cap-bg: var(--vq-surface);
+  --bs-card-bg: var(--vq-surface);
+  --bs-table-hover-bg: var(--vq-bg);
 }
 
-html { min-width: 320px; }
-.navbar > .container-fluid { min-height: 60px; }
-body { min-width: 320px; }
+html,
+body {
+  min-width: 320px;
+}
 
-.brand-mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: .5rem; background: #293747; color: #fff; font-size: 18px; font-weight: 800; line-height: 1; }
-.brand-name { color: #283442; font-size: 15px; font-weight: 800; letter-spacing: 1.1px; }
-.avatar { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eef0fa; color: #4858a7; font-weight: 700; }
+:where(.veq-platform) :is(h1, .h1) {
+  font-size: var(--vq-title-page);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -.7px;
+}
+
+:where(.veq-platform) :is(h2, .h2) {
+  font-size: var(--vq-title-section);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -.3px;
+}
+
+:where(.veq-platform) :is(h3, .h3) {
+  font-size: var(--vq-text-lg);
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+:where(.veq-platform) :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--vq-focus);
+  outline-offset: 3px;
+}
+
+:where(.veq-platform) :is(button, input, select, textarea):disabled {
+  cursor: not-allowed;
+  opacity: .48;
+}
+
+:where(.veq-platform) .btn {
+  --bs-btn-font-weight: 600;
+  --bs-btn-border-width: var(--vq-border-width);
+  min-height: var(--vq-control-height);
+}
+
+:where(.veq-platform) .btn-sm {
+  min-height: var(--vq-control-small);
+}
+
+:where(.veq-platform) :is(.form-control, .form-select) {
+  --bs-border-color: var(--vq-control-border);
+  min-height: var(--vq-control-height);
+  font-size: var(--vq-text-md);
+}
+
+:where(.veq-platform) :is(.form-control-sm, .form-select-sm) {
+  min-height: var(--vq-control-small);
+  font-size: var(--vq-text-sm);
+}
+
+:where(.veq-platform) :is(.form-control, .form-select):focus {
+  border-color: var(--vq-focus);
+  box-shadow: 0 0 0 .25rem var(--bs-focus-ring-color);
+}
+
+:where(.veq-platform) .form-label {
+  color: var(--vq-text);
+  font-size: var(--vq-text-sm);
+  font-weight: 600;
+}
+
+.brand-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--vq-radius-control);
+  background: var(--vq-primary);
+  color: var(--vq-surface);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.brand-name {
+  color: var(--vq-text);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--vq-accent-soft);
+  color: var(--vq-accent);
+  font-weight: 700;
+}
+
+.navbar > .container-fluid {
+  min-height: var(--vq-header-height);
+}
 
 .btn-primary {
-  --bs-btn-color: #fff;
-  --bs-btn-bg: #293747;
-  --bs-btn-border-color: #293747;
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: #404d5c;
-  --bs-btn-hover-border-color: #404d5c;
-  --bs-btn-active-color: #fff;
-  --bs-btn-active-bg: #404d5c;
-  --bs-btn-active-border-color: #404d5c;
-  --bs-btn-disabled-color: #fff;
-  --bs-btn-disabled-bg: #293747;
-  --bs-btn-disabled-border-color: #293747;
+  --bs-btn-color: var(--vq-surface);
+  --bs-btn-bg: var(--vq-primary);
+  --bs-btn-border-color: var(--vq-primary);
+  --bs-btn-hover-color: var(--vq-surface);
+  --bs-btn-hover-bg: var(--vq-primary-hover);
+  --bs-btn-hover-border-color: var(--vq-primary-hover);
+  --bs-btn-active-color: var(--vq-surface);
+  --bs-btn-active-bg: var(--vq-primary-hover);
+  --bs-btn-active-border-color: var(--vq-primary-hover);
+  --bs-btn-disabled-color: var(--vq-surface);
+  --bs-btn-disabled-bg: var(--vq-primary);
+  --bs-btn-disabled-border-color: var(--vq-primary);
 }
 
 .btn-outline-primary {
-  --bs-btn-color: #293747;
-  --bs-btn-border-color: #293747;
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: #293747;
-  --bs-btn-hover-border-color: #293747;
-  --bs-btn-active-color: #fff;
-  --bs-btn-active-bg: #293747;
-  --bs-btn-active-border-color: #293747;
+  --bs-btn-color: var(--vq-primary);
+  --bs-btn-border-color: var(--vq-primary);
+  --bs-btn-hover-color: var(--vq-surface);
+  --bs-btn-hover-bg: var(--vq-primary);
+  --bs-btn-hover-border-color: var(--vq-primary);
+  --bs-btn-active-color: var(--vq-surface);
+  --bs-btn-active-bg: var(--vq-primary);
+  --bs-btn-active-border-color: var(--vq-primary);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; }
-}
-
-/* Тёмный статус ожидания сохраняет контраст белого текста. */
-.text-bg-warning { color: #fff !important; }
-
-/* Контраст вторичных и опасных действий по WCAG 2.2 AA. */
 .btn-outline-secondary {
-  --bs-btn-color: #5d6876;
-  --bs-btn-border-color: #5d6876;
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: #5d6876;
-  --bs-btn-hover-border-color: #5d6876;
-  --bs-btn-focus-shadow-rgb: 93, 104, 118;
-  --bs-btn-active-color: #fff;
-  --bs-btn-active-bg: #5d6876;
-  --bs-btn-active-border-color: #5d6876;
-  --bs-btn-disabled-color: #5d6876;
-  --bs-btn-disabled-border-color: #5d6876;
-}
-.btn-outline-danger {
-  --bs-btn-color: #a4423d;
-  --bs-btn-border-color: #a4423d;
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: #a4423d;
-  --bs-btn-hover-border-color: #a4423d;
-  --bs-btn-focus-shadow-rgb: 164, 66, 61;
-  --bs-btn-active-color: #fff;
-  --bs-btn-active-bg: #a4423d;
-  --bs-btn-active-border-color: #a4423d;
-  --bs-btn-disabled-color: #a4423d;
-  --bs-btn-disabled-border-color: #a4423d;
+  --bs-btn-color: var(--vq-text-strong);
+  --bs-btn-border-color: var(--vq-text-strong);
+  --bs-btn-hover-color: var(--vq-surface);
+  --bs-btn-hover-bg: var(--vq-text-strong);
+  --bs-btn-hover-border-color: var(--vq-text-strong);
+  --bs-btn-focus-shadow-rgb: var(--vq-text-strong-rgb);
+  --bs-btn-active-color: var(--vq-surface);
+  --bs-btn-active-bg: var(--vq-text-strong);
+  --bs-btn-active-border-color: var(--vq-text-strong);
+  --bs-btn-disabled-color: var(--vq-text-strong);
+  --bs-btn-disabled-border-color: var(--vq-text-strong);
 }
 
-/* Единая оболочка VEQTA. Сетка и компоненты остаются штатными Bootstrap. */
-.app-shell { min-height: 100vh; display: flex; flex-direction: column; }
-.app-main-content { width: 100%; max-width: 1680px; margin-inline: auto; }
-.auth-card { width: min(100%, 28rem); }
-.error-panel { width: min(100%, 36rem); margin: 4rem auto; }
-.app-icon { width: 2.75rem; height: 2.75rem; }
+.btn-outline-danger {
+  --bs-btn-color: var(--vq-danger);
+  --bs-btn-border-color: var(--vq-danger);
+  --bs-btn-hover-color: var(--vq-surface);
+  --bs-btn-hover-bg: var(--vq-danger);
+  --bs-btn-hover-border-color: var(--vq-danger);
+  --bs-btn-focus-shadow-rgb: var(--vq-danger-rgb);
+  --bs-btn-active-color: var(--vq-surface);
+  --bs-btn-active-bg: var(--vq-danger);
+  --bs-btn-active-border-color: var(--vq-danger);
+  --bs-btn-disabled-color: var(--vq-danger);
+  --bs-btn-disabled-border-color: var(--vq-danger);
+}
+
+/* Для тёмного фона статуса Bootstrap не должен снижать контраст текста. */
+.text-bg-warning {
+  color: var(--vq-surface) !important;
+}
+
+/* Эти два правила — компоновка оболочки, не собственные UI-компоненты. */
+.app-main-content {
+  width: 100%;
+  max-width: var(--vq-content-width);
+  margin-inline: auto;
+}
+
+.auth-card {
+  width: min(100%, 28rem);
+}
+
+.error-panel {
+  width: min(100%, 36rem);
+  margin: 4rem auto;
+}
+
+.app-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
 html[data-vq-icons] .dropdown-toggle::after {
   width: 12px;
   height: 12px;
@@ -123,10 +297,44 @@ html[data-vq-icons] .dropdown-toggle::after {
   border: 0;
   background-color: currentColor;
   mask: var(--vq-icon-chevron-down) center / contain no-repeat;
-  transition: transform 120ms ease;
+  transition: transform var(--vq-motion) ease;
 }
-html[data-vq-icons] .dropdown-toggle.show::after { transform: rotate(180deg); }
-html[data-vq-icons] .form-select { --bs-form-select-bg-img: var(--vq-select-chevron); }
+
+html[data-vq-icons] .dropdown-toggle.show::after {
+  transform: rotate(180deg);
+}
+
+html[data-vq-icons] .form-select {
+  --bs-form-select-bg-img: var(--vq-select-chevron);
+}
+
+@media (max-width: 900px) {
+  :root {
+    --vq-title-page: 24px;
+  }
+}
+
+@media (max-width: 680px) {
+  :root {
+    --vq-title-page: 22px;
+  }
+}
+
+@media (max-height: 800px) {
+  :root {
+    --vq-header-height: 56px;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --vq-control-height: 44px;
+    --vq-control-small: 40px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  html[data-vq-icons] .dropdown-toggle::after { transition: none; }
+  :root {
+    --vq-motion: 0ms;
+  }
 }
