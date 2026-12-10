@@ -365,11 +365,14 @@ class HttpTests(TestCase):
         self.assertEqual([item["id"] for item in result["candidates"]], sorted(employee_ids))
 
     def test_search_by_partial_current_personnel_number(self):
-        result = self.client.get(
-            "/workwear/api/ui/employees/", {"q": "00000", "organization_id": make_organization().pk}
-        )
+        url = "/workwear/api/ui/employees/"
+        organization_id = make_organization().pk
+        result = self.client.get(url, {"q": "00000", "organization_id": organization_id})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json()["results"][0]["id"], self.people[0].pk)
+        rejected = self.client.get(url, {"q": "а" * 121, "organization_id": organization_id})
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(rejected.json()["error"]["message"], "Слишком длинный параметр q")
 
     def test_wrong_methods_and_json_rejected(self):
         self.assertEqual(self.client.post("/workwear/api/session/").status_code, 405)

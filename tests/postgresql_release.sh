@@ -208,7 +208,8 @@ from django.utils import timezone
 from tests.factories import make_employees, make_items, make_organization, make_user
 from workwear.models import EmployeeImport
 from workwear.services import create_request
-from workwear.services import save_draft
+# Код выполняется в checkout старого выпуска, где сохранение находится в sync.py.
+from workwear.sync import save_draft
 
 organization = make_organization("Организация предыдущего выпуска")
 snapshot = EmployeeImport.objects.create(

@@ -73,7 +73,8 @@ veqta_check_hostname() {
 }
 
 veqta_check_database_tls() {
-  local transport="$(dirname -- "${BASH_SOURCE[0]}")/../config/database_transport.py"
+  local transport
+  transport="$(dirname -- "${BASH_SOURCE[0]}")/../config/database_transport.py" || return 1
   # Проверка нужна до запуска venv приложения и не читает пароли.
   python3 -I - "$transport" "$DB_HOST" "${DB_SSLMODE:-prefer}" <<'PY'
 from runpy import run_path
