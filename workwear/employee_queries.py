@@ -5,11 +5,17 @@ from django.db import transaction
 from django.db.models import Case, CharField, F, Func, IntegerField, Q, Value, When
 
 from .eligibility import latest_import
-from .employee_lookup import employee_data, resolve_many
+from .employee_lookup import (
+    employee_data,
+    normalize_name,
+    normalized_full_name_expression,
+    resolve_many,
+)
 from .filters import query_num, query_organization_id, query_text
 from .ingest_lock import lock_for_membership
 from .limits import MAX_REQUEST_MEMBERS
-from .models import Employee, Organization, Request, RequestEmployee
+from .models import Employee, Organization, RequestEmployee
+from .queries import find_draft_request
 from .validators import validate_text
 
 
@@ -20,6 +26,7 @@ def find_employees(params, *, organization_id=None):
     if org is None:
         org = query_organization_id(query_text(params, "organization_id", limit=19))
     q = query_text(params, "q", limit=120)
+    normalized_q = normalize_name(q)
     offset = query_num(params, "offset", default=0, maximum=1_000_000)
     limit = query_num(params, "limit", default=40, maximum=40)
     if limit == 0:
@@ -38,33 +45,45 @@ def find_employees(params, *, organization_id=None):
             "import_available": latest is not None,
         }
     # Точное совпадение фамилии должно быть выше совпадения в отчестве.
-    q = " ".join(q.split())
     surname = Func(
-        F("full_name"), Value(" "), Value(1), function="split_part", output_field=CharField()
+        F("_normalized_full_name"),
+        Value(" "),
+        Value(1),
+        function="split_part",
+        output_field=CharField(),
     )
     given_name = Func(
-        F("full_name"), Value(" "), Value(2), function="split_part", output_field=CharField()
+        F("_normalized_full_name"),
+        Value(" "),
+        Value(2),
+        function="split_part",
+        output_field=CharField(),
     )
     patronymic = Func(
-        F("full_name"), Value(" "), Value(3), function="split_part", output_field=CharField()
+        F("_normalized_full_name"),
+        Value(" "),
+        Value(3),
+        function="split_part",
+        output_field=CharField(),
     )
     qs = (
         Employee.objects.select_related("organization")
         .filter(organization_id=org, last_seen_import_id=latest.pk)
-        .filter(Q(full_name__icontains=q) | Q(personnel_number__icontains=q))
+        .annotate(_normalized_full_name=normalized_full_name_expression())
+        .filter(Q(_normalized_full_name__icontains=normalized_q) | Q(personnel_number__icontains=q))
         .annotate(_sr_surname=surname, _sr_given=given_name, _sr_patronymic=patronymic)
         .annotate(
             _sr_rank=Case(
                 When(personnel_number__iexact=q, then=Value(0)),
-                When(_sr_surname__iexact=q, then=Value(0)),
-                When(full_name__iexact=q, then=Value(0)),
-                When(_sr_surname__istartswith=q, then=Value(1)),
+                When(_sr_surname__iexact=normalized_q, then=Value(0)),
+                When(_normalized_full_name__iexact=normalized_q, then=Value(0)),
+                When(_sr_surname__istartswith=normalized_q, then=Value(1)),
                 When(personnel_number__istartswith=q, then=Value(1)),
-                When(full_name__istartswith=q, then=Value(1)),
-                When(_sr_given__iexact=q, then=Value(2)),
-                When(_sr_given__istartswith=q, then=Value(3)),
-                When(_sr_patronymic__iexact=q, then=Value(4)),
-                When(_sr_patronymic__istartswith=q, then=Value(5)),
+                When(_normalized_full_name__istartswith=normalized_q, then=Value(1)),
+                When(_sr_given__iexact=normalized_q, then=Value(2)),
+                When(_sr_given__istartswith=normalized_q, then=Value(3)),
+                When(_sr_patronymic__iexact=normalized_q, then=Value(4)),
+                When(_sr_patronymic__istartswith=normalized_q, then=Value(5)),
                 default=Value(6),
                 output_field=IntegerField(),
             )
@@ -108,7 +127,7 @@ def resolve_employees(obj, *, max_lines=100):
     already = set(present)
     if "request_id" in obj:
         request_id = obj["request_id"]
-        parent = Request.objects.get(pk=request_id)
+        parent = find_draft_request(request_id)
         if parent.organization_id != org:
             raise ValidationError("Организация заявки не совпадает с запросом")
         if "present_employee_ids" not in obj:

@@ -320,6 +320,22 @@ class HttpTests(TestCase):
             Client(enforce_csrf_checks=True).post(lookup, {"lines": lines[0]}).status_code, 403
         )
 
+    def test_bulk_lookup_uses_saved_members_when_picker_state_is_omitted(self):
+        employee = self.people[0]
+        draft = services.create_request(organization_id=employee.organization_id, actor=self.actor)
+        save_draft(
+            request_id=draft.pk,
+            actor=self.actor,
+            expected_version=draft.version,
+            members=[{"employee_id": employee.pk, "item_ids": []}],
+        )
+        response = self.client.post(
+            f"/workwear/requests/{draft.pk}/employees/lookup/",
+            {"lines": employee.personnel_number},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["rows"][0]["status"], "included")
+
     def test_workwear_html_history_paginates_and_protects_employee_context(self):
         org = self.people[0].organization
         finished = services.create_request(organization_id=org.pk, actor=self.actor)
@@ -381,6 +397,25 @@ class HttpTests(TestCase):
         self.assertEqual(result["status"], "ambiguous")
         self.assertEqual(result["candidate_count"], 2)
         self.assertEqual([item["id"] for item in result["candidates"]], sorted(employee_ids))
+
+    def test_employee_search_normalizes_yo_and_dash_like_bulk_lookup(self):
+        employee = self.people[0]
+        employee.full_name = "Ёжов Иван—Петрович"
+        employee.save(update_fields=["full_name"])
+        query = "Ежов Иван-Петрович"
+        search = self.client.get(
+            "/workwear/api/ui/employees/",
+            {"q": query, "organization_id": employee.organization_id},
+        )
+        self.assertEqual(search.status_code, 200)
+        self.assertEqual([row["id"] for row in search.json()["results"]], [employee.pk])
+        resolved = self.client.post(
+            "/workwear/api/ui/resolve/",
+            {"organization_id": employee.organization_id, "lines": [query]},
+            content_type="application/json",
+        )
+        self.assertEqual(resolved.status_code, 200)
+        self.assertEqual(resolved.json()["results"][0]["status"], "matched")
 
     def test_search_by_partial_current_personnel_number(self):
         url = "/workwear/api/ui/employees/"
@@ -1040,6 +1075,20 @@ class HttpTests(TestCase):
         valid = self.client.post(url, payload, content_type="application/json")
         self.assertEqual(valid.status_code, 200)
         self.assertEqual(valid.json()["results"][0]["status"], "matched")
+        closed = services.create_request(organization_id=org.pk, actor=self.actor)
+        save_draft(
+            request_id=closed.pk,
+            actor=self.actor,
+            expected_version=closed.version,
+            members=[{"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]}],
+            finish=True,
+        )
+        closed_lookup = self.client.post(
+            url,
+            payload | {"request_id": closed.pk},
+            content_type="application/json",
+        )
+        self.assertEqual(closed_lookup.status_code, 404)
         invalid_cases = (
             {"organization_id": 999999, "lines": ["TEST-00000"]},
             {"organization_id": org.pk, "lines": []},

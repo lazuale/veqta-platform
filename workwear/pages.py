@@ -235,8 +235,9 @@ def bulk_lookup(request, request_id):
         "organization_id": draft.organization_id,
         "request_id": draft.pk,
         "lines": [line.strip() for line in form.cleaned_data["lines"].splitlines() if line.strip()],
-        "present_employee_ids": form.cleaned_data["present_employee_ids"],
     }
+    if "present_employee_ids" in request.POST:
+        obj["present_employee_ids"] = form.cleaned_data["present_employee_ids"]
     try:
         result = resolve_employees(obj, max_lines=MAX_REQUEST_MEMBERS)
     except ValidationError as error:

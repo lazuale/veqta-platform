@@ -39,6 +39,17 @@ def normalize_number(value):
     return re.sub(r"^([А-ЯA-Z]{2})00(?=\d)", r"\1", code)
 
 
+def normalized_full_name_expression():
+    """Нормализовать ФИО в PostgreSQL так же, как normalize_name()."""
+    return Func(
+        F("full_name"),
+        Value(_SEARCH_TRANSLATION_FROM),
+        Value(_SEARCH_TRANSLATION_TO),
+        function="translate",
+        output_field=CharField(),
+    )
+
+
 def _lookup(line):
     """Разбираем полное ФИО, фамилию с инициалами или табельный номер."""
     text = str(line).strip()
@@ -112,15 +123,7 @@ def _candidate_rows(
         return []
     queryset = Employee.objects.order_by()
     if any(not item["is_number"] for item in lookups):
-        queryset = queryset.annotate(
-            _normalized_full_name=Func(
-                F("full_name"),
-                Value(_SEARCH_TRANSLATION_FROM),
-                Value(_SEARCH_TRANSLATION_TO),
-                function="translate",
-                output_field=CharField(),
-            )
-        )
+        queryset = queryset.annotate(_normalized_full_name=normalized_full_name_expression())
     queryset = queryset.filter(_candidate_condition(lookups))
     if organization_id is not None:
         queryset = queryset.filter(organization_id=organization_id)
