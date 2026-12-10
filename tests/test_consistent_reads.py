@@ -49,7 +49,20 @@ class RequestDetailSnapshotTests(TestCase):
         self.assertEqual(body["members"][0]["employee_id"], people[0].pk)
         self.assertEqual(body["members"][0]["full_name"], people[0].full_name)
         self.assertEqual(body["members"][0]["assignments"][0]["item_id"], item.pk)
-        compact = client.get(f"/workwear/api/requests/{request.pk}/", {"view": "composition"})
+        with CaptureQueriesContext(connection) as compact_captured:
+            compact = client.get(
+                f"/workwear/api/requests/{request.pk}/", {"view": "composition"}
+            )
+        composition_queries = [
+            query["sql"]
+            for query in compact_captured.captured_queries
+            if '"workwear_request"' in query["sql"]
+        ]
+        self.assertEqual(len(composition_queries), 1)
+        self.assertIn("workwear_requestemployee", composition_queries[0])
+        self.assertIn("workwear_requestassignment", composition_queries[0])
+        self.assertNotIn("created_by_id", composition_queries[0])
+        self.assertNotIn("snapshot_item_code", composition_queries[0])
         self.assertIn("no-store", compact.headers["Cache-Control"])
         self.assertEqual(
             compact.json(),

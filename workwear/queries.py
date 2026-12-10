@@ -189,6 +189,62 @@ def find_request(request_id, *, member_ids=None):
     return result
 
 
+
+def find_request_composition(request_id):
+    """Читаем только поля редактора в одном снимке версии и состава."""
+    rows = list(
+        Request.objects.filter(pk=request_id)
+        .values(
+            "version",
+            member_id=F("members__id"),
+            employee_id=F("members__employee_id"),
+            full_name=F("members__snapshot_full_name"),
+            personnel_number=F("members__snapshot_personnel_number"),
+            organization_name=F("members__snapshot_organization_name"),
+            position_name=F("members__snapshot_position_name"),
+            department_name=F("members__snapshot_department_name"),
+            item_id=F("members__assignments__item_id"),
+            item_name=F("members__assignments__snapshot_item_name"),
+            item_category=F("members__assignments__snapshot_item_category"),
+            item_validity_days=F("members__assignments__snapshot_validity_days"),
+        )
+        .order_by("members__id", "members__assignments__id")
+    )
+    if not rows:
+        raise Request.DoesNotExist
+
+    result = {"version": rows[0]["version"], "members": []}
+    members = {}
+    for row in rows:
+        member_id = row["member_id"]
+        if member_id is None:
+            continue
+        member = members.get(member_id)
+        if member is None:
+            member = {
+                "id": member_id,
+                "employee_id": row["employee_id"],
+                "full_name": row["full_name"],
+                "personnel_number": row["personnel_number"],
+                "snapshot_organization_name": row["organization_name"],
+                "position_name": row["position_name"],
+                "department_name": row["department_name"],
+                "assignments": [],
+            }
+            members[member_id] = member
+        if row["item_id"] is not None:
+            member["assignments"].append(
+                {
+                    "item_id": row["item_id"],
+                    "name": row["item_name"],
+                    "category": row["item_category"],
+                    "validity_days": row["item_validity_days"],
+                }
+            )
+    result["members"] = list(members.values())
+    return result
+
+
 def find_request_page(request_id, page_number, *, page_size, can_change):
     status, version = Request.objects.values_list("status", "version").get(pk=request_id)
     if status != RequestStatus.DRAFT or not can_change:

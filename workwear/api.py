@@ -6,7 +6,7 @@ from django.middleware.csrf import get_token
 from . import services
 from .composition import CompositionJSONEncoder, composition_state
 from .http import endpoint, payload, positive_int, require_permission, respond, version
-from .queries import find_request
+from .queries import find_request, find_request_composition
 
 
 def as_request(req):
@@ -47,12 +47,13 @@ def request_detail(request, request_id):
         )
         return respond({"deleted": True})
     require_permission(request, "view_request")
-    result = find_request(request_id)
     if request.GET.get("view") == "composition":
+        result = find_request_composition(request_id)
         return JsonResponse(
             {"version": result["version"], **composition_state(result["members"])},
             encoder=CompositionJSONEncoder,
         )
+    result = find_request(request_id)
     for field in ("created_at", "historical_date", "completed_at"):
         moment = result[field]
         result[field] = moment.isoformat() if moment else None
