@@ -6,9 +6,9 @@ from .limits import MAX_REQUEST_MEMBERS, MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS,
 from .api import endpoint, payload, positive_int, require_permission, respond, version
 from .eligibility import latest_import
 from .queries import find_employee_history, find_employees, find_events, find_requests, resolve_employees
-from .repeats import scan_repeats
-from .sync import save_draft
-from .models import Employee, Organization, Request, WorkwearItem
+from .models import Organization, WorkwearItem
+from .repeats import scan_request_repeats
+from .services import save_draft
 
 
 @endpoint("GET")
@@ -144,18 +144,8 @@ def repeat_scan(request, request_id):
     wanted = set(normalized)
     if len(wanted) != len(normalized):
         raise ValidationError("Дублирующиеся пары")
-    req = Request.objects.get(pk=request_id)
-    people = dict(Employee.objects.filter(pk__in={x[0] for x in wanted})
-                  .order_by().values_list("pk", "organization_id"))
-    if len(people) != len({x[0] for x in wanted}) or any(org != req.organization_id for org in people.values()):
-        raise ValidationError("Недопустимая организация сотрудника")
-
     reference_date = timezone.localdate()
-    warnings = scan_repeats(
-        pairs=wanted,
-        as_of_date=reference_date,
-        exclude_request_id=request_id,
-    )
+    warnings = scan_request_repeats(request_id, pairs=wanted, as_of_date=reference_date)
     return respond({"as_of_date": reference_date.isoformat(), "warnings": [
         {
             "employee_id": employee_id,

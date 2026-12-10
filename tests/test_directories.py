@@ -25,7 +25,7 @@ from workwear.models import (
     Employee, EmployeeImport, Organization, Request, RequestAssignment,
     RequestEmployee, WorkwearEvent, WorkwearItem,
 )
-from workwear.sync import save_draft
+from workwear.services import save_draft
 from .factories import make_employees, make_import, make_items, make_organization, make_user
 from .test_import import make_sources
 

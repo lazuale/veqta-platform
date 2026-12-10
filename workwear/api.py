@@ -6,9 +6,11 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, Request
 from django.db import IntegrityError
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 
 from . import services
+from .composition import CompositionJSONEncoder, composition_state
 from .queries import find_request
 
 from .limits import MAX_JSON_BYTES
@@ -25,6 +27,7 @@ def error(status, code, message):
 def endpoint(*methods):
     """Проверяем метод, сессию и CSRF. Ошибки целостности возвращаем без подробностей SQL."""
     def decorate(view):
+        @never_cache
         @csrf_protect
         @wraps(view)
         def wrapped(request, *args, **kwargs):
@@ -128,6 +131,11 @@ def request_detail(request, request_id):
         return respond({"deleted": True})
     require_permission(request, "view_request")
     result = find_request(request_id)
+    if request.GET.get("view") == "composition":
+        return JsonResponse(
+            {"version": result["version"], **composition_state(result["members"])},
+            encoder=CompositionJSONEncoder,
+        )
     for field in ("created_at", "historical_date", "completed_at"):
         moment = result[field]
         result[field] = moment.isoformat() if moment else None

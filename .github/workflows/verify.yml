@@ -97,7 +97,6 @@ jobs:
               "workwear/importers/acceptance.py",
               "workwear/importers/directories_1c.py",
               "workwear/services.py",
-              "workwear/sync.py",
               "workwear/ui_api.py",
           )
           missing = [

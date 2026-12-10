@@ -48,7 +48,7 @@ def check_runtime_permissions():
     items = make_items()
     req = services.create_request(organization_id=organization.pk, actor=actor)
     # Состав и завершение проходят через единый сервис синхронизации.
-    from workwear.sync import save_draft
+    from workwear.services import save_draft
     save_draft(request_id=req.pk, actor=actor, expected_version=req.version,
         members=[{"employee_id": people[0].pk, "item_ids": [items[0].pk]}], finish=True)
     assert Request.objects.get(pk=req.pk).status == "closed"

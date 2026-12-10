@@ -17,7 +17,7 @@ def check_race(actor, people, items):
     from django.contrib.auth import get_user_model
     from workwear import services
     from workwear.models import RequestAssignment, WorkwearEvent
-    from workwear.sync import save_draft
+    from workwear.services import save_draft
     from .factories import make_user
 
     person, item = people[0], items[0]
@@ -64,7 +64,7 @@ def check_parallel_load(organization_id, employee_ids, item_ids, users=8):
     from django.test.utils import CaptureQueriesContext
     from workwear import services
     from workwear.models import RequestAssignment, WorkwearEvent
-    from workwear.sync import save_draft
+    from workwear.services import save_draft
     from .factories import make_user
     actors = [make_user() for _ in range(users)]
     requests = [(user.pk, services.create_request(organization_id=organization_id, actor=user).pk) for user in actors]

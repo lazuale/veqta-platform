@@ -1,20 +1,23 @@
 """Изменения заявки и историю записываем одной транзакцией. При изменении состава блокируем импорт до строки заявки."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from .eligibility import latest_import, require_current
 from .ingest_lock import lock_for_membership
-
+from .limits import MAX_ITEMS_PER_MEMBER, MAX_REQUEST_MEMBERS, WRITE_BATCH_SIZE
 from .models import (
+    Employee,
     Organization,
     Request,
     RequestAssignment,
     RequestEmployee,
     RequestStatus,
     WorkwearEvent,
+    WorkwearItem,
 )
 from .validators import validate_text
 
@@ -30,6 +33,14 @@ class CompletionResult:
     excluded_members: int
     final_members: int
     final_assignments: int
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    request_id: int
+    version: int
+    changed: bool
+    completion: dict | None
 
 
 def _authorize(actor, permission):
@@ -122,6 +133,138 @@ def _complete_locked_draft(req, actor):
         excluded_members=len(excluded_people), final_members=final_members,
         final_assignments=final_assignments,
     )
+
+
+def _validate_draft_members(members):
+    if not isinstance(members, list) or len(members) > MAX_REQUEST_MEMBERS:
+        raise ValidationError("Некорректный состав заявки")
+    desired = {}
+    for entry in members:
+        if not isinstance(entry, dict) or set(entry) != {"employee_id", "item_ids"}:
+            raise ValidationError("Некорректная запись сотрудника")
+        employee_id, item_ids = entry["employee_id"], entry["item_ids"]
+        if type(employee_id) is not int or employee_id <= 0 or employee_id in desired:
+            raise ValidationError("Дубликат или неверный идентификатор сотрудника")
+        if not isinstance(item_ids, list) or len(item_ids) > MAX_ITEMS_PER_MEMBER or any(
+            type(item_id) is not int or item_id <= 0 for item_id in item_ids
+        ) or len(item_ids) != len(set(item_ids)):
+            raise ValidationError("Некорректный список позиций")
+        desired[employee_id] = set(item_ids)
+    return desired
+
+
+@transaction.atomic
+def save_draft(*, request_id, actor, expected_version, members, finish=False):
+    """Сохраняем состав, историю и завершение под одной блокировкой заявки."""
+    _authorize(actor, "change_request")
+    if type(finish) is not bool:
+        raise ValidationError("Некорректный признак завершения")
+    desired = _validate_draft_members(members)
+    request_record = _lock_request(
+        request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=True,
+    )
+    item_ids = {item_id for requested in desired.values() for item_id in requested}
+    items = dict(WorkwearItem.objects.filter(pk__in=item_ids).order_by().values_list("pk", "is_active"))
+    if set(items) != item_ids:
+        raise ValidationError("Неизвестная позиция спецодежды")
+
+    existing_members = RequestEmployee.objects.filter(request_id=request_id).prefetch_related("assignments")
+    members_by_employee = {member.employee_id: member for member in existing_members}
+    current_items = {
+        employee_id: {assignment.item_id: assignment.pk for assignment in member.assignments.all()}
+        for employee_id, member in members_by_employee.items()
+    }
+    new_employee_ids = sorted(desired.keys() - members_by_employee.keys())
+    removed_employee_ids = sorted(members_by_employee.keys() - desired.keys())
+    added_items = {
+        employee_id: requested - current_items.get(employee_id, {}).keys()
+        for employee_id, requested in desired.items()
+    }
+    removed_items = {
+        employee_id: assignments.keys() - desired.get(employee_id, set())
+        for employee_id, assignments in current_items.items()
+    }
+    # Неактивную позицию можно оставить в составе, пока она уже назначена.
+    if any(not items[item_id] for added in added_items.values() for item_id in added):
+        raise ValidationError("Нельзя назначить неактивную позицию")
+    employees = Employee.objects.select_related("organization").in_bulk(new_employee_ids)
+    if len(employees) != len(new_employee_ids):
+        raise ValidationError("Некоторые сотрудники отсутствуют в справочнике")
+    if employees:
+        latest = latest_import()
+        for employee_id in new_employee_ids:
+            require_current(employees[employee_id], organization_id=request_record.organization_id, latest=latest)
+
+    if removed_employee_ids:
+        RequestEmployee.objects.filter(
+            pk__in=[members_by_employee[employee_id].pk for employee_id in removed_employee_ids],
+        ).delete()
+    new_members = [
+        RequestEmployee(
+            request=request_record, employee=employees[employee_id], organization_id=request_record.organization_id,
+        )
+        for employee_id in desired
+        if employee_id in employees
+    ]
+    if new_members:
+        RequestEmployee.objects.bulk_create(new_members, batch_size=WRITE_BATCH_SIZE)
+        members_by_employee.update((member.employee_id, member) for member in new_members)
+    assignment_ids_to_remove = [
+        current_items[employee_id][item_id]
+        for employee_id, items_to_remove in removed_items.items()
+        if employee_id in desired
+        for item_id in items_to_remove
+    ]
+    if assignment_ids_to_remove:
+        RequestAssignment.objects.filter(pk__in=assignment_ids_to_remove).delete()
+    new_assignments = [
+        RequestAssignment(request_employee_id=members_by_employee[employee_id].pk, item_id=item_id)
+        for employee_id, items_to_add in added_items.items()
+        for item_id in sorted(items_to_add)
+    ]
+    if new_assignments:
+        RequestAssignment.objects.bulk_create(new_assignments, batch_size=WRITE_BATCH_SIZE)
+
+    changed = bool(removed_employee_ids or new_members or assignment_ids_to_remove or new_assignments)
+    if changed:
+        _bump_draft_version(request_record)
+        _audit(
+            request_id, actor, "draft_synced", members=len(desired),
+            assignments=sum(map(len, desired.values())),
+            changes={
+                "members_added": [
+                    {
+                        "employee_id": employee_id,
+                        "full_name": employees[employee_id].full_name,
+                        "personnel_number": employees[employee_id].personnel_number,
+                        "snapshot_organization_name": employees[employee_id].organization.name,
+                    }
+                    for employee_id in new_employee_ids
+                ],
+                "members_removed": [
+                    {
+                        "employee_id": employee_id,
+                        "full_name": members_by_employee[employee_id].snapshot_full_name,
+                        "personnel_number": members_by_employee[employee_id].snapshot_personnel_number,
+                        "snapshot_organization_name": members_by_employee[employee_id].snapshot_organization_name,
+                        "item_ids": sorted(current_items[employee_id]),
+                    }
+                    for employee_id in removed_employee_ids
+                ],
+                "assignments_added": [
+                    {"employee_id": employee_id, "item_id": item_id}
+                    for employee_id in sorted(added_items)
+                    for item_id in sorted(added_items[employee_id])
+                ],
+                "assignments_removed": [
+                    {"employee_id": employee_id, "item_id": item_id}
+                    for employee_id in sorted(removed_items)
+                    for item_id in sorted(removed_items[employee_id])
+                ],
+            },
+        )
+    completion = asdict(_complete_locked_draft(request_record, actor)) if finish else None
+    return SyncResult(request_id, request_record.version, changed, completion)
 
 
 @transaction.atomic

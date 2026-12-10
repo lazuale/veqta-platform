@@ -24,8 +24,9 @@ const recordPayload = () => [...members.values()].map(member => ({
 }));
 const signature = payload => JSON.stringify([...payload].sort((a, b) => a.employee_id - b.employee_id));
 let savedPayload = signature(recordPayload());
-const isDirty = () => editable && signature(recordPayload()) !== savedPayload;
+let dirty = false;
 const pairKey = (employee, item) => employee + ":" + item;
+const repeatsOnly = () => element("member-filter")?.value === "repeat";
 
 function restoreMembers(display) {
     const snapshots = display.snapshots.map(([item_id, name, category, validity_days]) => ({
@@ -37,12 +38,12 @@ function restoreMembers(display) {
 }
 
 async function refreshComposition() {
-    const response = await fetch(location.href);
-    if (!response.ok || response.redirected) throw new Error("Не удалось прочитать состав заявки.");
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    const fresh = doc.getElementById("request-state");
-    if (!fresh) throw new Error("Не удалось прочитать состав заявки.");
-    const display = JSON.parse(fresh.textContent);
+    let display;
+    try {
+        display = await json(root.dataset.requestApi + "?view=composition");
+    } catch {
+        throw new Error("Не удалось прочитать сохранённый состав.");
+    }
     if (display.version !== version) throw new Error("Появилась более новая версия заявки.");
     members = restoreMembers(display);
 }
@@ -85,6 +86,12 @@ async function json(url, { method = "GET", data, signal } = {}) {
 
 function hasRepeat(member) {
     return member.assignments.some(item => warnings.has(pairKey(member.employee_id, item.item_id)));
+}
+
+function incompleteRepeatFilter() {
+    return repeatsOnly() && [...members.values()].some(member =>
+        member.assignments.some(item => !checkedPairs.has(pairKey(member.employee_id, item.item_id)))
+    );
 }
 
 function updateWarnings() {
@@ -131,7 +138,7 @@ function renderSelection() {
         const control = element(id);
         if (control) control.disabled = !selected.size || busy || stale;
     }
-    const dirty = isDirty();
+    element("select-filtered").disabled = incompleteRepeatFilter();
     element("save-draft").disabled = busy || stale || !dirty;
     element("draft-status").textContent = stale ? "Загрузите актуальную версию заявки"
         : dirty ? "Есть несохранённые изменения" : "Состав сохранён";
@@ -164,7 +171,8 @@ function renderRows() {
     element("member-total").textContent = "Сотрудников: " + members.size;
     const empty = element("member-empty");
     empty.hidden = filtered.length !== 0;
-    empty.textContent = members.size ? "По заданным условиям сотрудники не найдены." : "В заявке пока нет сотрудников.";
+    empty.textContent = incompleteRepeatFilter() ? "Проверка ещё не охватила весь состав."
+        : members.size ? "По заданным условиям сотрудники не найдены." : "В заявке пока нет сотрудников.";
     element("member-previous").disabled = memberPage === 1;
     element("member-next").disabled = memberPage >= pages;
     element("member-page").textContent = "Страница " + memberPage + " из " + pages;
@@ -191,46 +199,74 @@ async function scan(pairs, signal) {
     return found;
 }
 
-function rememberWarnings(pairs, found) {
+function forgetWarnings(pairs) {
     for (const { employee_id, item_id } of pairs) {
         const key = pairKey(employee_id, item_id);
         warnings.delete(key);
-        checkedPairs.add(key);
+        checkedPairs.delete(key);
     }
+}
+
+function rememberWarnings(pairs, found) {
+    forgetWarnings(pairs);
+    for (const { employee_id, item_id } of pairs) checkedPairs.add(pairKey(employee_id, item_id));
     for (const warning of found) warnings.set(pairKey(warning.employee_id, warning.item_id), warning);
 }
 
-async function checkRepeats(people, { force = false } = {}) {
+function showRepeatCount(pairs) {
+    const count = pairs.filter(pair => warnings.has(pairKey(pair.employee_id, pair.item_id))).length;
+    element("repeat-status").textContent = pairs.length ? "Проверено назначений: " + pairs.length + ". Повторов: " + count + "."
+        : "Нет назначений для проверки.";
+}
+
+function cancelRepeatCheck() {
+    repeatCheck?.controller.abort();
+    repeatCheck = null;
+    repeatQueued = false;
+}
+
+async function checkRepeats({ force = false } = {}) {
     if (!root.dataset.repeatUrl) return;
+    const all = editable && (force || repeatsOnly());
     if (repeatCheck && !force) {
-        repeatQueued = true;
+        if (repeatCheck.force || (repeatCheck.all && all)) return;
+        if (!repeatCheck.all && !all) {
+            repeatQueued = true;
+            return;
+        }
+    }
+    cancelRepeatCheck();
+    const assignments = repeatPairs(all ? [...members.values()] : visibleMembers());
+    if (force) {
+        forgetWarnings(assignments);
+        if (repeatsOnly()) renderRows();
+        else updateWarnings();
+    }
+    const pairs = assignments.filter(pair => !checkedPairs.has(pairKey(pair.employee_id, pair.item_id)));
+    if (!pairs.length) {
+        showRepeatCount(assignments);
         return;
     }
-    const assignments = repeatPairs(people);
-    const pairs = assignments.filter(pair => force || !checkedPairs.has(pairKey(pair.employee_id, pair.item_id)));
-    if (!pairs.length) return;
-    repeatCheck?.abort();
     const controller = new AbortController();
-    repeatCheck = controller;
+    repeatCheck = { controller, all, force };
     const text = element("repeat-status");
     text.textContent = "Проверка повторов…";
     try {
         const found = await scan(pairs, controller.signal);
         if (controller.signal.aborted) return;
         rememberWarnings(pairs, found);
-        if (editable && element("member-filter").value === "repeat") renderRows();
+        if (repeatsOnly()) renderRows();
         else updateWarnings();
         if (currentEmployee && element("employee-detail").classList.contains("show")) renderEmployee(currentEmployee);
-        const count = assignments.filter(pair => warnings.has(pairKey(pair.employee_id, pair.item_id))).length;
-        text.textContent = "Проверено назначений: " + assignments.length + ". Повторов: " + count + ".";
+        showRepeatCount(assignments);
     } catch (error) {
         if (!controller.signal.aborted) text.textContent = "Проверка не выполнена. " + error.message;
     } finally {
-        if (repeatCheck === controller) {
+        if (repeatCheck?.controller === controller) {
             repeatCheck = null;
             if (repeatQueued) {
                 repeatQueued = false;
-                void checkRepeats(visibleMembers());
+                void checkRepeats();
             }
         }
     }
@@ -288,7 +324,7 @@ offcanvas.addEventListener("show.bs.offcanvas", event => {
         error.hidden = true;
         htmx.process(history);
     }
-    void checkRepeats([currentEmployee]);
+    void checkRepeats();
 });
 
 offcanvas.addEventListener("hide.bs.offcanvas", () => {
@@ -300,7 +336,14 @@ offcanvas.addEventListener("hide.bs.offcanvas", () => {
 function withPage(change) {
     change();
     renderRows();
-    if (element("member-filter").value !== "repeat") void checkRepeats(visibleMembers());
+    void checkRepeats();
+}
+
+function draftChanged() {
+    dirty = signature(recordPayload()) !== savedPayload;
+    cancelRepeatCheck();
+    renderRows();
+    void checkRepeats();
 }
 
 if (editable) {
@@ -326,6 +369,7 @@ if (editable) {
         else renderSelection();
     });
     element("select-filtered").addEventListener("click", () => {
+        if (incompleteRepeatFilter()) return;
         for (const member of filteredMembers()) selected.add(member.employee_id);
         renderSelection();
     });
@@ -336,14 +380,15 @@ if (editable) {
     });
     element("remove-people").addEventListener("click", () => {
         if (busy || stale) return;
+        forgetWarnings(repeatPairs([...selected].map(id => members.get(id))));
         for (const id of selected) members.delete(id);
         selected.clear();
-        renderRows();
+        draftChanged();
         bootstrap.Modal.getInstance(element("remove-modal")).hide();
         element("select-filtered").focus();
     });
     window.addEventListener("beforeunload", event => {
-        if (!isDirty() && !busy) return;
+        if (!dirty && !busy) return;
         event.preventDefault();
         event.returnValue = "";
     });
@@ -363,15 +408,13 @@ if (picker) connectPicker(picker, () => members, (people, origin) => {
     element("member-query").value = "";
     element("member-filter").value = "selected";
     memberPage = 1;
-    renderRows();
+    draftChanged();
     toast("Добавлено в черновик: " + people.length + ".");
     return true;
 }, report);
 
-element("check-repeats")?.addEventListener("click", () => {
-    void checkRepeats(editable ? [...members.values()] : visibleMembers(), { force: true });
-});
-void checkRepeats(visibleMembers());
+element("check-repeats")?.addEventListener("click", () => { void checkRepeats({ force: true }); });
+void checkRepeats();
 
 const assignmentModal = element("assignment-modal");
 if (assignmentModal) {
@@ -505,12 +548,13 @@ if (assignmentModal) {
         if (!review || busy || stale) return;
         const { adding, changes, found } = review;
         if (adding) rememberWarnings(changes, found);
+        else forgetWarnings(changes);
         for (const { employee_id, item_id } of changes) {
             const member = members.get(employee_id);
             if (adding) member.assignments.push({ item_id });
             else member.assignments = member.assignments.filter(item => item.item_id !== item_id);
         }
-        renderRows();
+        draftChanged();
         toast("Черновик изменён. Сохраните заявку.");
         bootstrap.Modal.getInstance(assignmentModal).hide();
     });
@@ -552,6 +596,7 @@ function save(origin, finish) {
     void write(origin, root.dataset.syncUrl, "POST", { members: payload, finish }, async result => {
         version = result.version;
         savedPayload = signature(payload);
+        dirty = false;
         if (finish) {
             busy = false;
             reloadWithMessage("Заявка завершена. Исключено без позиций: " + result.completion.excluded_members + ".");
@@ -564,8 +609,8 @@ function save(origin, finish) {
             toast("Заявка сохранена.");
         } catch (error) {
             stale = true;
-            const detail = error instanceof TypeError ? "" : " " + error.message;
-            report("Сохранение подтверждено. Обновите заявку." + detail, origin);
+            const detail = error instanceof TypeError ? "Не удалось прочитать сохранённый состав." : error.message;
+            report("Сохранение подтверждено. " + detail + " Обновите страницу заявки.", origin);
         }
     });
 }
@@ -600,7 +645,7 @@ element("reopen-form")?.addEventListener("submit", event => {
 element("delete-form")?.addEventListener("submit", event => {
     event.preventDefault();
     void write(event.currentTarget, root.dataset.requestApi, "DELETE", {}, () => {
-        savedPayload = signature(recordPayload());
+        dirty = false;
         busy = false;
         location.assign(element("registry-back").href);
     });

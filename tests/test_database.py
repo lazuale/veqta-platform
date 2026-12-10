@@ -7,7 +7,7 @@ from django.utils import timezone
 from workwear import services
 from workwear.models import Employee, EmployeeImport, Request, RequestAssignment, RequestEmployee, WorkwearEvent
 from workwear.repeats import scan_repeats
-from workwear.sync import save_draft
+from workwear.services import save_draft
 from .factories import make_user, make_import, make_employees, make_items, make_organization
 
 

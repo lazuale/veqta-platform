@@ -17,7 +17,7 @@ from workwear.employee_lookup import resolve_many
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
 from workwear.models import Employee, EmployeeImport, Request, WorkwearEvent
 from workwear.queries import query_organization_id
-from workwear.sync import save_draft
+from workwear.services import save_draft
 
 from .factories import (
     can_acquire_roster_lock, install_test_trigger,
@@ -280,9 +280,9 @@ class HttpTests(TestCase):
 
     def test_wrong_methods_and_json_rejected(self):
         self.assertEqual(self.client.post("/workwear/api/session/").status_code, 405)
-        for payload in ('{"organization_id":NaN}', '{"organization_id":"x","extra":1}', '[]'):
-            with self.subTest(payload=payload):
-                self.assertEqual(self.client.post("/workwear/api/requests/", payload, content_type="application/json").status_code, 400)
+        for body in ('{"organization_id":NaN}', '{"organization_id":"x","extra":1}', '[]'):
+            with self.subTest(payload=body):
+                self.assertEqual(self.client.post("/workwear/api/requests/", body, content_type="application/json").status_code, 400)
 
     def test_payload_budgets_return_json_errors_without_writes(self):
         organization = self.people[0].organization
@@ -670,7 +670,8 @@ class HttpTests(TestCase):
         for query in (
             {"q": "x" * 121}, {"status": "invalid"}, {"offset": "-1"},
             {"offset": "1000001"}, {"offset": "99999999999999"},
-            {"date_from": "2026-02-30"}, {"date_from": "2026-10-02", "date_to": "2026-10-01"},
+            {"date_from": "2026-02-30"}, {"date_from": "2026-1-02"},
+            {"date_from": "2026-10-02", "date_to": "2026-10-01"},
             {"organization_id": "nope"}, {"date_basis": "nope"},
         ):
             with self.subTest(query=query):

@@ -9,9 +9,9 @@ def latest_import():
 
 
 def require_current(employee, *, organization_id, latest=None):
+    """Вызывающий сервис удерживает блокировку импорта на время проверки."""
     # Сервис передаёт данные из своей транзакции.
     # Отсутствие выгрузки не требует повторного чтения БД.
-    """Вызывающий сервис удерживает блокировку импорта на время проверки."""
     if latest is None:
         raise ValidationError("Нет успешно принятой выгрузки сотрудников 1С")
     if employee.organization_id != organization_id:

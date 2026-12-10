@@ -1,13 +1,13 @@
 """Выборки Workwear для HTML и JSON."""
-from datetime import date
-
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Case, CharField, Count, DateField, F, Func, IntegerField, Q, Value, When
+from django.db.models import Case, CharField, Count, DateField, F, FilteredRelation, Func, IntegerField, Q, Subquery, Value, When
 from django.db.models.functions import TruncDate
 
 from .eligibility import latest_import
 from .employee_lookup import employee_data, resolve_many
+from .forms import RegistryFiltersForm, query_organization_id
 from .ingest_lock import lock_for_membership
 from .limits import MAX_REQUEST_MEMBERS
 from .models import Employee, Organization, Request, RequestEmployee, RequestStatus, WorkwearEvent
@@ -35,49 +35,20 @@ def query_num(params, key, *, default, maximum):
     return number
 
 
-def query_organization_id(value):
-    """Организацию определяем по ID, а не по названию."""
-    if not value or not value.isascii() or not value.isdecimal() or len(value) > 19:
-        raise ValidationError("Недопустимая организация")
-    number = int(value)
-    if number <= 0 or number > 9223372036854775807 or not Organization.objects.filter(pk=number).exists():
-        raise ValidationError("Недопустимая организация")
-    return number
-
-
 def find_requests(params, *, clamp_offset=False):
     """Поиск по сохранённым данным заявок не зависит от текущего справочника."""
-    org = query_text(params, "organization_id", limit=19)
-    status = query_text(params, "status", limit=12)
-    q = query_text(params, "q", limit=120)
-    if org:
-        org = query_organization_id(org)
-    if status and status not in RequestStatus.values:
-        raise ValidationError("Недопустимый статус")
+    form = RegistryFiltersForm(params)
+    if not form.is_valid():
+        raise next(iter(form.errors.as_data().values()))[0]
+    filters = form.cleaned_data
+    org, status, q = filters["organization_id"], filters["status"], filters["q"]
+    date_basis = filters["date_basis"] or "created"
+    sort_order = filters["sort"] or "newest"
+    since, until = filters["date_from"], filters["date_to"]
     offset = query_num(params, "offset", default=0, maximum=1_000_000)
     limit = query_num(params, "limit", default=30, maximum=100)
     if limit == 0:
         raise ValidationError("Лимит должен быть положительным")
-    date_basis = query_text(params, "date_basis", limit=16) or "created"
-    date_from = query_text(params, "date_from", limit=10)
-    date_to = query_text(params, "date_to", limit=10)
-    sort_order = query_text(params, "sort", limit=8) or "newest"
-    if date_basis not in ("created", "completed") or sort_order not in ("newest", "oldest"):
-        raise ValidationError("Недопустимые параметры сортировки или даты")
-
-    def parse_date(raw):
-        if not raw:
-            return None
-        try:
-            if len(raw) != 10 or raw[4] != "-" or raw[7] != "-":
-                raise ValueError
-            return date.fromisoformat(raw)
-        except ValueError:
-            raise ValidationError("Дата должна иметь формат YYYY-MM-DD")
-
-    since, until = parse_date(date_from), parse_date(date_to)
-    if since and until and since > until:
-        raise ValidationError("Начало периода позже окончания")
     qs = Request.objects.all()
     if date_basis == "created":
         if since:
@@ -139,75 +110,93 @@ def find_requests(params, *, clamp_offset=False):
         "count": count, "offset": offset, "requested_offset": requested_offset, "limit": limit, "results": requests,
         "filters": {
             "organization_id": org, "status": status, "q": q, "date_basis": date_basis,
-            "date_from": date_from, "date_to": date_to, "sort": sort_order,
+            "date_from": form.data["date_from"], "date_to": form.data["date_to"], "sort": sort_order,
         },
     }
 
 
-def find_request(request_id):
+def find_request(request_id, *, member_ids=None):
     # Один SQL-снимок не смешивает заголовок заявки и состав при параллельной записи.
+    requests = Request.objects.filter(pk=request_id)
+    relation = "members"
+    if member_ids is not None:
+        relation = "page_members"
+        requests = requests.annotate(page_members=FilteredRelation(
+            "members", condition=Q(members__pk__in=Subquery(member_ids)),
+        ))
+    header_fields = (
+        "id", "organization_id", "snapshot_organization_name", "status",
+        "version", "created_at", "historical_date", "completed_at", "created_by_id", "completed_by_id",
+    )
     rows = list(
-        Request.objects.filter(pk=request_id).values(
-            "id", "organization_id", "snapshot_organization_name", "status",
-            "version", "created_at", "historical_date", "completed_at", "created_by_id", "completed_by_id",
-            "members__id", "members__employee_id", "members__snapshot_full_name",
-            "members__snapshot_personnel_number", "members__snapshot_organization_name",
-            "members__organization_id", "members__snapshot_position_name",
-            "members__snapshot_department_name",
-            "members__assignments__id", "members__assignments__item_id",
-            "members__assignments__snapshot_item_code",
-            "members__assignments__snapshot_item_name",
-            "members__assignments__snapshot_item_category",
-            "members__assignments__snapshot_validity_days",
-        ).order_by("members__pk", "members__assignments__pk")
+        requests.values(
+            *header_fields,
+            member_id=F(f"{relation}__id"),
+            member_employee_id=F(f"{relation}__employee_id"),
+            member_organization_id=F(f"{relation}__organization_id"),
+            member_organization=F(f"{relation}__snapshot_organization_name"),
+            member_name=F(f"{relation}__snapshot_full_name"),
+            member_number=F(f"{relation}__snapshot_personnel_number"),
+            member_position=F(f"{relation}__snapshot_position_name"),
+            member_department=F(f"{relation}__snapshot_department_name"),
+            assignment_id=F(f"{relation}__assignments__id"),
+            item_id=F(f"{relation}__assignments__item_id"),
+            item_code=F(f"{relation}__assignments__snapshot_item_code"),
+            item_name=F(f"{relation}__assignments__snapshot_item_name"),
+            item_category=F(f"{relation}__assignments__snapshot_item_category"),
+            item_validity_days=F(f"{relation}__assignments__snapshot_validity_days"),
+        ).order_by("member_id", "assignment_id")
     )
     if not rows:
         raise Request.DoesNotExist
-    header = rows[0]
-    result = {
-        "id": header["id"],
-        "organization_id": header["organization_id"],
-        "snapshot_organization_name": header["snapshot_organization_name"],
-        "status": header["status"],
-        "version": header["version"],
-        "created_at": header["created_at"],
-        "historical_date": header["historical_date"],
-        "completed_at": header["completed_at"],
-        "created_by_id": header["created_by_id"],
-        "completed_by_id": header["completed_by_id"],
-        "members": [],
-    }
+    result = {field: rows[0][field] for field in header_fields}
     members = {}
     for row in rows:
-        member_id = row["members__id"]
+        member_id = row["member_id"]
         if member_id is None:
             continue
         member = members.get(member_id)
         if member is None:
             member = {
                 "id": member_id,
-                "employee_id": row["members__employee_id"],
-                "full_name": row["members__snapshot_full_name"],
-                "personnel_number": row["members__snapshot_personnel_number"],
-                "snapshot_organization_name": row["members__snapshot_organization_name"],
-                "organization_id": row["members__organization_id"],
-                "position_name": row["members__snapshot_position_name"],
-                "department_name": row["members__snapshot_department_name"],
+                "employee_id": row["member_employee_id"],
+                "full_name": row["member_name"],
+                "personnel_number": row["member_number"],
+                "snapshot_organization_name": row["member_organization"],
+                "organization_id": row["member_organization_id"],
+                "position_name": row["member_position"],
+                "department_name": row["member_department"],
                 "assignments": [],
             }
             members[member_id] = member
-        assignment_id = row["members__assignments__id"]
+        assignment_id = row["assignment_id"]
         if assignment_id is not None:
             member["assignments"].append({
                 "id": assignment_id,
-                "item_id": row["members__assignments__item_id"],
-                "code": row["members__assignments__snapshot_item_code"],
-                "name": row["members__assignments__snapshot_item_name"],
-                "category": row["members__assignments__snapshot_item_category"],
-                "validity_days": row["members__assignments__snapshot_validity_days"],
+                "item_id": row["item_id"],
+                "code": row["item_code"],
+                "name": row["item_name"],
+                "category": row["item_category"],
+                "validity_days": row["item_validity_days"],
             })
     result["members"] = list(members.values())
     return result
+
+
+def find_request_page(request_id, page_number, *, page_size, can_change):
+    status, version = Request.objects.values_list("status", "version").get(pk=request_id)
+    if status != RequestStatus.DRAFT or not can_change:
+        member_ids = RequestEmployee.objects.filter(request_id=request_id).order_by("pk").values("pk")
+        page = Paginator(member_ids, page_size).get_page(page_number)
+        # Нулевой срез Django исключает весь запрос. Оставляем соединение для пустой заявки.
+        selected_ids = page.object_list if page.paginator.count else member_ids[:page_size]
+        record = find_request(request_id, member_ids=selected_ids)
+        if record["version"] == version:
+            page.object_list = record["members"]
+            return record, page
+        # После смены версии считаем страницы по тому же снимку, что и состав.
+    record = find_request(request_id)
+    return record, Paginator(record["members"], page_size).get_page(page_number)
 
 
 @transaction.atomic

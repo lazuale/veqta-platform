@@ -1,9 +1,6 @@
 """Страницы Workwear используют те же выборки и операции, что и API."""
-from django import forms
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.core.paginator import Paginator
-from django.core.serializers.json import DjangoJSONEncoder
 from django.http import Http404, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -13,19 +10,12 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from django.views.decorators.vary import vary_on_headers
 
 from . import services
+from .composition import CompositionJSONEncoder, composition_state
 from .eligibility import latest_import
+from .forms import BulkLookupForm, CreateRequestForm
 from .limits import MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_REQUEST_MEMBERS
 from .models import Organization, Request, RequestStatus, WorkwearItem
-from .queries import find_employee_history, find_employees, find_events, find_request, find_requests, resolve_employees
-
-
-class CreateRequestForm(forms.Form):
-    organization_id = forms.ModelChoiceField(
-        label="Организация",
-        queryset=Organization.objects.filter(requests_enabled=True),
-        widget=forms.Select(attrs={"class": "form-select py-2 border-2"}),
-        empty_label="Выберите организацию",
-    )
+from .queries import find_employee_history, find_employees, find_events, find_request_page, find_requests, resolve_employees
 
 
 REGISTRY_FILTERS = ("q", "organization_id", "status", "date_basis", "date_from", "date_to", "sort", "offset", "limit")
@@ -107,43 +97,25 @@ def create(request):
     })
 
 
-class CompositionJSONEncoder(DjangoJSONEncoder):
-    """Записываем имена в UTF-8 и опускаем пробелы между элементами."""
-
-    def __init__(self, **options):
-        super().__init__(**(options | {"ensure_ascii": False, "separators": (",", ":")}))
-
-
-def composition_state(members):
-    """Передаём одинаковые снимки СИЗ один раз, сохраняя различия между выдачами."""
-    snapshots = {}
-    rows = []
-    for member in members:
-        choices = []
-        for assignment in member["assignments"]:
-            snapshot = (assignment["item_id"], assignment["name"], assignment["category"], assignment["validity_days"])
-            choices.append(snapshots.setdefault(snapshot, len(snapshots)))
-        rows.append(member | {"assignments": choices})
-    return {"members": rows, "snapshots": list(snapshots)}
-
-
 @login_required
 @permission_required("workwear.view_request", raise_exception=True)
 @require_safe
 @never_cache
 def detail(request, request_id):
+    can_change = request.user.has_perm("workwear.change_request")
     try:
-        record = find_request(request_id)
+        record, page = find_request_page(
+            request_id, request.GET.get("page"), page_size=MEMBERS_PER_PAGE, can_change=can_change,
+        )
     except Request.DoesNotExist as error:
         raise Http404 from error
     status = RequestStatus(record["status"])
-    editable = status == RequestStatus.DRAFT and request.user.has_perm("workwear.change_request")
+    editable = status == RequestStatus.DRAFT and can_change
     can_pick = editable and request.user.has_perm("workwear.view_employee")
     can_assign = can_pick and request.user.has_perm("workwear.view_workwearitem")
     catalog = list(
         WorkwearItem.objects.values("id", "name", "category", "validity_days", "is_active")
     ) if can_assign else []
-    page = Paginator(record["members"], MEMBERS_PER_PAGE).get_page(request.GET.get("page"))
     query = QueryDict(request.GET.get("registry", ""))
     state = {
         **composition_state(record["members"] if editable else page.object_list),
@@ -182,11 +154,6 @@ def employees(request, request_id):
     if page["has_more"]:
         page["next_url"] = reverse(url, args=[request_id], query={"q": context["q"], "limit": limit, "offset": offset + limit})
     return render(request, "workwear/employee_results.html", context | {"page": page})
-
-
-class BulkLookupForm(forms.Form):
-    lines = forms.CharField(max_length=MAX_REQUEST_MEMBERS * 256)
-    present_employee_ids = forms.JSONField(required=False)
 
 
 @login_required

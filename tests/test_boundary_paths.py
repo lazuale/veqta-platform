@@ -13,7 +13,7 @@ from workwear.eligibility import require_current
 from workwear.employee_lookup import _candidate_rows, _lookup, _matching_candidates, employee_data, resolve_many
 from workwear.models import Employee, WorkwearItem
 from workwear.repeats import scan_repeats
-from workwear.sync import save_draft
+from workwear.services import save_draft
 
 from .factories import make_employees, make_import, make_items, make_organization, make_user
 
@@ -413,7 +413,7 @@ class BoundaryPathsTests(TestCase):
         snapshot = make_import(employee_count=3)
         people = make_employees(snapshot, count=3, organization=self.organization)
         first_members = [{"employee_id": person.pk, "item_ids": []} for person in people[:2]]
-        with patch("workwear.sync.MAX_REQUEST_MEMBERS", 2):
+        with patch("workwear.services.MAX_REQUEST_MEMBERS", 2):
             first = save_draft(request_id=self.request.pk, actor=self.actor,
                                expected_version=1, members=first_members)
             additional = people[2]

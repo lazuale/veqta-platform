@@ -18,7 +18,7 @@ def seed_workwear(actor):
     from django.utils import timezone
     from workwear import services
     from workwear.models import Employee, Organization, WorkwearItem
-    from workwear.sync import save_draft
+    from workwear.services import save_draft
     from .factories import make_import, make_user
     WorkwearItem.objects.update(is_active=False)
     Organization.objects.update(requests_enabled=False)
@@ -118,8 +118,9 @@ def persisted(request_id):
 def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=None, *, server_options=None,
                    http_load=False, ui_baseline=None):
     from playwright.sync_api import expect, sync_playwright
+    from workwear import services
     from workwear.models import Request, WorkwearItem
-    from workwear.sync import save_draft
+    from workwear.services import save_draft
     from .acceptance import check_http_load, check_parallel_load
     from .factories import make_historical_request
     from django.utils import timezone
@@ -328,6 +329,35 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             assert scanned.value.ok
             expect(page.locator("#repeat-status")).to_contain_text("Проверено назначений:")
 
+            def close_previous_issue():
+                item_id = next(item for employee, item in persisted(request_id)["pairs"] if employee == next_employee)
+                previous = services.create_request(organization_id=data["organization"], actor=actor)
+                save_draft(
+                    request_id=previous.pk, actor=actor, expected_version=previous.version,
+                    members=[{"employee_id": next_employee, "item_ids": [item_id]}], finish=True,
+                )
+
+            database_call(close_previous_issue)
+            open_request(request_id)
+            expect(page.locator("#repeat-status")).to_contain_text("Проверено назначений:")
+            with page.expect_response(checks_next_page) as scanned:
+                with delayed_requests(page, pattern):
+                    page.locator("#member-filter").select_option("repeat")
+                    page.locator("#member-query").fill("RC-0040")
+                    expect(page.locator("#member-empty")).to_contain_text("Проверка ещё не охватила весь состав")
+                    expect(page.locator("#select-filtered")).to_be_disabled()
+            assert scanned.value.ok
+            expect(row(40)).to_be_visible()
+            expect(page.locator("#select-filtered")).to_be_enabled()
+            expect(row(40).locator("[data-member-repeat]")).to_be_visible()
+
+            page.route(pattern, lambda route: route.abort("connectionfailed"), times=1)
+            page.locator("#check-repeats").click()
+            expect(page.locator("#repeat-status")).to_contain_text("Проверка не выполнена")
+            expect(page.locator("#select-filtered")).to_be_disabled()
+            page.locator("#check-repeats").click()
+            expect(row(40).locator("[data-member-repeat]")).to_be_visible()
+
         def close_and_reopen():
             request_id = data["extra"]["completion"]
             open_request(request_id)
@@ -397,7 +427,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             assignment = open_assignment(0)
             preview(assignment, item_ids[3])
             apply(assignment)
-            reads = f"{base}/workwear/requests/{request_id}/"
+            reads = f"{base}/workwear/api/requests/{request_id}/?view=composition"
             page.route(reads, lambda route: route.abort("connectionfailed"), times=1)
             posted = []
             def record_write(request):
@@ -421,6 +451,32 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             reject_navigation = False
             page.reload()
             assert database_call(lambda: persisted(request_id))["pairs"] == sorted(new_pairs)
+
+            assignment = open_assignment(0)
+            preview(assignment, item_ids[3], remove=True)
+            apply(assignment)
+
+            def save_another_version(route):
+                def complete():
+                    just_saved = persisted(request_id)
+                    return save_draft(
+                        request_id=request_id, actor=actor, expected_version=just_saved["version"],
+                        members=[
+                            {"employee_id": data["people"][0], "item_ids": [item_ids[0]]},
+                            {"employee_id": data["people"][1], "item_ids": [item_ids[2]]},
+                        ],
+                        finish=True,
+                    )
+
+                database_call(complete)
+                route.continue_()
+
+            page.route(reads, save_another_version, times=1)
+            page.locator("#save-draft").click()
+            expect(page.get_by_role("alert").filter(has_text="Появилась более новая версия заявки")).to_be_visible()
+            expect(page.locator("#save-draft")).to_be_disabled()
+            assert database_call(lambda: persisted(request_id))["status"] == "closed"
+            assert posted == [endpoint, endpoint]
 
         def stale_version():
             request_id = data["extra"]["conflict"]

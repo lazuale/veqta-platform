@@ -11,7 +11,7 @@ from django.utils import timezone
 from workwear import services
 from workwear.repeats import scan_repeats
 from workwear.models import Employee, Request, RequestAssignment, RequestEmployee, WorkwearEvent
-from workwear.sync import save_draft
+from workwear.services import save_draft
 from .factories import (
     can_acquire_roster_lock, install_test_trigger,
     make_user, make_import, make_employees, make_items, make_organization,

@@ -9,7 +9,7 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from .limits import MAX_REPEAT_PAIRS
-from .models import RequestAssignment, RequestStatus, WorkwearItem
+from .models import Employee, Request, RequestAssignment, RequestStatus, WorkwearItem
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,16 @@ class RepeatWarning:
     elapsed_days: int
     validity_days: int
     remaining_days: int
+
+
+def scan_request_repeats(request_id, *, pairs, as_of_date):
+    """Проверяем назначения сотрудников организации заявки."""
+    organization_id = Request.objects.values_list("organization_id", flat=True).get(pk=request_id)
+    employee_ids = {employee_id for employee_id, _ in pairs}
+    count = Employee.objects.filter(pk__in=employee_ids, organization_id=organization_id).count()
+    if count != len(employee_ids):
+        raise ValidationError("Недопустимая организация сотрудника")
+    return scan_repeats(pairs=pairs, as_of_date=as_of_date, exclude_request_id=request_id)
 
 
 def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
