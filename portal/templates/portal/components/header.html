@@ -5,7 +5,7 @@
         </a>
         <div class="d-flex align-items-center gap-2 ms-auto">
             <div class="dropdown">
-                <button class="btn btn-light py-2 border-2 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                <button class="btn btn-light dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                     <span class="d-none d-sm-inline">{% if platform_current_app %}{{ platform_current_app.label }}{% else %}Приложения{% endif %}</span>
                     <span class="d-sm-none">Приложения</span>
                 </button>
@@ -18,7 +18,7 @@
             </div>
             {% if user.is_authenticated %}
             <div class="dropdown">
-                <button class="btn btn-light py-2 border-2 dropdown-toggle d-flex align-items-center gap-2" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Меню пользователя {{ user.username }}">
+                <button class="btn btn-light dropdown-toggle d-flex align-items-center gap-2" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Меню пользователя {{ user.username }}">
                     <span class="avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
                     <span class="d-none d-sm-inline">{{ user.username }}</span>
                 </button>
