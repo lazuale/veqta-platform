@@ -15,7 +15,6 @@ VEQTA — проект Django с отдельной базой PostgreSQL для
 | `workwear/api.py`, `workwear/ui_api.py` | HTTP-контракт, сериализация, параметры и ошибки |
 | `workwear/importers/directories_1c.py`, `workwear/importers/acceptance.py` | Разбор CSV и транзакционная публикация справочника |
 | `workwear/management/commands/` | Импорт кадрового справочника и загрузка каталога |
-| `scripts/import_historical_workwear.py`, `docs/historical-import.md` | Одноразовая загрузка утверждённого исторического источника |
 | `workwear/migrations/0001_initial.py` | Схема, составные FK и триггеры |
 | `workwear/migrations/0002_database_acl.py` – `0006_employee_delete_protection.py` | История настройки ACL, защиты журналов и справочника, русские сообщения PostgreSQL |
 | `workwear/migrations/0007_historical_requests.py` | Отдельный неизменяемый статус исторических заявок и исходная дата |
