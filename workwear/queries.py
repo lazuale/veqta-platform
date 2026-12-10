@@ -21,32 +21,11 @@ from django.db.models.functions import TruncDate
 
 from .eligibility import latest_import
 from .employee_lookup import employee_data, resolve_many
-from .forms import RegistryFiltersForm, query_organization_id
+from .filters import RegistryFiltersForm, query_num, query_organization_id, query_text
 from .ingest_lock import lock_for_membership
 from .limits import MAX_REQUEST_MEMBERS
 from .models import Employee, Organization, Request, RequestEmployee, RequestStatus, WorkwearEvent
 from .validators import validate_text
-
-
-def query_text(params, key, *, limit=120):
-    value = params.get(key, "").strip()
-    if len(value) > limit:
-        raise ValidationError(f"Слишком длинный параметр {key}")
-    validate_text(value)
-    return value
-
-
-def query_num(params, key, *, default, maximum):
-    raw = params.get(key, str(default))
-    if not raw.isascii() or not raw.isdigit():
-        raise ValidationError(f"Некорректный параметр {key}")
-    digits = raw.lstrip("0") or "0"
-    if len(digits) > len(str(maximum)):
-        raise ValidationError(f"Параметр {key} вне допустимого диапазона")
-    number = int(digits)
-    if number > maximum:
-        raise ValidationError(f"Параметр {key} вне допустимого диапазона")
-    return number
 
 
 def find_requests(params, *, clamp_offset=False):

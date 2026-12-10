@@ -56,6 +56,24 @@ class ApplicationSourcePolicyTests(SimpleTestCase):
         self.assertNotIn((1, "api"), relative_imports(ui_api_source))
         self.assertNotIn((1, "ui_api"), relative_imports(http_source))
 
+    def test_workwear_query_layer_uses_shared_filters_not_post_forms(self):
+        root = Path(__file__).resolve().parents[1]
+        queries = ast.parse((root / "workwear/queries.py").read_text(encoding="utf-8"))
+        forms = ast.parse((root / "workwear/forms.py").read_text(encoding="utf-8"))
+        filters = ast.parse((root / "workwear/filters.py").read_text(encoding="utf-8"))
+        query_imports = {
+            (node.level, node.module)
+            for node in ast.walk(queries)
+            if isinstance(node, ast.ImportFrom)
+        }
+        form_classes = {node.name for node in forms.body if isinstance(node, ast.ClassDef)}
+        filter_classes = {node.name for node in filters.body if isinstance(node, ast.ClassDef)}
+
+        self.assertIn((1, "filters"), query_imports)
+        self.assertNotIn((1, "forms"), query_imports)
+        self.assertEqual(form_classes, {"CreateRequestForm", "BulkLookupForm"})
+        self.assertEqual(filter_classes, {"RegistryFiltersForm"})
+
 
 class SvgSourcePolicyTests(SimpleTestCase):
     """Разрешаем только простой SVG в каталогах статических ресурсов."""
