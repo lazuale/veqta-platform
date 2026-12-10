@@ -260,10 +260,12 @@ def check_workwear(
     artifacts.mkdir(parents=True, exist_ok=True)
     item_ids = [item["id"] for item in data["items"]]
     active_ids = list(WorkwearItem.objects.filter(is_active=True).values_list("pk", flat=True)[:30])
-    concurrency = check_parallel_load(data["organization"], data["people"][:100], active_ids)
-    (artifacts / "concurrent-service-results.json").write_text(
-        json.dumps(concurrency, ensure_ascii=False, indent=2)
-    )
+    # Нагрузочная проверка относится к сервису и PostgreSQL, а не к браузеру.
+    if engine == "chromium":
+        concurrency = check_parallel_load(data["organization"], data["people"][:100], active_ids)
+        (artifacts / "concurrent-service-results.json").write_text(
+            json.dumps(concurrency, ensure_ascii=False, indent=2)
+        )
     results, failures, expected_http, errors = [], [], [], []
     with live_server(**(server_options or {})) as server, sync_playwright() as playwright:
         base = server.url

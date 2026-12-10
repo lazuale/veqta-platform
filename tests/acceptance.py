@@ -748,7 +748,9 @@ def main():
     call_command("migrate", interactive=False, verbosity=0)
     actor, snapshot = make_user(), make_import()
     people, items = make_employees(snapshot), make_items()
-    check_race(actor, people, items)
+    # Проверка сервисной гонки не зависит от браузерного движка.
+    if not args.browser or args.engine == "chromium":
+        check_race(actor, people, items)
     if args.browser:
         check_browser(
             actor,
