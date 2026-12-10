@@ -546,13 +546,13 @@ def check_registry(page, base, actor, organization_id, organization_name):
     return invalid.value.status, invalid.value.url
 
 
-def check_browser(actor, people, executable, engine="chromium", server_options=None):
+def check_browser(actor, people, executable, engine, server):
     from playwright.sync_api import expect, sync_playwright
 
     password = secrets.token_urlsafe(32)
     actor.set_password(password)
     actor.save(update_fields=["password"])
-    with live_server(**(server_options or {})) as server, sync_playwright() as playwright:
+    with sync_playwright() as playwright:
         base = server.url
         options = {"headless": True}
         if executable:
@@ -752,26 +752,23 @@ def main():
     if not args.browser or args.engine == "chromium":
         check_race(actor, people, items)
     if args.browser:
-        check_browser(
-            actor,
-            people,
-            args.browser_executable,
-            args.engine,
-            server_options | {"artifacts": Path(args.artifacts) / "servers/basic"},
-        )
         from .browser_workwear import check_workwear
 
-        check_workwear(
-            actor,
-            args.browser_executable,
-            Path(args.artifacts),
-            args.engine,
-            args.axe_script,
-            server_options=server_options
-            | {"artifacts": Path(args.artifacts) / "servers/workwear"},
-            http_load=args.http_load,
-            ui_baseline=args.ui_baseline,
-        )
+        with live_server(
+            **(server_options | {"artifacts": Path(args.artifacts) / "servers/application"})
+        ) as server:
+            check_browser(actor, people, args.browser_executable, args.engine, server)
+            check_workwear(
+                actor,
+                args.browser_executable,
+                Path(args.artifacts),
+                args.engine,
+                args.axe_script,
+                server=server,
+                server_options=server_options,
+                http_load=args.http_load,
+                ui_baseline=args.ui_baseline,
+            )
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
-from .browser_support import database_call, delayed_requests, live_server, sign_in
+from .browser_support import database_call, delayed_requests, sign_in
 from .browser_ui import axe_report, bootstrap_transition, check_ui
 
 VIEWPORTS = [
@@ -241,6 +241,7 @@ def check_workwear(
     engine="chromium",
     axe_script=None,
     *,
+    server,
     server_options=None,
     http_load=False,
     ui_baseline=None,
@@ -267,7 +268,7 @@ def check_workwear(
             json.dumps(concurrency, ensure_ascii=False, indent=2)
         )
     results, failures, expected_http, errors = [], [], [], []
-    with live_server(**(server_options or {})) as server, sync_playwright() as playwright:
+    with sync_playwright() as playwright:
         base = server.url
         race = None
         if http_load:
