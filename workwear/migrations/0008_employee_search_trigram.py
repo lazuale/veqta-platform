@@ -65,8 +65,8 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="employee",
             index=models.Index(
-                fields=["organization", "normalized_personnel_number"],
-                name="ww_emp_org_number_idx",
+                fields=["normalized_personnel_number"],
+                name="ww_emp_number_exact_idx",
             ),
         ),
         migrations.AddIndex(

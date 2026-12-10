@@ -251,8 +251,14 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     previous_relations = {row[0]: row for row in before["таблицы, последовательности, индексы"]}
     current_relations = {row[0]: row for row in after["таблицы, последовательности, индексы"]}
     added_relations = current_relations.keys() - previous_relations.keys()
-    assert added_relations == {"ww_emp_name_trgm_idx", "ww_emp_number_trgm_idx"}, (
-        f"Неожиданно изменился состав индексов: {added_relations}"
+    removed_relations = previous_relations.keys() - current_relations.keys()
+    assert added_relations == {
+        "ww_emp_name_trgm_idx",
+        "ww_emp_number_trgm_idx",
+        "ww_emp_number_exact_idx",
+    }, f"Неожиданно изменился состав индексов: {added_relations}"
+    assert removed_relations == {"ww_emp_org_number_idx"}, (
+        f"Неожиданно удалены индексы: {removed_relations}"
     )
     acl_relations = {
         "django_migrations",
@@ -264,14 +270,13 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
         # Миграция 0002 также ограничивает журнал событий и права последовательностей.
         acl_relations.add("workwear_workwearevent")
     for name, previous in previous_relations.items():
+        if name in removed_relations:
+            continue
         current = current_relations[name]
         if name in acl_relations or (contour == "dev" and previous[1] == "S"):
             assert previous[:3] == current[:3] and previous[4:] == current[4:], (
                 f"Неожиданно изменились метаданные public.{name}, кроме ACL"
             )
-        elif name == "ww_emp_org_number_idx":
-            assert previous[:4] == current[:4]
-            assert "USING btree (organization_id, normalized_personnel_number)" in current[4]
         else:
             assert current == previous, f"Неожиданно изменились метаданные public.{name}"
 

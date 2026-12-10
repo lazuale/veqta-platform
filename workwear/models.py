@@ -139,8 +139,8 @@ class Employee(models.Model):
                 name="ww_emp_org_name_idx",
             ),
             models.Index(
-                fields=["organization", "normalized_personnel_number"],
-                name="ww_emp_org_number_idx",
+                fields=["normalized_personnel_number"],
+                name="ww_emp_number_exact_idx",
             ),
             GinIndex(
                 fields=["normalized_full_name"],

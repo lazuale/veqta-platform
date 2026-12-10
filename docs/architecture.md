@@ -28,7 +28,7 @@ VEQTA — проект Django с отдельной базой PostgreSQL для
 | `workwear/migrations/0001_initial.py` | Схема, составные FK и триггеры |
 | `workwear/migrations/0002_database_acl.py` – `0006_employee_delete_protection.py` | История настройки ACL, защиты журналов и справочника, русские сообщения PostgreSQL |
 | `workwear/migrations/0007_historical_requests.py` | Отдельный неизменяемый статус исторических заявок и исходная дата |
-| `workwear/migrations/0008_employee_search_trigram.py` | Нормализованные поисковые поля, закрытая схема расширений и GIN-индексы кадрового справочника |
+| `workwear/migrations/0008_employee_search_trigram.py` | Нормализованные поисковые поля, закрытая схема расширений, B-tree точного и GIN-поиска по подстроке |
 | `workwear/database_access.py` | Перечень обязательных объектов и защит Workwear |
 
 
