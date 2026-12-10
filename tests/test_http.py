@@ -1,5 +1,6 @@
 """Проверяем вход, права, CSRF и HTTP API."""
 import json
+import re
 from datetime import datetime, timedelta, timezone as datetime_timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -163,6 +164,23 @@ class HttpTests(TestCase):
         self.assertContains(self.client.get(path), original_name)
         self.assertNotContains(self.client.get(path), "Вернуть в работу")
         self.assertEqual(self.client.get(path + "events/").status_code, 403)
+
+    def test_composition_state_embeds_utf8_and_preserves_html_escaping(self):
+        person = self.people[0]
+        person.full_name = "Сотрудник <бригада> & хозяйство"
+        person.save(update_fields=["full_name"])
+        draft = services.create_request(organization_id=person.organization_id, actor=self.actor)
+        save_draft(request_id=draft.pk, actor=self.actor, expected_version=draft.version,
+                   members=[{"employee_id": person.pk, "item_ids": []}])
+
+        response = self.client.get(f"/workwear/requests/{draft.pk}/")
+        self.assertEqual(response.status_code, 200)
+        embedded = re.search(rb'<script id="request-state" type="application/json">(.*?)</script>', response.content, re.S)
+        self.assertIsNotNone(embedded)
+        serialized = embedded[1]
+        self.assertIn("Сотрудник".encode(), serialized)
+        self.assertNotRegex(serialized, rb"[<>&]")
+        self.assertEqual(json.loads(serialized)["members"][0]["full_name"], person.full_name)
 
     def test_workwear_registry_normalizes_page_after_last_result_disappears(self):
         org = self.people[0].organization_id

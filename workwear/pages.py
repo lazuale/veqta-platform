@@ -3,9 +3,11 @@ from django import forms
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.paginator import Paginator
+from django.core.serializers.json import DjangoJSONEncoder
 from django.http import Http404, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.html import json_script
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from django.views.decorators.vary import vary_on_headers
@@ -105,6 +107,13 @@ def create(request):
     })
 
 
+class CompositionJSONEncoder(DjangoJSONEncoder):
+    """Записываем имена в UTF-8 и опускаем пробелы между элементами."""
+
+    def __init__(self, **options):
+        super().__init__(**(options | {"ensure_ascii": False, "separators": (",", ":")}))
+
+
 def composition_state(members):
     """Передаём одинаковые снимки СИЗ один раз, сохраняя различия между выдачами."""
     snapshots = {}
@@ -136,18 +145,19 @@ def detail(request, request_id):
     ) if can_assign else []
     page = Paginator(record["members"], MEMBERS_PER_PAGE).get_page(request.GET.get("page"))
     query = QueryDict(request.GET.get("registry", ""))
+    state = {
+        **composition_state(record["members"] if editable else page.object_list),
+        "version": record["version"], "catalog": catalog,
+        "limit_members": MAX_REQUEST_MEMBERS, "limit_assignments": MAX_ITEMS_PER_MEMBER,
+        "limit_repeat_pairs": MAX_REPEAT_PAIRS, "page_size": MEMBERS_PER_PAGE,
+    }
     context = {
         "record": record, "status_label": status.label,
         "editable": editable, "can_pick": can_pick, "can_assign": can_assign,
         "can_check_repeats": status != RequestStatus.HISTORICAL and request.user.has_perm("workwear.view_employee"),
         "catalog": catalog, "active_catalog": any(item["is_active"] for item in catalog),
         "page": page, "registry_url": registry_link(query), "registry_query": query.urlencode(),
-        "state": {
-            **composition_state(record["members"] if editable else page.object_list),
-            "version": record["version"], "catalog": catalog,
-            "limit_members": MAX_REQUEST_MEMBERS, "limit_assignments": MAX_ITEMS_PER_MEMBER,
-            "limit_repeat_pairs": MAX_REPEAT_PAIRS, "page_size": MEMBERS_PER_PAGE,
-        },
+        "state_script": json_script(state, "request-state", encoder=CompositionJSONEncoder),
         "latest_import": latest_import() if can_pick else None,
     }
     return render(request, "workwear/detail.html", context)

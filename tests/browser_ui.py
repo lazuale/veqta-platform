@@ -47,10 +47,14 @@ def check_focus(page, trigger, target, component):
     expect(page.locator(f".{component}-backdrop")).to_have_count(1)
     if component == "modal":
         assert page.locator("body").evaluate('body => body.classList.contains("modal-open")')
-    page.keyboard.press("Tab")
-    assert overlay.evaluate("el => el.contains(document.activeElement)")
-    page.keyboard.press("Shift+Tab")
-    assert overlay.evaluate("el => el.contains(document.activeElement)")
+    controls = overlay.locator(
+        ":is(a[href],button,input,select,textarea,[tabindex='0']):not(:disabled):not([tabindex='-1']):visible"
+    )
+    for origin, key, destination in ((controls.last, "Tab", controls.first),
+                                     (controls.first, "Shift+Tab", controls.last)):
+        origin.focus()
+        page.keyboard.press(key)
+        expect(destination).to_be_focused()
     bootstrap_transition(overlay, f"hidden.{target_type}", lambda: page.keyboard.press("Escape"))
     expect(page.locator(f".{component}-backdrop")).to_have_count(0)
     expect(trigger).to_be_focused()
@@ -93,6 +97,13 @@ def check_touch_controls(browser, server, data, destination):
         page.get_by_role("tab", name="По списку").tap()
         check("bulk_input", "#bulk-lines", input_control=True)
         assert page.locator("#employee-picker .modal-body").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        page.get_by_role("tab", name="Поиск").tap()
+        page.locator("#directory-q").fill("RC-0300")
+        page.get_by_role("button", name="Найти").tap()
+        candidate = page.locator("#directory-results [data-candidate]")
+        expect(candidate).to_be_enabled()
+        candidate.tap()
+        expect(page.locator("#picker-selection")).to_have_text("Выбрано: 1")
         page.screenshot(path=destination / "touch-picker.png", animations="disabled")
     finally:
         (destination / "touch.json").write_text(json.dumps(measured, ensure_ascii=False, indent=2))
@@ -154,7 +165,7 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
         geometry[key] = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         assert geometry[key] <= 1, {key: geometry[key]}
         page.screenshot(path=target / f"{key}.png", animations="disabled")
-        if axe_script and width in (1440, 390):
+        if axe_script and width in (1440, 390, 320):
             audits[key] = axe_report(page, axe_script)
 
     try:
@@ -184,6 +195,25 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
             expect(svg).to_have_attribute("aria-hidden", "true")
             expect(svg).to_have_attribute("stroke-width", "2")
             capture("registry")
+            if width in (1440, 390):
+                submit = page.locator("#workwear-registry button[type=submit]")
+                page.locator("#registry-q").fill("999999999")
+                submit.press("Enter")
+                expect(page.locator("#registry-results").get_by_role("status")).to_have_text("Найдено: 0")
+                capture("registry-empty")
+                page.locator("#registry-date-from").fill("2026-03-01")
+                page.locator("#registry-date-to").fill("2026-02-01")
+                submit.press("Enter")
+                expect(page.locator("#registry-results").get_by_role("alert")).to_have_text("Начало периода позже окончания")
+                capture("registry-invalid")
+                page.get_by_role("link", name="Новая заявка").click()
+                expect(page.get_by_role("heading", name="Новая заявка")).to_be_visible()
+                capture("new-request")
+                page.get_by_role("button", name="Создать заявку").press("Enter")
+                organization = page.get_by_label("Организация", exact=True)
+                expect(organization).to_be_focused()
+                assert organization.evaluate("el => el.validity.valueMissing")
+                capture("new-request-validation")
             page.goto(base + f"/workwear/requests/{data['request']}/")
             expect(page.locator("#member-rows th[scope=row]")).to_have_count(40)
             capture("composition")
@@ -195,6 +225,8 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
 
             modal = page.locator("#employee-picker")
             bootstrap_transition(modal, "shown.bs.modal", button.click)
+            if width == 1440:
+                capture("picker-initial")
             modal.locator("#directory-q").fill("RC-0001")
             start = perf_counter()
             with page.expect_response(lambda response: "/employees/?" in response.url) as found:
@@ -206,6 +238,8 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
             bootstrap_transition(modal, "hidden.bs.modal", lambda: modal.get_by_role("button", name="Отмена").click())
             drawer = page.locator("#employee-detail")
             bootstrap_transition(drawer, "shown.bs.offcanvas", employee.click)
+            if width == 1440:
+                capture("employee-detail")
             page.locator("#load-employee-history").click()
             expect(page.locator("#employee-history")).to_contain_text(f"Заявка № {data['previous_request']}")
             capture("employee-history")

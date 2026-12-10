@@ -8,9 +8,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from .browser_support import database_call, delayed_requests, live_server, sign_in
-from .browser_ui import check_ui, bootstrap_transition
+from .browser_ui import axe_report, check_ui, bootstrap_transition
 
-VIEWPORTS = [(1920, 1080), (1440, 900), (1366, 768), (1024, 768), (768, 1024), (390, 844)]
+VIEWPORTS = [(1920, 1080), (1440, 900), (1366, 768), (1024, 768), (768, 1024), (390, 844), (320, 800)]
 
 
 def seed_workwear(actor):
@@ -168,6 +168,15 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
         def row(index):
             return page.locator(f'tr[data-member-id="{data["people"][index]}"]')
 
+        audits = {}
+
+        def audit_state(name):
+            if not axe_script:
+                return
+            result = axe_report(page, axe_script)
+            audits[name] = result
+            assert not result["violations"], (name, [item["id"] for item in result["violations"]])
+
         def compare_database(request_id, expected):
             stored = database_call(lambda: persisted(request_id))
             snapshot = page.request.get(f"{base}/workwear/api/requests/{request_id}/").json()["request"]
@@ -222,6 +231,8 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
         def lookup():
             request_id = data["extra"]["lookup"]
             open_request(request_id)
+            expect(page.locator("#member-empty")).to_be_visible()
+            expect(page.get_by_role("region", name="Сотрудники в заявке")).to_have_count(0)
             original = database_call(lambda: persisted(request_id))
             modal = picker()
             text = "\n".join(("RC-0000", "RC-0000", "Совпадающий Тестовый Сотрудник", "RC-OLD", "RC-OTHER", "RC-9999"))
@@ -229,6 +240,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             for label in ("Повтор в списке", "Найдено несколько сотрудников", "Нет в актуальной выгрузке",
                           "Другая организация", "Сотрудник не найден", "Показано 10 из 11"):
                 expect(modal.locator("#bulk-results")).to_contain_text(label)
+            audit_state("bulk-results")
             choices = modal.get_by_role("radio")
             expect(choices).to_have_count(10)
             selected_id = int(choices.last.get_attribute("data-candidate"))
@@ -238,6 +250,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             modal.locator("#apply-people").click()
             expect(modal).to_be_hidden()
             expect(page.locator("#member-total")).to_have_text("Сотрудников: 2")
+            expect(page.get_by_role("region", name="Сотрудники в заявке")).to_be_visible()
 
             modal = picker()
             modal.get_by_role("tab", name="Поиск", exact=True).click()
@@ -280,6 +293,8 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             page.locator("#member-filter").select_option("")
             row(0).get_by_role("checkbox").check()
             page.locator("#open-removal").click()
+            expect(page.locator("#remove-modal")).to_be_visible()
+            audit_state("remove-employees")
             page.locator("#remove-people").click()
             expect(page.locator("#member-total")).to_have_text("Сотрудников: 3")
             modal = picker()
@@ -293,6 +308,26 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             assert database_call(lambda: persisted(request_id)) == stored
             page.reload()
 
+        def repeat_checks_follow_page():
+            request_id = data["request"]
+            pattern = f"**/ui/requests/{request_id}/repeat-scan/"
+            next_employee = data["people"][40]
+
+            def checks_next_page(response):
+                return (response.url.endswith(f"/ui/requests/{request_id}/repeat-scan/")
+                        and any(pair["employee_id"] == next_employee
+                                for pair in response.request.post_data_json["pairs"]))
+
+            with page.expect_response(checks_next_page) as scanned:
+                with delayed_requests(page, pattern) as pending:
+                    open_request(request_id)
+                    expect(page.locator("#repeat-status")).to_have_text("Проверка повторов…")
+                    assert len(pending) == 1
+                    page.locator("#member-next").click()
+                    expect(row(40)).to_be_visible()
+            assert scanned.value.ok
+            expect(page.locator("#repeat-status")).to_contain_text("Проверено назначений:")
+
         def close_and_reopen():
             request_id = data["extra"]["completion"]
             open_request(request_id)
@@ -304,6 +339,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             page.get_by_role("button", name="Завершить заявку").click()
             modal = page.locator("#finish-modal")
             expect(modal.locator("#finish-summary")).to_contain_text("будет исключено: 1")
+            audit_state("finish-confirmation")
             modal.get_by_role("checkbox").check()
             modal.get_by_role("button", name="Завершить", exact=True).click()
             expect(page.get_by_text("Только просмотр")).to_be_visible()
@@ -311,6 +347,8 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             expect(page.locator("#select-page")).to_have_count(0)
             modal = page.locator("#reopen-modal")
             bootstrap_transition(modal, "shown.bs.modal", page.get_by_role("button", name="Вернуть в работу").click)
+            expect(modal.locator("#reopen-reason")).to_be_focused()
+            audit_state("reopen-confirmation")
             reason = "Исправление преждевременного завершения"
             modal.locator("#reopen-reason").fill(reason)
             expect(modal.locator("#reopen-reason")).to_have_value(reason)
@@ -323,6 +361,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             expect(page.locator("tr[data-member-id]")).to_have_count(2)
             page.get_by_role("button", name="История операций").click()
             expect(page.locator("#event-results")).to_contain_text("Исправление преждевременного завершения")
+            audit_state("operation-log-after-swap")
             assert database_call(lambda: persisted(request_id))["status"] == "draft"
             page.get_by_role("button", name="Закрыть историю").click()
 
@@ -333,13 +372,16 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             initial = database_call(lambda: persisted(request_id))
             open_request(request_id)
             assignment = open_assignment(0)
+            audit_state("assignment-dialog")
             preview(assignment, item_ids[3])
+            audit_state("assignment-preview")
             apply(assignment)
             new_pairs = {*initial["pairs"], (data["people"][0], item_ids[3])}
             expected_http.append((500, endpoint))
             page.route(endpoint, lambda route: route.fulfill(status=500, content_type="application/json", body="{}"), times=1)
             page.locator("#save-draft").click()
             expect(page.get_by_role("alert").filter(has_text="Сервер не подтвердил операцию")).to_be_visible()
+            audit_state("network-error")
             assert database_call(lambda: persisted(request_id)) == initial
             save(request_id, new_pairs)
 
@@ -395,6 +437,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             expected_http.append((409, endpoint))
             page.locator("#save-draft").click()
             expect(page.get_by_role("alert").filter(has_text="Локальные изменения остались")).to_be_visible()
+            audit_state("version-conflict")
             expect(page.locator("#save-draft")).to_be_disabled()
             assert database_call(lambda: persisted(request_id)) == committed
             page.reload()
@@ -469,6 +512,8 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             open_request(data["extra"]["lookup"])
             page.get_by_role("button", name="Удалить черновик").click()
             modal = page.locator("#delete-modal")
+            expect(modal).to_be_visible()
+            audit_state("delete-confirmation")
             modal.get_by_role("checkbox").check()
             modal.get_by_role("button", name="Удалить черновик").click()
             expect(page.get_by_role("heading", name="Заявки на спецодежду")).to_be_visible()
@@ -510,6 +555,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
             ("portal-and-workwear", lambda: check_ui(browser, server, data, VIEWPORTS, artifacts, axe_script, ui_baseline, server_options)),
             ("historical-repeat-and-http", historical_and_http),
             ("employee-lookup-and-selection", lookup),
+            ("repeat-check-after-pagination", repeat_checks_follow_page),
             ("complete-reopen-and-history", close_and_reopen),
             ("network-and-unsaved-draft", navigation_and_failures),
             ("version-conflict", stale_version),
@@ -531,6 +577,7 @@ def check_workwear(actor, executable, artifacts, engine="chromium", axe_script=N
         summary = {"browser": engine, "version": browser.version, "results": results, "javascript_errors": errors,
                    "http_errors": failures, "expected_http_errors": expected_http}
         (artifacts / "workwear-results.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
+        (artifacts / "state-accessibility.json").write_text(json.dumps(audits, ensure_ascii=False, indent=2))
         assert not errors, errors
         assert sorted(failures) == sorted(expected_http), summary
         assert len(results) == len(scenarios) and all(r["status"] == "passed" for r in results), summary

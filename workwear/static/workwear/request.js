@@ -15,6 +15,7 @@ let currentEmployee = null;
 let busy = false;
 let stale = false;
 let repeatCheck = null;
+let repeatQueued = false;
 
 const csrf = element("request-csrf").elements.csrfmiddlewaretoken.value;
 const recordPayload = () => [...members.values()].map(member => ({
@@ -159,6 +160,7 @@ function renderRows() {
         rows.append(row);
     }
     element("member-rows").replaceChildren(rows);
+    element("member-table").hidden = filtered.length === 0;
     element("member-total").textContent = "Сотрудников: " + members.size;
     const empty = element("member-empty");
     empty.hidden = filtered.length !== 0;
@@ -199,7 +201,11 @@ function rememberWarnings(pairs, found) {
 }
 
 async function checkRepeats(people, { force = false } = {}) {
-    if (!root.dataset.repeatUrl || (repeatCheck && !force)) return;
+    if (!root.dataset.repeatUrl) return;
+    if (repeatCheck && !force) {
+        repeatQueued = true;
+        return;
+    }
     const assignments = repeatPairs(people);
     const pairs = assignments.filter(pair => force || !checkedPairs.has(pairKey(pair.employee_id, pair.item_id)));
     if (!pairs.length) return;
@@ -220,7 +226,13 @@ async function checkRepeats(people, { force = false } = {}) {
     } catch (error) {
         if (!controller.signal.aborted) text.textContent = "Проверка не выполнена. " + error.message;
     } finally {
-        if (repeatCheck === controller) repeatCheck = null;
+        if (repeatCheck === controller) {
+            repeatCheck = null;
+            if (repeatQueued) {
+                repeatQueued = false;
+                void checkRepeats(visibleMembers());
+            }
+        }
     }
 }
 
