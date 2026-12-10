@@ -41,8 +41,11 @@ def _lookup(line):
     text = str(line).strip()
     number = normalize_number(text)
     digits = re.sub(r"\D", "", number)
+    separated_number = re.fullmatch(r"(?:[A-ZА-Я]{2}\d+|\d{2}[A-ZА-Я]{2}\d+)", number)
     is_number = bool(digits) and (
-        not re.search(r"\s", text) or not re.search(r"[A-Za-zА-Яа-яЁё]", text)
+        not re.search(r"\s", text)
+        or not re.search(r"[A-Za-zА-Яа-яЁё]", text)
+        or separated_number is not None
     )
     if is_number:
         return {
@@ -76,22 +79,17 @@ def _candidate_condition(lookups):
     condition = None
     for item in lookups:
         if item["is_number"]:
-            term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
-                normalized_personnel_number__exact=item["number"]
-            )
             digits = item["digits"]
             has_prefix = bool(re.search(r"[A-ZА-Я]", item["number"]))
             if len(digits) >= 4 or has_prefix:
-                term |= Q(normalized_personnel_number__contains=digits)
-            if item["number"].isascii() and item["number"].isdecimal() and len(item["number"]) == 4:
-                term |= Q(normalized_personnel_number__endswith=item["number"])
+                term = Q(normalized_personnel_number__contains=digits)
+            else:
+                term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
+                    normalized_personnel_number__exact=item["number"]
+                )
         else:
-            term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
-                normalized_personnel_number__exact=item["number"]
-            )
             surname = item["surname"]
-            if len(surname) >= 2:
-                term |= Q(normalized_full_name__contains=surname)
+            term = Q(normalized_full_name__contains=surname) if len(surname) >= 2 else Q(pk__in=[])
         condition = term if condition is None else condition | term
     return condition if condition is not None else Q(pk__in=[])
 
@@ -160,9 +158,7 @@ def _matching_candidates(rows, item):
             parts[index + 1].startswith(value) for index, value in enumerate(item["name_parts"])
         ):
             matches.append(row)
-    if matches:
-        return matches
-    return [row for row in rows if normalize_number(row["personnel_number"]) == item["number"]]
+    return matches
 
 
 def resolve_many(*, lines, organization_id, latest, already):

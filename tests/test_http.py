@@ -431,6 +431,23 @@ class HttpTests(TestCase):
             [employee.pk],
         )
 
+    def test_bulk_lookup_accepts_separated_personnel_number(self):
+        employee = self.people[0]
+        employee.personnel_number = "АВ001234"
+        employee.save(update_fields=["personnel_number"])
+        response = self.client.post(
+            "/workwear/api/ui/resolve/",
+            {
+                "organization_id": employee.organization_id,
+                "lines": ["АВ 001234"],
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        result = response.json()["results"][0]
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["candidates"][0]["id"], employee.pk)
+
     def test_search_by_partial_current_personnel_number(self):
         url = "/workwear/api/ui/employees/"
         organization_id = make_organization().pk
