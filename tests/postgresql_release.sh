@@ -189,8 +189,8 @@ DB_USER=svc_platform_prod DB_PASSWORD="$runtime_password" \
   restore_port=$PGPORT
   runtime_password=$(new_password)
   migrator_password=$(new_password)
-  bootstrap --roles-only
-  pg_restore --no-password --create --exit-on-error --role=svc_platform_prod_migrator --dbname=postgres "${archives[0]}"
+  bootstrap
+  pg_restore --no-password --exit-on-error --no-owner --role=svc_platform_prod_migrator --dbname=veqta_prod "${archives[0]}"
   # Оригинал и копия используют разные реквизиты при одинаковых именах ролей.
   VEQTA_TEST_RESTORED_MIGRATOR="$migrator_password" \
     VEQTA_TEST_RESTORED_RUNTIME="$runtime_password" DB_USER=svc_platform_prod_migrator \

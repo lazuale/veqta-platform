@@ -63,11 +63,11 @@ sudo bash "/opt/veqta-$target/scripts/server_backup.sh" "$target" "/var/backups/
 На проверочном кластере из корня проекта администратор PostgreSQL задаёт параметры подключения через окружение libpq или закрытый `PGPASSFILE`. Параметры `DB_PASSWORD` и `DB_MIGRATION_PASSWORD` передают новые разные пароли для проверочной копии в окружении дочернего процесса. Пример для PROD.
 
 ```bash
-python scripts/bootstrap_database.py prod --roles-only
-pg_restore --no-password --create --exit-on-error --role=svc_platform_prod_migrator --dbname=postgres "$VEQTA_RESTORE_ARCHIVE"
+python scripts/bootstrap_database.py prod
+pg_restore --no-password --exit-on-error --no-owner --role=svc_platform_prod_migrator --dbname=veqta_prod "$VEQTA_RESTORE_ARCHIVE"
 ```
 
-В режиме `--roles-only` bootstrap создаёт две канонические роли. `pg_restore --create` создаёт базу от имени администратора, а `--role=svc_platform_prod_migrator` восстанавливает прикладные объекты и расширения под Migrator. Это сохраняет владельца доверенного расширения и возможность штатного управления его миграцией. Архив прикладной базы не содержит глобальных ролей кластера. Сохраняйте владельцев и ACL при восстановлении. Защитные триггеры остаются включёнными.
+Bootstrap создаёт канонические роли, пустую базу с правильным владельцем, локалью и ACL. Затем `pg_restore --no-owner --role=svc_platform_prod_migrator` восстанавливает содержимое под Migrator: прикладные объекты и расширения получают правильного владельца, а доверенные компоненты расширения остаются системными. Архив прикладной базы не содержит глобальных ролей кластера и не должен пересоздавать базу через `--create`. Сохраняйте ACL при восстановлении. Защитные триггеры остаются включёнными.
 
 Сверьте исходную точку и копию по списку миграций, владельцам, таблицам, последовательностям, функциям, ACL, правам по умолчанию и счётчикам данных. Пример инвентаризации выбранной базы из административного подключения.
 
