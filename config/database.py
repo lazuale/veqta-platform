@@ -1,11 +1,11 @@
 """Проверяем роль, базу и транспорт PostgreSQL для VEQTA."""
-import ipaddress
-
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import CommandError
 from django.db import connection
 from psycopg import sql
+
+from .database_transport import is_local_database_host, validate_sslmode
 
 
 def database_role(environment, *, migration=False):
@@ -13,26 +13,11 @@ def database_role(environment, *, migration=False):
     return f"svc_platform_{environment}{suffix}"
 
 
-def is_local_database_host(host):
-    """Пустой HOST и путь сокета означают локальное подключение."""
-    value = (host or "").strip()
-    if not value or value.startswith("/") or value.casefold() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(value).is_loopback
-    except ValueError:
-        return False
-
-
 def database_sslmode(host, value=None):
-    """Удалённая база допускается только с проверкой имени сертификата."""
-    mode = (value or "prefer").strip().casefold()
-    allowed = {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
-    if mode not in allowed:
-        raise ImproperlyConfigured("DB_SSLMODE имеет недопустимое значение")
-    if not is_local_database_host(host) and mode != "verify-full":
-        raise ImproperlyConfigured("Удалённая PostgreSQL требует DB_SSLMODE=verify-full")
-    return mode
+    try:
+        return validate_sslmode(host, value)
+    except ValueError as error:
+        raise ImproperlyConfigured(str(error)) from error
 
 
 def require_runtime_settings():

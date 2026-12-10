@@ -332,10 +332,11 @@ class InstallationConfigurationTests(unittest.TestCase):
         self.assertNotEqual(self.load({"VEQTA_HOSTNAME": ""}).returncode, 0)
 
     def test_remote_database_requires_verify_full(self):
-        self.assertNotEqual(
-            self.load({"DB_HOST": "db.example.invalid", "DB_SSLMODE": "prefer"}).returncode,
-            0,
-        )
+        for host in ("db.example.invalid", "127.db.example.invalid", "127.0.0.1,db.example.invalid"):
+            with self.subTest(host=host):
+                result = self.load({"DB_HOST": host, "DB_SSLMODE": "prefer"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("DB_SSLMODE=verify-full", result.stderr)
         result = self.load({"DB_HOST": "db.example.invalid", "DB_SSLMODE": "verify-full"})
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -407,6 +408,8 @@ class ServerApplyTests(unittest.TestCase):
         python.chmod(0o755)
         self.scripts = self.path / "scripts"
         self.scripts.mkdir()
+        (self.path / "config").mkdir()
+        shutil.copy(ROOT / "config/database_transport.py", self.path / "config")
         for name in ("server_checks.sh", "server_apply.sh"):
             text = (ROOT / "scripts" / name).read_text()
             for prefix in ("/opt/", "/etc/", "/var/www/", "/run/"):

@@ -73,19 +73,18 @@ veqta_check_hostname() {
 }
 
 veqta_check_database_tls() {
-  local host=${DB_HOST,,} mode=${DB_SSLMODE:-prefer}
-  mode=${mode,,}
-  case "$mode" in
-    disable|allow|prefer|require|verify-ca|verify-full) ;;
-    *) echo 'STOP: недопустимый DB_SSLMODE' >&2; return 1 ;;
-  esac
-  case "$host" in
-    localhost|127.*|::1|/*) return 0 ;;
-  esac
-  [[ "$mode" == verify-full ]] || {
-    echo 'STOP: удалённая PostgreSQL требует DB_SSLMODE=verify-full' >&2
-    return 1
-  }
+  local transport="$(dirname -- "${BASH_SOURCE[0]}")/../config/database_transport.py"
+  # Проверка нужна до запуска venv приложения и не читает пароли.
+  python3 -I - "$transport" "$DB_HOST" "${DB_SSLMODE:-prefer}" <<'PY'
+from runpy import run_path
+from sys import argv
+
+validate_sslmode = run_path(argv[1])["validate_sslmode"]
+try:
+    validate_sslmode(argv[2], argv[3])
+except ValueError as error:
+    raise SystemExit(f"STOP: {error}") from None
+PY
 }
 
 veqta_render_nginx() {

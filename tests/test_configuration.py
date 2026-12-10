@@ -88,6 +88,9 @@ class ConfigurationTests(SimpleTestCase):
             self.settings_process(DB_HOST="db.example.invalid", DB_SSLMODE="verify-full"),
             0,
         )
+        self.assertNotEqual(
+            self.settings_process(DB_HOST="/var/run/postgresql,db.example.invalid", DB_SSLMODE="prefer"), 0,
+        )
         self.assertNotEqual(self.settings_process(DB_SSLMODE="unknown"), 0)
 
     def test_secret_and_hosts_required(self):
