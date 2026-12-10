@@ -1,7 +1,6 @@
 """Добавляем нормализованное поле и индексы для поиска по подстроке."""
 
 from django.contrib.postgres.indexes import GinIndex
-from django.contrib.postgres.operations import TrigramExtension
 from django.db import migrations, models
 
 
@@ -11,7 +10,14 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        TrigramExtension(),
+        migrations.RunSQL(
+            "CREATE SCHEMA veqta_extensions AUTHORIZATION CURRENT_USER",
+            "DROP SCHEMA veqta_extensions",
+        ),
+        migrations.RunSQL(
+            "CREATE EXTENSION pg_trgm WITH SCHEMA veqta_extensions",
+            "DROP EXTENSION pg_trgm",
+        ),
         migrations.AddField(
             model_name="employee",
             name="normalized_full_name",
@@ -35,7 +41,7 @@ class Migration(migrations.Migration):
             model_name="employee",
             index=GinIndex(
                 fields=["normalized_full_name"],
-                opclasses=["gin_trgm_ops"],
+                opclasses=["veqta_extensions.gin_trgm_ops"],
                 name="ww_emp_name_trgm_idx",
             ),
         ),
@@ -56,7 +62,7 @@ class Migration(migrations.Migration):
             model_name="employee",
             index=GinIndex(
                 fields=["normalized_personnel_number"],
-                opclasses=["gin_trgm_ops"],
+                opclasses=["veqta_extensions.gin_trgm_ops"],
                 name="ww_emp_number_trgm_idx",
             ),
         ),

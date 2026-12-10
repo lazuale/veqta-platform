@@ -8,6 +8,7 @@ from pathlib import Path
 import django
 from django.apps import apps
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
 from django.core.management.base import CommandError
 from django.db import connection, transaction
 from django.db import models as django_models
@@ -99,7 +100,12 @@ def verify_workwear_catalog(
             )
             descending = tuple(name.startswith("-") for name in index.fields)
             expected_nonunique.add((table, columns, descending))
-            expected_named_indexes[(table, index.name)] = (columns, descending)
+            expected_named_indexes[(table, index.name)] = (
+                columns,
+                descending,
+                "gin" if isinstance(index, GinIndex) else "btree",
+                tuple(index.opclasses or ()),
+            )
 
     contract_constraints = {(table, name, kind) for table, name, kind, _ in constraints}
     if expected_constraints != contract_constraints:
@@ -143,6 +149,17 @@ def verify_workwear_catalog(
                    SELECT (key.bitmask & 1) = 1
                    FROM unnest(idx.indoption) WITH ORDINALITY AS key(bitmask, ordinal)
                    WHERE key.ordinal <= idx.indnkeyatts ORDER BY key.ordinal
+               ),
+               ARRAY(
+                   SELECT CASE
+                       WHEN opclass_namespace.nspname = 'pg_catalog' THEN operator_class.opcname::text
+                       ELSE opclass_namespace.nspname || '.' || operator_class.opcname
+                   END
+                   FROM unnest(idx.indclass) WITH ORDINALITY AS key(opclass_oid, ordinal)
+                   JOIN pg_opclass AS operator_class ON operator_class.oid = key.opclass_oid
+                   JOIN pg_namespace AS opclass_namespace
+                     ON opclass_namespace.oid = operator_class.opcnamespace
+                   WHERE key.ordinal <= idx.indnkeyatts ORDER BY key.ordinal
                )
         FROM pg_index AS idx
         JOIN pg_class AS relation ON relation.oid = idx.indrelid
@@ -168,8 +185,9 @@ def verify_workwear_catalog(
         access_method,
         columns,
         descending,
+        opclasses,
     ) in cursor.fetchall():
-        columns, descending = tuple(columns), tuple(descending)
+        columns, descending, opclasses = tuple(columns), tuple(descending), tuple(opclasses)
         actual_named[(table, name)] = (
             unique,
             primary,
@@ -182,14 +200,17 @@ def verify_workwear_catalog(
             access_method,
             columns,
             descending,
+            opclasses,
         )
+        expected_index = expected_named_indexes.get((table, name))
+        expected_method = expected_index[2] if expected_index else "btree"
         if (
             not valid
             or not ready
             or partial
             or expression
             or total_columns != key_columns
-            or access_method != "btree"
+            or access_method != expected_method
         ):
             problems.append(f"неверное определение индекса: public.{name}")
         if primary:
@@ -219,15 +240,16 @@ def verify_workwear_catalog(
     for table, columns, descending in sorted(actual_nonunique - expected_nonunique):
         problems.append(f"неожиданный индекс: public.{table}({', '.join(columns)})")
 
-    for (table, name), (columns, descending) in expected_named_indexes.items():
+    for (table, name), (columns, descending, method, opclasses) in expected_named_indexes.items():
         found = actual_named.get((table, name))
         if found is None:
             problems.append(f"нет обязательного индекса: public.{table}.{name}")
         elif (
             found[:8] != (False, False, True, True, False, False, len(columns), len(columns))
-            or found[8] != "btree"
+            or found[8] != method
             or found[9] != columns
             or found[10] != descending
+            or (opclasses and found[11] != opclasses)
         ):
             problems.append(f"неверное определение индекса: public.{table}.{name}")
 

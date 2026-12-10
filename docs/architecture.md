@@ -28,6 +28,7 @@ VEQTA — проект Django с отдельной базой PostgreSQL для
 | `workwear/migrations/0001_initial.py` | Схема, составные FK и триггеры |
 | `workwear/migrations/0002_database_acl.py` – `0006_employee_delete_protection.py` | История настройки ACL, защиты журналов и справочника, русские сообщения PostgreSQL |
 | `workwear/migrations/0007_historical_requests.py` | Отдельный неизменяемый статус исторических заявок и исходная дата |
+| `workwear/migrations/0008_employee_search_trigram.py` | Нормализованные поисковые поля, закрытая схема расширений и GIN-индексы кадрового справочника |
 | `workwear/database_access.py` | Перечень обязательных объектов и защит Workwear |
 
 
@@ -78,7 +79,7 @@ PostgreSQL заполняет `snapshot_*` при вставке, включая
 
 Миграции Workwear создают 11 функций с `SECURITY INVOKER`, 15 триггеров и два составных FK. SQL-контроль целостности действует на любые записи. Права конкретного пользователя проверяет сервис Django.
 
-В каждом контуре `svc_platform_<контур>_migrator` владеет базой и объектами схемы. `config.migration` проверяет базу, роль входа и действующую роль PostgreSQL до работы со схемой. Gunicorn использует `config.settings` и роль `svc_platform_<контур>`.
+В каждом контуре `svc_platform_<контур>_migrator` владеет базой и прикладными объектами. Доверенные расширения PostgreSQL размещаются в отдельной схеме `veqta_extensions`: схема принадлежит Migrator, Runtime не получает к ней `USAGE` или `CREATE`. GIN-индексы используют квалифицированный операторный класс расширения; аудит проверяет метод доступа и точный операторный класс. `config.migration` проверяет базу, роль входа и действующую роль PostgreSQL до работы со схемой. Gunicorn использует `config.settings` и роль `svc_platform_<контур>`.
 
 По умолчанию Runtime получает `SELECT, INSERT, UPDATE, DELETE` обычных таблиц, `USAGE` последовательностей и `USAGE` схемы. Bootstrap задаёт общие правила. После штатного `migrate` серверный скрипт закрепляет доступ к `django_migrations` и её последовательности только за Migrator. Runtime не может удалять строки кадрового справочника: сотрудники, исчезнувшие из выгрузки, остаются в базе для сохранения истории. Workwear оставляет Runtime `SELECT` и `INSERT` в журнале событий и истории принятых выгрузок. Триггеры запрещают изменение, удаление и `TRUNCATE` обоих журналов. Миграции `0002_database_acl` и `0006_employee_delete_protection` сохраняют эти правила при воспроизводимом развёртывании. [Развёртывание и права ролей](deployment.md).
 

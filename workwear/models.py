@@ -144,12 +144,12 @@ class Employee(models.Model):
             ),
             GinIndex(
                 fields=["normalized_full_name"],
-                opclasses=["gin_trgm_ops"],
+                opclasses=["veqta_extensions.gin_trgm_ops"],
                 name="ww_emp_name_trgm_idx",
             ),
             GinIndex(
                 fields=["normalized_personnel_number"],
-                opclasses=["gin_trgm_ops"],
+                opclasses=["veqta_extensions.gin_trgm_ops"],
                 name="ww_emp_number_trgm_idx",
             ),
         ]
