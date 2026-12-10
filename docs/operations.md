@@ -64,10 +64,10 @@ sudo bash "/opt/veqta-$target/scripts/server_backup.sh" "$target" "/var/backups/
 
 ```bash
 python scripts/bootstrap_database.py prod --roles-only
-pg_restore --no-password --create --exit-on-error --dbname=postgres "$VEQTA_RESTORE_ARCHIVE"
+pg_restore --no-password --create --exit-on-error --role=svc_platform_prod_migrator --dbname=postgres "$VEQTA_RESTORE_ARCHIVE"
 ```
 
-В режиме `--roles-only` bootstrap создаёт две канонические роли. `pg_restore --create` восстанавливает каноническую базу, её владельца, ACL и настройки. Архив прикладной базы не содержит глобальных ролей кластера. Сохраняйте владельцев и ACL при восстановлении. Защитные триггеры остаются включёнными.
+В режиме `--roles-only` bootstrap создаёт две канонические роли. `pg_restore --create` создаёт базу от имени администратора, а `--role=svc_platform_prod_migrator` восстанавливает прикладные объекты и расширения под Migrator. Это сохраняет владельца доверенного расширения и возможность штатного управления его миграцией. Архив прикладной базы не содержит глобальных ролей кластера. Сохраняйте владельцев и ACL при восстановлении. Защитные триггеры остаются включёнными.
 
 Сверьте исходную точку и копию по списку миграций, владельцам, таблицам, последовательностям, функциям, ACL, правам по умолчанию и счётчикам данных. Пример инвентаризации выбранной базы из административного подключения.
 
