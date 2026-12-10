@@ -74,14 +74,14 @@ def verify_workwear_catalog(
             elif field.unique:
                 expected_unique.add((table, (field.column,)))
             elif field.db_index:
-                expected_nonunique.add((table, (field.column,), (False,)))
+                expected_nonunique.add((table, (field.column,), (False,), "btree"))
 
             # PostgreSQL создаёт дополнительные индексы для LIKE и CHECK полей PositiveIntegerField.
             if (field.unique or field.db_index) and field.get_internal_type() in (
                 "CharField",
                 "TextField",
             ):
-                expected_nonunique.add((table, (field.column,), (False,)))
+                expected_nonunique.add((table, (field.column,), (False,), "btree"))
             if field.get_internal_type() in (
                 "PositiveSmallIntegerField",
                 "PositiveIntegerField",
@@ -99,7 +99,14 @@ def verify_workwear_catalog(
                 model._meta.get_field(name.removeprefix("-")).column for name in index.fields
             )
             descending = tuple(name.startswith("-") for name in index.fields)
-            expected_nonunique.add((table, columns, descending))
+            expected_nonunique.add(
+                (
+                    table,
+                    columns,
+                    descending,
+                    "gin" if isinstance(index, GinIndex) else "btree",
+                )
+            )
             expected_named_indexes[(table, index.name)] = (
                 columns,
                 descending,
@@ -224,7 +231,7 @@ def verify_workwear_catalog(
                 problems.append(f"повторный уникальный индекс: public.{name}")
             actual_unique.add(shape)
         else:
-            shape = (table, columns, descending)
+            shape = (table, columns, descending, access_method)
             if shape in actual_nonunique:
                 problems.append(f"повторный индекс: public.{name}")
             actual_nonunique.add(shape)
@@ -235,10 +242,14 @@ def verify_workwear_catalog(
         problems.append(f"нет уникального индекса: public.{table}({', '.join(columns)})")
     for table, columns in sorted(actual_unique - expected_unique):
         problems.append(f"неожиданный уникальный индекс: public.{table}({', '.join(columns)})")
-    for table, columns, descending in sorted(expected_nonunique - actual_nonunique):
-        problems.append(f"нет индекса: public.{table}({', '.join(columns)})")
-    for table, columns, descending in sorted(actual_nonunique - expected_nonunique):
-        problems.append(f"неожиданный индекс: public.{table}({', '.join(columns)})")
+    for table, columns, descending, method in sorted(expected_nonunique - actual_nonunique):
+        problems.append(
+            f"нет индекса: public.{table}({', '.join(columns)}), метод {method}"
+        )
+    for table, columns, descending, method in sorted(actual_nonunique - expected_nonunique):
+        problems.append(
+            f"неожиданный индекс: public.{table}({', '.join(columns)}), метод {method}"
+        )
 
     for (table, name), (columns, descending, method, opclasses) in expected_named_indexes.items():
         found = actual_named.get((table, name))
