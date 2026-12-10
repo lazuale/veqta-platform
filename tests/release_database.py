@@ -596,7 +596,28 @@ def check_recovery(restore_port):
             for label in source_state.keys() | restored_state.keys()
             if source_state.get(label) != restored_state.get(label)
         }
-        assert not changed, changed
+        if changed:
+            label = "таблицы, последовательности, индексы"
+            source_relations = {
+                row[0]: row for row in source_state.get(label, ())
+            }
+            restored_relations = {
+                row[0]: row for row in restored_state.get(label, ())
+            }
+            relation_changes = {
+                name: {
+                    "source": source_relations.get(name),
+                    "restored": restored_relations.get(name),
+                }
+                for name in sorted(source_relations.keys() | restored_relations.keys())
+                if source_relations.get(name) != restored_relations.get(name)
+            }
+            raise AssertionError(
+                {
+                    "changed": sorted(changed),
+                    "relation_changes": relation_changes,
+                }
+            )
         assert source_state["workwear_request"][0][0] > 0
         assert source_state["workwear_workwearevent"][0][0] > 0
         assert restored.execute("""
