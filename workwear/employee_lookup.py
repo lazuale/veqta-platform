@@ -76,18 +76,18 @@ def _candidate_condition(lookups):
     condition = None
     for item in lookups:
         if item["is_number"]:
-            term = Q(personnel_number__iexact=item["text"]) | Q(
-                personnel_number__iexact=item["number"]
+            term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
+                normalized_personnel_number__exact=item["number"]
             )
             digits = item["digits"]
             has_prefix = bool(re.search(r"[A-ZА-Я]", item["number"]))
             if len(digits) >= 4 or has_prefix:
-                term |= Q(personnel_number__icontains=digits)
+                term |= Q(normalized_personnel_number__contains=digits)
             if item["number"].isascii() and item["number"].isdecimal() and len(item["number"]) == 4:
-                term |= Q(personnel_number__endswith=item["number"])
+                term |= Q(normalized_personnel_number__endswith=item["number"])
         else:
-            term = Q(personnel_number__iexact=item["text"]) | Q(
-                personnel_number__iexact=item["number"]
+            term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
+                normalized_personnel_number__exact=item["number"]
             )
             surname = item["surname"]
             if len(surname) >= 2:

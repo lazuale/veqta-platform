@@ -103,6 +103,15 @@ class Employee(models.Model):
         output_field=models.CharField(max_length=255),
         db_persist=True,
     )
+    normalized_personnel_number = models.GeneratedField(
+        expression=models.Func(
+            models.F("personnel_number"),
+            function="upper",
+            output_field=models.CharField(max_length=64),
+        ),
+        output_field=models.CharField(max_length=64),
+        db_persist=True,
+    )
     position_name = models.CharField(
         max_length=255,
         blank=True,
@@ -139,7 +148,7 @@ class Employee(models.Model):
                 name="ww_emp_name_trgm_idx",
             ),
             GinIndex(
-                fields=["personnel_number"],
+                fields=["normalized_personnel_number"],
                 opclasses=["gin_trgm_ops"],
                 name="ww_emp_number_trgm_idx",
             ),

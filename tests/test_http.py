@@ -402,8 +402,9 @@ class HttpTests(TestCase):
         employee = self.people[0]
         employee.full_name = "Ёжов Иван—Петрович"
         employee.save(update_fields=["full_name"])
-        employee.refresh_from_db(fields=["normalized_full_name"])
+        employee.refresh_from_db(fields=["normalized_full_name", "normalized_personnel_number"])
         self.assertEqual(employee.normalized_full_name, "ежов иван-петрович")
+        self.assertEqual(employee.normalized_personnel_number, employee.personnel_number.upper())
         query = "Ежов Иван-Петрович"
         search = self.client.get(
             "/workwear/api/ui/employees/",
@@ -418,6 +419,17 @@ class HttpTests(TestCase):
         )
         self.assertEqual(resolved.status_code, 200)
         self.assertEqual(resolved.json()["results"][0]["status"], "matched")
+        number_search = self.client.get(
+            "/workwear/api/ui/employees/",
+            {
+                "q": employee.personnel_number.lower(),
+                "organization_id": employee.organization_id,
+            },
+        )
+        self.assertEqual(
+            [row["id"] for row in number_search.json()["results"]],
+            [employee.pk],
+        )
 
     def test_search_by_partial_current_personnel_number(self):
         url = "/workwear/api/ui/employees/"

@@ -68,20 +68,23 @@ def find_employees(params, *, organization_id=None):
     qs = (
         Employee.objects.select_related("organization")
         .filter(organization_id=org, last_seen_import_id=latest.pk)
-        .filter(Q(normalized_full_name__icontains=normalized_q) | Q(personnel_number__icontains=q))
+        .filter(
+            Q(normalized_full_name__contains=normalized_q)
+            | Q(normalized_personnel_number__contains=q.upper())
+        )
         .annotate(_sr_surname=surname, _sr_given=given_name, _sr_patronymic=patronymic)
         .annotate(
             _sr_rank=Case(
-                When(personnel_number__iexact=q, then=Value(0)),
-                When(_sr_surname__iexact=normalized_q, then=Value(0)),
-                When(normalized_full_name__iexact=normalized_q, then=Value(0)),
-                When(_sr_surname__istartswith=normalized_q, then=Value(1)),
-                When(personnel_number__istartswith=q, then=Value(1)),
-                When(normalized_full_name__istartswith=normalized_q, then=Value(1)),
-                When(_sr_given__iexact=normalized_q, then=Value(2)),
-                When(_sr_given__istartswith=normalized_q, then=Value(3)),
-                When(_sr_patronymic__iexact=normalized_q, then=Value(4)),
-                When(_sr_patronymic__istartswith=normalized_q, then=Value(5)),
+                When(normalized_personnel_number__exact=q.upper(), then=Value(0)),
+                When(_sr_surname__exact=normalized_q, then=Value(0)),
+                When(normalized_full_name__exact=normalized_q, then=Value(0)),
+                When(_sr_surname__startswith=normalized_q, then=Value(1)),
+                When(normalized_personnel_number__startswith=q.upper(), then=Value(1)),
+                When(normalized_full_name__startswith=normalized_q, then=Value(1)),
+                When(_sr_given__exact=normalized_q, then=Value(2)),
+                When(_sr_given__startswith=normalized_q, then=Value(3)),
+                When(_sr_patronymic__exact=normalized_q, then=Value(4)),
+                When(_sr_patronymic__startswith=normalized_q, then=Value(5)),
                 default=Value(6),
                 output_field=IntegerField(),
             )

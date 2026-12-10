@@ -39,10 +39,23 @@ class Migration(migrations.Migration):
                 name="ww_emp_name_trgm_idx",
             ),
         ),
+        migrations.AddField(
+            model_name="employee",
+            name="normalized_personnel_number",
+            field=models.GeneratedField(
+                expression=models.Func(
+                    models.F("personnel_number"),
+                    function="upper",
+                    output_field=models.CharField(max_length=64),
+                ),
+                output_field=models.CharField(max_length=64),
+                db_persist=True,
+            ),
+        ),
         migrations.AddIndex(
             model_name="employee",
             index=GinIndex(
-                fields=["personnel_number"],
+                fields=["normalized_personnel_number"],
                 opclasses=["gin_trgm_ops"],
                 name="ww_emp_number_trgm_idx",
             ),
