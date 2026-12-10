@@ -598,12 +598,8 @@ def check_recovery(restore_port):
         }
         if changed:
             label = "таблицы, последовательности, индексы"
-            source_relations = {
-                row[0]: row for row in source_state.get(label, ())
-            }
-            restored_relations = {
-                row[0]: row for row in restored_state.get(label, ())
-            }
+            source_relations = {row[0]: row for row in source_state.get(label, ())}
+            restored_relations = {row[0]: row for row in restored_state.get(label, ())}
             relation_changes = {
                 name: {
                     "source": source_relations.get(name),
