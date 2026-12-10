@@ -2,13 +2,9 @@
 
 import re
 
-from django.db.models import CharField, F, Func, Q, Value
+from django.db.models import F, Q
 
 from .models import Employee
-
-_SEARCH_TRANSLATION_FROM = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯABCDEFGHIJKLMNOPQRSTUVWXYZё–—"
-_SEARCH_TRANSLATION_TO = "абвгдеежзийклмнопрстуфхцчшщъыьэюяabcdefghijklmnopqrstuvwxyzе--"
-
 
 def employee_data(employee, latest_id=None):
     return {
@@ -37,17 +33,6 @@ def normalize_name(value):
 def normalize_number(value):
     code = re.sub(r"[\s\-–—]+", "", str(value)).upper()
     return re.sub(r"^([А-ЯA-Z]{2})00(?=\d)", r"\1", code)
-
-
-def normalized_full_name_expression():
-    """Нормализовать ФИО в PostgreSQL так же, как normalize_name()."""
-    return Func(
-        F("full_name"),
-        Value(_SEARCH_TRANSLATION_FROM),
-        Value(_SEARCH_TRANSLATION_TO),
-        function="translate",
-        output_field=CharField(),
-    )
 
 
 def _lookup(line):
@@ -105,7 +90,7 @@ def _candidate_condition(lookups):
             )
             surname = item["surname"]
             if len(surname) >= 2:
-                term |= Q(_normalized_full_name__contains=surname)
+                term |= Q(normalized_full_name__contains=surname)
         condition = term if condition is None else condition | term
     return condition if condition is not None else Q(pk__in=[])
 
@@ -121,10 +106,7 @@ def _candidate_rows(
     """Читаем только найденных SQL-кандидатов, без перебора кадрового справочника."""
     if not lookups:
         return []
-    queryset = Employee.objects.order_by()
-    if any(not item["is_number"] for item in lookups):
-        queryset = queryset.annotate(_normalized_full_name=normalized_full_name_expression())
-    queryset = queryset.filter(_candidate_condition(lookups))
+    queryset = Employee.objects.order_by().filter(_candidate_condition(lookups))
     if organization_id is not None:
         queryset = queryset.filter(organization_id=organization_id)
     if exclude_organization_id is not None:

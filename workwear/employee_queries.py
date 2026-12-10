@@ -8,7 +8,6 @@ from .eligibility import latest_import
 from .employee_lookup import (
     employee_data,
     normalize_name,
-    normalized_full_name_expression,
     resolve_many,
 )
 from .filters import query_num, query_organization_id, query_text
@@ -46,21 +45,21 @@ def find_employees(params, *, organization_id=None):
         }
     # Точное совпадение фамилии должно быть выше совпадения в отчестве.
     surname = Func(
-        F("_normalized_full_name"),
+        F("normalized_full_name"),
         Value(" "),
         Value(1),
         function="split_part",
         output_field=CharField(),
     )
     given_name = Func(
-        F("_normalized_full_name"),
+        F("normalized_full_name"),
         Value(" "),
         Value(2),
         function="split_part",
         output_field=CharField(),
     )
     patronymic = Func(
-        F("_normalized_full_name"),
+        F("normalized_full_name"),
         Value(" "),
         Value(3),
         function="split_part",
@@ -69,17 +68,16 @@ def find_employees(params, *, organization_id=None):
     qs = (
         Employee.objects.select_related("organization")
         .filter(organization_id=org, last_seen_import_id=latest.pk)
-        .annotate(_normalized_full_name=normalized_full_name_expression())
-        .filter(Q(_normalized_full_name__icontains=normalized_q) | Q(personnel_number__icontains=q))
+        .filter(Q(normalized_full_name__icontains=normalized_q) | Q(personnel_number__icontains=q))
         .annotate(_sr_surname=surname, _sr_given=given_name, _sr_patronymic=patronymic)
         .annotate(
             _sr_rank=Case(
                 When(personnel_number__iexact=q, then=Value(0)),
                 When(_sr_surname__iexact=normalized_q, then=Value(0)),
-                When(_normalized_full_name__iexact=normalized_q, then=Value(0)),
+                When(normalized_full_name__iexact=normalized_q, then=Value(0)),
                 When(_sr_surname__istartswith=normalized_q, then=Value(1)),
                 When(personnel_number__istartswith=q, then=Value(1)),
-                When(_normalized_full_name__istartswith=normalized_q, then=Value(1)),
+                When(normalized_full_name__istartswith=normalized_q, then=Value(1)),
                 When(_sr_given__iexact=normalized_q, then=Value(2)),
                 When(_sr_given__istartswith=normalized_q, then=Value(3)),
                 When(_sr_patronymic__iexact=normalized_q, then=Value(4)),

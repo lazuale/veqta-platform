@@ -402,6 +402,8 @@ class HttpTests(TestCase):
         employee = self.people[0]
         employee.full_name = "Ёжов Иван—Петрович"
         employee.save(update_fields=["full_name"])
+        employee.refresh_from_db(fields=["normalized_full_name"])
+        self.assertEqual(employee.normalized_full_name, "ежов иван-петрович")
         query = "Ежов Иван-Петрович"
         search = self.client.get(
             "/workwear/api/ui/employees/",

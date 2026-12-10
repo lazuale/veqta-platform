@@ -24,7 +24,16 @@ from .factories import make_employees, make_import, make_items, make_organizatio
 from .test_import import make_sources
 
 
-def measure(label, operation, *, table=None, max_plan_rows=None, forbid_sort=False, **profile):
+def measure(
+    label,
+    operation,
+    *,
+    table=None,
+    max_plan_rows=None,
+    forbid_sort=False,
+    required_indexes=(),
+    **profile,
+):
     """Считаем вызовы SQL без накопления текстов запросов записи."""
     calls = 0
     selects = []
@@ -53,7 +62,13 @@ def measure(label, operation, *, table=None, max_plan_rows=None, forbid_sort=Fal
     }
     # План повторного выполнения не входит в время прикладной операции.
     # Не публикуем параметры запросов и строки справочника.
+    def plan_nodes(node):
+        yield node
+        for child in node.get("Plans", []):
+            yield from plan_nodes(child)
+
     plans = []
+    used_indexes = set()
     with connection.cursor() as cursor:
         for sql, params in selects:
             cursor.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params)
@@ -62,15 +77,12 @@ def measure(label, operation, *, table=None, max_plan_rows=None, forbid_sort=Fal
                 plan = json.loads(plan)
             info = plan[0]
             root = info["Plan"]
+            nodes = list(plan_nodes(root))
             if forbid_sort:
-
-                def plan_nodes(node):
-                    yield node
-                    for child in node.get("Plans", []):
-                        yield from plan_nodes(child)
-
-                sorts = [node for node in plan_nodes(root) if node["Node Type"] == "Sort"]
+                sorts = [node for node in nodes if node["Node Type"] == "Sort"]
                 assert not sorts, (label, sorts)
+            indexes = sorted({node["Index Name"] for node in nodes if node.get("Index Name")})
+            used_indexes.update(indexes)
             if max_plan_rows is not None:
                 assert root["Actual Rows"] * root["Actual Loops"] <= max_plan_rows, (
                     label,
@@ -80,6 +92,7 @@ def measure(label, operation, *, table=None, max_plan_rows=None, forbid_sort=Fal
             plans.append(
                 {
                     "node": root["Node Type"],
+                    "indexes": indexes,
                     "rows": root["Actual Rows"],
                     "loops": root["Actual Loops"],
                     "execution_ms": info["Execution Time"],
@@ -91,6 +104,10 @@ def measure(label, operation, *, table=None, max_plan_rows=None, forbid_sort=Fal
             )
     if table and not plans:
         raise AssertionError(f"Не получен план запроса к {table}")
+    missing_indexes = set(required_indexes) - used_indexes
+    if missing_indexes:
+        raise AssertionError(f"{label}: не использованы индексы {sorted(missing_indexes)}")
+    report["indexes"] = sorted(used_indexes)
     report["plans"] = plans
     print("VEQTA_PERF " + json.dumps(report, ensure_ascii=False, sort_keys=True), flush=True)
     return result
@@ -143,6 +160,7 @@ class PerformanceTests(TestCase):
             input_count=1,
             max_plan_rows=1,
             forbid_sort=True,
+            required_indexes=("ww_emp_name_trgm_idx",) if size >= 100_000 else (),
         )
         self.assertEqual([entry["status"] for entry in name_result], ["matched"])
         self.assertEqual(name_result[0]["candidates"][0]["full_name"], "Контрольный Иван Иванович")
@@ -197,6 +215,7 @@ class PerformanceTests(TestCase):
             table="workwear_employee",
             employees=size,
             input_count=1,
+            required_indexes=("ww_emp_number_trgm_idx",) if size >= 100_000 else (),
         )
         self.assertEqual(response.status_code, 200)
         body = response.json()

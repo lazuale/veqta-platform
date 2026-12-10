@@ -1,6 +1,7 @@
 """Ограничения Django дополняются защитой на стороне PostgreSQL."""
 
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
@@ -91,6 +92,17 @@ class Employee(models.Model):
     employee_guid = models.UUIDField(unique=True)
     personnel_number = models.CharField(max_length=64)
     full_name = models.CharField(max_length=255)
+    normalized_full_name = models.GeneratedField(
+        expression=models.Func(
+            models.F("full_name"),
+            models.Value("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯABCDEFGHIJKLMNOPQRSTUVWXYZё–—"),
+            models.Value("абвгдеежзийклмнопрстуфхцчшщъыьэюяabcdefghijklmnopqrstuvwxyzе--"),
+            function="translate",
+            output_field=models.CharField(max_length=255),
+        ),
+        output_field=models.CharField(max_length=255),
+        db_persist=True,
+    )
     position_name = models.CharField(
         max_length=255,
         blank=True,
@@ -120,6 +132,16 @@ class Employee(models.Model):
             models.Index(
                 fields=["organization", "personnel_number"],
                 name="ww_emp_org_number_idx",
+            ),
+            GinIndex(
+                fields=["normalized_full_name"],
+                opclasses=["gin_trgm_ops"],
+                name="ww_emp_name_trgm_idx",
+            ),
+            GinIndex(
+                fields=["personnel_number"],
+                opclasses=["gin_trgm_ops"],
+                name="ww_emp_number_trgm_idx",
             ),
         ]
         constraints = [
