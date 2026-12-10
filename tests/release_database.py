@@ -208,9 +208,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     """Проверяем только ожидаемые изменения новых миграций и сохранность остального."""
     previous_ids, current_ids = set(before_ids), set(after_ids)
     removed_ids, added_ids = previous_ids - current_ids, current_ids - previous_ids
-    assert len(removed_ids) == 2, "Миграция пересоздала неожиданные объекты PostgreSQL"
-    # Миграция 0007 добавляет пять объектов, 0008 — два GIN-индекса.
-    assert len(added_ids) == 7, "Миграция добавила неожиданные объекты PostgreSQL"
+    assert len(removed_ids) == 3, "Миграция пересоздала неожиданные объекты PostgreSQL"
+    # Миграции до 0007 добавляют пять объектов; 0008 заменяет B-tree и добавляет два GIN.
+    assert len(added_ids) == 8, "Миграция добавила неожиданные объекты PostgreSQL"
 
     for label in ("база", "схема"):
         assert after[label] == before[label], f"Неожиданно изменились: {label}"
@@ -269,6 +269,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
             assert previous[:3] == current[:3] and previous[4:] == current[4:], (
                 f"Неожиданно изменились метаданные public.{name}, кроме ACL"
             )
+        elif name == "ww_emp_org_number_idx":
+            assert previous[:4] == current[:4]
+            assert "USING btree (organization_id, normalized_personnel_number)" in current[4]
         else:
             assert current == previous, f"Неожиданно изменились метаданные public.{name}"
 

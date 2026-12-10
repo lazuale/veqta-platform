@@ -58,6 +58,17 @@ class Migration(migrations.Migration):
                 db_persist=True,
             ),
         ),
+        migrations.RemoveIndex(
+            model_name="employee",
+            name="ww_emp_org_number_idx",
+        ),
+        migrations.AddIndex(
+            model_name="employee",
+            index=models.Index(
+                fields=["organization", "normalized_personnel_number"],
+                name="ww_emp_org_number_idx",
+            ),
+        ),
         migrations.AddIndex(
             model_name="employee",
             index=GinIndex(

@@ -88,8 +88,12 @@ def _candidate_condition(lookups):
                     normalized_personnel_number__exact=item["number"]
                 )
         else:
+            term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
+                normalized_personnel_number__exact=item["number"]
+            )
             surname = item["surname"]
-            term = Q(normalized_full_name__contains=surname) if len(surname) >= 2 else Q(pk__in=[])
+            if len(surname) >= 2:
+                term |= Q(normalized_full_name__contains=surname)
         condition = term if condition is None else condition | term
     return condition if condition is not None else Q(pk__in=[])
 
@@ -158,7 +162,9 @@ def _matching_candidates(rows, item):
             parts[index + 1].startswith(value) for index, value in enumerate(item["name_parts"])
         ):
             matches.append(row)
-    return matches
+    if matches:
+        return matches
+    return [row for row in rows if normalize_number(row["personnel_number"]) == item["number"]]
 
 
 def resolve_many(*, lines, organization_id, latest, already):
