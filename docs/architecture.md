@@ -12,7 +12,8 @@ VEQTA — проект Django с отдельной базой PostgreSQL для
 | `workwear/services.py` | Жизненный цикл, атомарное изменение состава и журнал |
 | `workwear/eligibility.py`, `workwear/ingest_lock.py` | Проверка актуальности сотрудника и блокировка справочника |
 | `workwear/employee_lookup.py`, `workwear/repeats.py` | Разрешение строк массового подбора и расчёт повторов |
-| `workwear/api.py`, `workwear/ui_api.py` | HTTP-контракт, сериализация, параметры и ошибки |
+| `workwear/http.py` | Общие HTTP-механизмы JSON API: методы, сессия, CSRF, разбор JSON, права и преобразование ошибок |
+| `workwear/api.py`, `workwear/ui_api.py` | Раздельные конечные маршруты базовых операций заявок и специализированных операций интерфейса |
 | `workwear/importers/directories_1c.py`, `workwear/importers/acceptance.py` | Разбор CSV и транзакционная публикация справочника |
 | `workwear/management/commands/` | Импорт кадрового справочника и загрузка каталога |
 | `workwear/migrations/0001_initial.py` | Схема, составные FK и триггеры |
@@ -76,7 +77,7 @@ PostgreSQL заполняет `snapshot_*` при вставке, включая
 
 ## HTTP API
 
-Реестр доступен по `/workwear/`, карточка — по `/workwear/requests/<id>/`, API — по `/workwear/api/`. Точные параметры описаны у представлений в `workwear/api.py` и `workwear/ui_api.py` и проверяются тестами. Записывающие запросы передают `application/json` и CSRF, а изменения существующей заявки — `expected_version`.
+Реестр доступен по `/workwear/`, карточка — по `/workwear/requests/<id>/`, API — по `/workwear/api/`. Точные параметры описаны у представлений в `workwear/api.py` и `workwear/ui_api.py` и проверяются тестами. Общая HTTP-обработка вынесена в `workwear/http.py`. Записывающие запросы передают `application/json` и CSRF, а изменения существующей заявки — `expected_version`.
 
 | Маршрут относительно API | Назначение |
 |---|---|

@@ -1,5 +1,6 @@
 """Проверяем состав индекса Git и ограничения публикуемых SVG."""
 
+import ast
 import re
 import subprocess
 from pathlib import Path
@@ -35,6 +36,25 @@ class ApplicationSourcePolicyTests(SimpleTestCase):
                 self.assertEqual(len(problems), len(unexpected_imports))
                 for module, problem in zip(unexpected_imports, problems):
                     self.assertIn(f"Прямой импорт {module}", problem)
+
+    def test_workwear_api_adapters_use_shared_http_support(self):
+        root = Path(__file__).resolve().parents[1]
+        api_source = (root / "workwear/api.py").read_text(encoding="utf-8")
+        ui_api_source = (root / "workwear/ui_api.py").read_text(encoding="utf-8")
+        http_source = (root / "workwear/http.py").read_text(encoding="utf-8")
+
+        def relative_imports(source):
+            tree = ast.parse(source)
+            return {
+                (node.level, node.module)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+            }
+
+        self.assertIn((1, "http"), relative_imports(api_source))
+        self.assertIn((1, "http"), relative_imports(ui_api_source))
+        self.assertNotIn((1, "api"), relative_imports(ui_api_source))
+        self.assertNotIn((1, "ui_api"), relative_imports(http_source))
 
 
 class SvgSourcePolicyTests(SimpleTestCase):

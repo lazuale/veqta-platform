@@ -3,8 +3,8 @@
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from .api import endpoint, payload, positive_int, require_permission, respond, version
 from .eligibility import latest_import
+from .http import endpoint, payload, positive_int, require_permission, respond, version
 from .limits import (
     MAX_ITEMS_PER_MEMBER,
     MAX_JSON_BYTES,

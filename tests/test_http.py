@@ -14,8 +14,8 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from workwear import services
-from workwear.api import payload
 from workwear.employee_lookup import resolve_many
+from workwear.http import payload
 from workwear.limits import MAX_JSON_BYTES, MAX_SYNC_JSON_BYTES
 from workwear.models import Employee, EmployeeImport, Request, WorkwearEvent
 from workwear.queries import query_organization_id
