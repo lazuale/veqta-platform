@@ -197,7 +197,7 @@ def find_request_composition(request_id):
             "version",
             member_id=F("members__id"),
             employee_id=F("members__employee_id"),
-            organization_id=F("members__organization_id"),
+            member_organization_id=F("members__organization_id"),
             full_name=F("members__snapshot_full_name"),
             personnel_number=F("members__snapshot_personnel_number"),
             organization_name=F("members__snapshot_organization_name"),
@@ -224,7 +224,7 @@ def find_request_composition(request_id):
             member = {
                 "id": member_id,
                 "employee_id": row["employee_id"],
-                "organization_id": row["organization_id"],
+                "organization_id": row["member_organization_id"],
                 "full_name": row["full_name"],
                 "personnel_number": row["personnel_number"],
                 "snapshot_organization_name": row["organization_name"],
