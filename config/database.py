@@ -1,4 +1,5 @@
 """Проверяем роль, базу и транспорт PostgreSQL для VEQTA."""
+
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import CommandError
@@ -38,9 +39,14 @@ def verify_connection(database, name, role):
             FROM pg_roles WHERE rolname = session_user
         """)
         identity = cursor.fetchone()
-        if (not identity or identity[:4] != (name, role, role, True)
-                or (require_ssl and (len(identity) < 5 or identity[4] is not True))):
-            raise CommandError("Подключение PostgreSQL использует неверную БД, роль, режим триггеров или TLS")
+        if (
+            not identity
+            or identity[:4] != (name, role, role, True)
+            or (require_ssl and (len(identity) < 5 or identity[4] is not True))
+        ):
+            raise CommandError(
+                "Подключение PostgreSQL использует неверную БД, роль, режим триггеров или TLS"
+            )
 
 
 def check_connection(sender, connection, **kwargs):
@@ -67,7 +73,8 @@ def require_target(environment, database_name, *, migration=False):
 
 def revoke_relation_grants(cursor, name, *, sequence=False):
     """Отзываем явные права всех получателей, кроме владельца объекта."""
-    cursor.execute("""
+    cursor.execute(
+        """
         SELECT relowner = current_user::regrole AND current_user = session_user,
                ARRAY(SELECT DISTINCT roles.rolname FROM (
                    SELECT grantee FROM aclexplode(relacl)
@@ -79,13 +86,20 @@ def revoke_relation_grants(cursor, name, *, sequence=False):
                WHERE grants.grantee <> relowner)
         FROM pg_class AS relation
         WHERE relnamespace = 'public'::regnamespace AND relname = %s AND relkind = %s
-    """, [name, "S" if sequence else "r"])
+    """,
+        [name, "S" if sequence else "r"],
+    )
     result = cursor.fetchone()
     if not result or not result[0]:
         raise CommandError(f"Объект public.{name} отсутствует или не принадлежит роли подключения")
     if result[1]:
-        grantees = [sql.Identifier(role) if role is not None else sql.SQL("PUBLIC") for role in result[1]]
-        cursor.execute(sql.SQL("REVOKE ALL ON {} {} FROM {} CASCADE").format(
-            sql.SQL("SEQUENCE" if sequence else "TABLE"), sql.Identifier("public", name),
-            sql.SQL(", ").join(grantees),
-        ))
+        grantees = [
+            sql.Identifier(role) if role is not None else sql.SQL("PUBLIC") for role in result[1]
+        ]
+        cursor.execute(
+            sql.SQL("REVOKE ALL ON {} {} FROM {} CASCADE").format(
+                sql.SQL("SEQUENCE" if sequence else "TABLE"),
+                sql.Identifier("public", name),
+                sql.SQL(", ").join(grantees),
+            )
+        )

@@ -1,7 +1,8 @@
 """Проверяем состав индекса Git и ограничения публикуемых SVG."""
-from pathlib import Path
+
 import re
 import subprocess
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.test import SimpleTestCase
@@ -12,10 +13,22 @@ from scripts.check_source import inspect, inspect_index
 class ApplicationSourcePolicyTests(SimpleTestCase):
     def test_application_imports_respect_module_ownership(self):
         for path, source, unexpected_imports in (
-            ("portal/views.py", "import re, workwear.services as services\n", ("workwear.services",)),
+            (
+                "portal/views.py",
+                "import re, workwear.services as services\n",
+                ("workwear.services",),
+            ),
             ("workwear/pages.py", "from portal import views\n", ("portal",)),
-            ("workwear/importers/acceptance.py", "from .. import models\nfrom config.database import verify_connection\n", ()),
-            ("workwear/pages.py", '"""from portal import views"""\nfrom workwear import services\n', ()),
+            (
+                "workwear/importers/acceptance.py",
+                "from .. import models\nfrom config.database import verify_connection\n",
+                (),
+            ),
+            (
+                "workwear/pages.py",
+                '"""from portal import views"""\nfrom workwear import services\n',
+                (),
+            ),
         ):
             with self.subTest(path=path, source=source):
                 problems = inspect(Path(path), source.encode())
@@ -37,7 +50,8 @@ class SvgSourcePolicyTests(SimpleTestCase):
             next(value for value in pair if value)
             for pair in re.findall(
                 r"""^\s*(?:'([^']+)'|([A-Za-z][A-Za-z0-9-]*)):\s*'""",
-                match.group(1), re.M,
+                match.group(1),
+                re.M,
             )
         }
         paths = [
@@ -51,14 +65,17 @@ class SvgSourcePolicyTests(SimpleTestCase):
         sources += icon_source
         used = set(re.findall(r"""(?:icon|iconSvg)\(\s*['"]([^'"]+)['"]""", sources))
         used.update(
-            name for name in re.findall(r"""data-vq-icon=["']([^"']+)["']""", sources)
+            name
+            for name in re.findall(r"""data-vq-icon=["']([^"']+)["']""", sources)
             if "{" not in name and "}" not in name
         )
         used.update(re.findall(r"""['"]icon['"]\s*:\s*['"]([^'"]+)['"]""", sources))
         self.assertEqual(defined, used)
 
     def test_simple_svg_is_allowed_in_static_resources(self):
-        content = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20"/></svg>'
+        content = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20"/></svg>'
+        )
         self.assertEqual(inspect(Path("portal/static/portal/icons/example.svg"), content), [])
 
     def test_svg_is_rejected_outside_static_resources(self):
@@ -72,7 +89,9 @@ class SvgSourcePolicyTests(SimpleTestCase):
         self.assertIn("SVG содержит недопустимый элемент", problems)
 
     def test_svg_rejects_event_attributes(self):
-        content = b'<svg xmlns="http://www.w3.org/2000/svg"><path onclick="alert(1)" d="M2 2h20"/></svg>'
+        content = (
+            b'<svg xmlns="http://www.w3.org/2000/svg"><path onclick="alert(1)" d="M2 2h20"/></svg>'
+        )
         problems = inspect(Path("portal/static/portal/icons/example.svg"), content)
         self.assertIn("SVG содержит недопустимый атрибут", problems)
 
@@ -100,9 +119,20 @@ class GitSourcePolicyTests(SimpleTestCase):
 
     def git(self, *args):
         return subprocess.check_output(
-            ["git", "-c", "user.name=Тест", "-c", "user.email=test@example.invalid",
-             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
-            cwd=self.root, stderr=subprocess.PIPE,
+            [
+                "git",
+                "-c",
+                "user.name=Тест",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            cwd=self.root,
+            stderr=subprocess.PIPE,
         )
 
     def stage(self, name, data):
@@ -123,8 +153,14 @@ class GitSourcePolicyTests(SimpleTestCase):
         self.assertEqual(self.audit(), {Path("app.py"): []})
 
     def test_local_files_in_index_are_rejected_in_both_modes(self):
-        names = (".env", "private/local.txt", "data/local.txt", "backups/local.txt",
-                 "test-results/local.txt", ".venv/local.py")
+        names = (
+            ".env",
+            "private/local.txt",
+            "data/local.txt",
+            "backups/local.txt",
+            "test-results/local.txt",
+            ".venv/local.py",
+        )
         for name in names:
             self.stage(name, b"synthetic")
         for staged in (False, True):
@@ -138,8 +174,7 @@ class GitSourcePolicyTests(SimpleTestCase):
         self.stage("private/old.txt", b"synthetic")
         self.stage("app.py", b"print(1)\n")
         self.git("commit", "--quiet", "-m", "Тестовый исходный состав")
-        self.assertIn("В публикацию включён локальный файл",
-                      self.audit()[Path("private/old.txt")])
+        self.assertIn("В публикацию включён локальный файл", self.audit()[Path("private/old.txt")])
         self.assertEqual(self.audit(staged=True), {})
         self.stage("app.py", b"print(2)\n")
         self.assertEqual(self.audit(staged=True), {Path("app.py"): []})
@@ -159,8 +194,10 @@ class GitSourcePolicyTests(SimpleTestCase):
         self.git("add", "--", "app.py")
         for staged in (False, True):
             with self.subTest(staged=staged):
-                self.assertIn("Допускаются только обычные файлы Git",
-                              self.audit(staged=staged)[Path("app.py")])
+                self.assertIn(
+                    "Допускаются только обычные файлы Git",
+                    self.audit(staged=staged)[Path("app.py")],
+                )
 
     def test_deletion_is_not_a_published_file(self):
         self.stage("private/old.txt", b"synthetic")

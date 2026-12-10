@@ -1,10 +1,15 @@
 """Выход из системы требует POST и CSRF; остальные маршруты используют штатные представления Django."""
-from django.contrib.auth.views import LoginView, LogoutView, PasswordChangeView, PasswordChangeDoneView
+
+from django.contrib.auth.views import (
+    LoginView,
+    LogoutView,
+    PasswordChangeDoneView,
+    PasswordChangeView,
+)
 from django.urls import path
 
 from .forms import PlatformAuthenticationForm, PlatformPasswordChangeForm
 from .views import home, profile
-
 
 urlpatterns = [
     path("", home, name="home"),

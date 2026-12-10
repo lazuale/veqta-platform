@@ -1,4 +1,5 @@
 """Ограничения Django дополняются защитой на стороне PostgreSQL."""
+
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -8,11 +9,14 @@ from django.utils import timezone
 
 class Organization(models.Model):
     """Название для интерфейса может отличаться от названия в источнике."""
+
     name = models.CharField("Наименование", max_length=255)
-    external_id = models.CharField("Идентификатор 1С (orgExtId)", max_length=255,
-                                   unique=True, null=True, blank=True)
-    source_name = models.CharField("Последнее название из 1С", max_length=255,
-                                   blank=True, editable=False)
+    external_id = models.CharField(
+        "Идентификатор 1С (orgExtId)", max_length=255, unique=True, null=True, blank=True
+    )
+    source_name = models.CharField(
+        "Последнее название из 1С", max_length=255, blank=True, editable=False
+    )
     requests_enabled = models.BooleanField("Разрешено создавать заявки", default=False)
 
     class Meta:
@@ -22,9 +26,12 @@ class Organization(models.Model):
         constraints = [
             models.CheckConstraint(condition=Q(name__regex=r"\S"), name="ww_org_name_ck"),
             models.CheckConstraint(
-                condition=Q(external_id__isnull=True) | (
-                    Q(external_id__regex=r"^[^\s]+$") & Q(external_id=models.functions.Lower("external_id"))
-                ), name="ww_org_external_id_ck",
+                condition=Q(external_id__isnull=True)
+                | (
+                    Q(external_id__regex=r"^[^\s]+$")
+                    & Q(external_id=models.functions.Lower("external_id"))
+                ),
+                name="ww_org_external_id_ck",
             ),
         ]
 
@@ -38,6 +45,7 @@ class Organization(models.Model):
 
 class EmployeeImport(models.Model):
     """Дата источника не заменяется временем приёма."""
+
     employees_sha256 = models.CharField(max_length=64)
     positions_sha256 = models.CharField(max_length=64)
     units_sha256 = models.CharField(max_length=64)
@@ -71,9 +79,7 @@ class EmployeeImport(models.Model):
                 name="ww_import_hash_format_ck",
             ),
             models.CheckConstraint(
-                condition=Q(
-                    source_row_count__gte=F("employee_count")
-                ),
+                condition=Q(source_row_count__gte=F("employee_count")),
                 name="ww_import_counts_ck",
             ),
         ]
@@ -81,6 +87,7 @@ class EmployeeImport(models.Model):
 
 class Employee(models.Model):
     """GUID — постоянный ключ. Изменения справочника не переписывают данные заявок."""
+
     employee_guid = models.UUIDField(unique=True)
     personnel_number = models.CharField(max_length=64)
     full_name = models.CharField(max_length=255)
@@ -92,8 +99,9 @@ class Employee(models.Model):
         max_length=255,
         blank=True,
     )
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT,
-                                     related_name="employees", verbose_name="Организация")
+    organization = models.ForeignKey(
+        Organization, on_delete=models.PROTECT, related_name="employees", verbose_name="Организация"
+    )
     last_seen_import = models.ForeignKey(
         EmployeeImport,
         on_delete=models.PROTECT,
@@ -120,10 +128,7 @@ class Employee(models.Model):
                 name="ww_emp_id_org_uniq",
             ),
             models.CheckConstraint(
-                condition=(
-                    ~Q(personnel_number="")
-                    & ~Q(full_name="")
-                ),
+                condition=(~Q(personnel_number="") & ~Q(full_name="")),
                 name="ww_employee_required_ck",
             ),
         ]
@@ -134,11 +139,13 @@ class Employee(models.Model):
 
 class WorkwearItem(models.Model):
     """Назначения хранят данные позиции на момент выдачи."""
+
     code = models.CharField("Код", max_length=32, unique=True)
     name = models.CharField("Наименование", max_length=120)
     category = models.CharField("Категория", max_length=64)
-    validity_days = models.SmallIntegerField("Срок действия, дней",
-        validators=[MinValueValidator(1), MaxValueValidator(32767)])
+    validity_days = models.SmallIntegerField(
+        "Срок действия, дней", validators=[MinValueValidator(1), MaxValueValidator(32767)]
+    )
     is_active = models.BooleanField("Активна", default=True)
     sort_order = models.PositiveIntegerField("Порядок отображения", default=0)
 
@@ -152,11 +159,7 @@ class WorkwearItem(models.Model):
                 name="ww_item_validity_ck",
             ),
             models.CheckConstraint(
-                condition=(
-                    ~Q(code="")
-                    & ~Q(name="")
-                    & ~Q(category="")
-                ),
+                condition=(~Q(code="") & ~Q(name="") & ~Q(category="")),
                 name="ww_item_required_ck",
             ),
         ]
@@ -173,8 +176,10 @@ class RequestStatus(models.TextChoices):
 
 class Request(models.Model):
     """Версия защищает от конкурентной записи; переходы состояния проверяет БД."""
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT,
-                                     related_name="requests", verbose_name="Организация")
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.PROTECT, related_name="requests", verbose_name="Организация"
+    )
     snapshot_organization_name = models.CharField(max_length=255, editable=False)
     status = models.CharField(
         max_length=12,
@@ -266,6 +271,7 @@ class Request(models.Model):
 
 class RequestEmployee(models.Model):
     """Кадровые данные сохраняются при включении и не меняются задним числом."""
+
     request = models.ForeignKey(
         Request,
         on_delete=models.CASCADE,
@@ -276,8 +282,12 @@ class RequestEmployee(models.Model):
         on_delete=models.PROTECT,
         related_name="workwear_memberships",
     )
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT,
-                                     related_name="memberships", verbose_name="Организация")
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="memberships",
+        verbose_name="Организация",
+    )
 
     snapshot_full_name = models.CharField(
         max_length=255,
@@ -308,13 +318,18 @@ class RequestEmployee(models.Model):
                 fields=["request", "employee"],
                 name="ww_member_request_emp_uniq",
             ),
-            models.CheckConstraint(condition=~Q(snapshot_full_name="") & ~Q(snapshot_personnel_number="")
-                & ~Q(snapshot_organization_name=""), name="ww_member_snapshot_ck"),
+            models.CheckConstraint(
+                condition=~Q(snapshot_full_name="")
+                & ~Q(snapshot_personnel_number="")
+                & ~Q(snapshot_organization_name=""),
+                name="ww_member_snapshot_ck",
+            ),
         ]
 
 
 class RequestAssignment(models.Model):
     """Данные назначения не меняются вслед за каталогом."""
+
     request_employee = models.ForeignKey(
         RequestEmployee,
         on_delete=models.CASCADE,
@@ -340,7 +355,9 @@ class RequestAssignment(models.Model):
                 name="ww_assignment_validity_ck",
             ),
             models.CheckConstraint(
-                condition=~Q(snapshot_item_code="") & ~Q(snapshot_item_name="") & ~Q(snapshot_item_category=""),
+                condition=~Q(snapshot_item_code="")
+                & ~Q(snapshot_item_name="")
+                & ~Q(snapshot_item_category=""),
                 name="ww_assignment_snapshot_ck",
             ),
             models.UniqueConstraint(
@@ -353,6 +370,7 @@ class RequestAssignment(models.Model):
 class WorkwearEvent(models.Model):
     # История остаётся после удаления черновика, поэтому связь без FK.
     """История остаётся после удаления черновика. PostgreSQL запрещает менять и удалять события."""
+
     request_number = models.BigIntegerField()
     event_type = models.CharField(max_length=64)
     occurred_at = models.DateTimeField(

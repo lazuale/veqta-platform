@@ -1,11 +1,13 @@
 """Проверяем подключение под прикладной ролью после чистой установки."""
+
 from django.conf import settings
-from django.db import connection, DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
 from psycopg import sql
 
 from config.database import database_role, require_target
 from workwear import services
 from workwear.models import Request, WorkwearEvent
+
 from .factories import make_employees, make_import, make_items, make_organization, make_user
 
 
@@ -49,8 +51,14 @@ def check_runtime_permissions():
     req = services.create_request(organization_id=organization.pk, actor=actor)
     # Состав и завершение проходят через единый сервис синхронизации.
     from workwear.services import save_draft
-    save_draft(request_id=req.pk, actor=actor, expected_version=req.version,
-        members=[{"employee_id": people[0].pk, "item_ids": [items[0].pk]}], finish=True)
+
+    save_draft(
+        request_id=req.pk,
+        actor=actor,
+        expected_version=req.version,
+        members=[{"employee_id": people[0].pk, "item_ids": [items[0].pk]}],
+        finish=True,
+    )
     assert Request.objects.get(pk=req.pk).status == "closed"
     event = WorkwearEvent.objects.filter(request_number=req.pk).first()
     denied("DELETE FROM workwear_workwearevent WHERE id=%s", [event.pk])
@@ -59,9 +67,15 @@ def check_runtime_permissions():
     denied("DELETE FROM workwear_request WHERE id=%s", [req.pk], "23514")
     draft = services.create_request(organization_id=organization.pk, actor=actor)
     other = make_employees(source, 1, make_organization("Другая организация проверки прав"))[0]
-    denied("""INSERT INTO workwear_requestemployee
+    denied(
+        """INSERT INTO workwear_requestemployee
         (request_id, employee_id, organization_id, snapshot_full_name,
          snapshot_personnel_number, snapshot_organization_name, snapshot_position_name, snapshot_department_name)
-        VALUES (%s, %s, %s, '', '', '', '', '')""", [draft.pk, other.pk, organization.pk], "23503")
+        VALUES (%s, %s, %s, '', '', '', '', '')""",
+        [draft.pk, other.pk, organization.pk],
+        "23503",
+    )
     assert Request.objects.get(pk=req.pk).status == "closed"
-    print("Прикладная роль: ORM/Admin/API работают; DDL, отключение guards, удаление истории, закрытые заявки и чужая организация запрещены")
+    print(
+        "Прикладная роль: ORM/Admin/API работают; DDL, отключение guards, удаление истории, закрытые заявки и чужая организация запрещены"
+    )

@@ -1,4 +1,5 @@
 """Страницы Workwear используют те же выборки и операции, что и API."""
+
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.http import Http404, QueryDict
@@ -15,10 +16,26 @@ from .eligibility import latest_import
 from .forms import BulkLookupForm, CreateRequestForm
 from .limits import MAX_ITEMS_PER_MEMBER, MAX_REPEAT_PAIRS, MAX_REQUEST_MEMBERS
 from .models import Organization, Request, RequestStatus, WorkwearItem
-from .queries import find_employee_history, find_employees, find_events, find_request_page, find_requests, resolve_employees
+from .queries import (
+    find_employee_history,
+    find_employees,
+    find_events,
+    find_request_page,
+    find_requests,
+    resolve_employees,
+)
 
-
-REGISTRY_FILTERS = ("q", "organization_id", "status", "date_basis", "date_from", "date_to", "sort", "offset", "limit")
+REGISTRY_FILTERS = (
+    "q",
+    "organization_id",
+    "status",
+    "date_basis",
+    "date_from",
+    "date_to",
+    "sort",
+    "offset",
+    "limit",
+)
 MEMBERS_PER_PAGE = 40
 
 
@@ -44,7 +61,9 @@ def index(request):
     context = {}
     status = 200
     canonical_url = None
-    fragment = request.headers.get("HX-Request") == "true" and not request.headers.get("HX-History-Restore-Request")
+    fragment = request.headers.get("HX-Request") == "true" and not request.headers.get(
+        "HX-History-Restore-Request"
+    )
     try:
         page = find_requests(request.GET, clamp_offset=True)
     except ValidationError as error:
@@ -86,15 +105,21 @@ def create(request):
     form = CreateRequestForm(request.POST if request.method == "POST" else None)
     if form.is_valid():
         try:
-            draft = services.create_request(organization_id=form.cleaned_data["organization_id"].pk, actor=request.user)
+            draft = services.create_request(
+                organization_id=form.cleaned_data["organization_id"].pk, actor=request.user
+            )
         except ValidationError as error:
             form.add_error("organization_id", error)
         else:
             return redirect("workwear_page:detail", request_id=draft.pk)
-    return render(request, "workwear/create.html", {
-        "form": form,
-        "has_organizations": form.fields["organization_id"].queryset.exists(),
-    })
+    return render(
+        request,
+        "workwear/create.html",
+        {
+            "form": form,
+            "has_organizations": form.fields["organization_id"].queryset.exists(),
+        },
+    )
 
 
 @login_required
@@ -105,7 +130,10 @@ def detail(request, request_id):
     can_change = request.user.has_perm("workwear.change_request")
     try:
         record, page = find_request_page(
-            request_id, request.GET.get("page"), page_size=MEMBERS_PER_PAGE, can_change=can_change,
+            request_id,
+            request.GET.get("page"),
+            page_size=MEMBERS_PER_PAGE,
+            can_change=can_change,
         )
     except Request.DoesNotExist as error:
         raise Http404 from error
@@ -113,22 +141,34 @@ def detail(request, request_id):
     editable = status == RequestStatus.DRAFT and can_change
     can_pick = editable and request.user.has_perm("workwear.view_employee")
     can_assign = can_pick and request.user.has_perm("workwear.view_workwearitem")
-    catalog = list(
-        WorkwearItem.objects.values("id", "name", "category", "validity_days", "is_active")
-    ) if can_assign else []
+    catalog = (
+        list(WorkwearItem.objects.values("id", "name", "category", "validity_days", "is_active"))
+        if can_assign
+        else []
+    )
     query = QueryDict(request.GET.get("registry", ""))
     state = {
         **composition_state(record["members"] if editable else page.object_list),
-        "version": record["version"], "catalog": catalog,
-        "limit_members": MAX_REQUEST_MEMBERS, "limit_assignments": MAX_ITEMS_PER_MEMBER,
-        "limit_repeat_pairs": MAX_REPEAT_PAIRS, "page_size": MEMBERS_PER_PAGE,
+        "version": record["version"],
+        "catalog": catalog,
+        "limit_members": MAX_REQUEST_MEMBERS,
+        "limit_assignments": MAX_ITEMS_PER_MEMBER,
+        "limit_repeat_pairs": MAX_REPEAT_PAIRS,
+        "page_size": MEMBERS_PER_PAGE,
     }
     context = {
-        "record": record, "status_label": status.label,
-        "editable": editable, "can_pick": can_pick, "can_assign": can_assign,
-        "can_check_repeats": status != RequestStatus.HISTORICAL and request.user.has_perm("workwear.view_employee"),
-        "catalog": catalog, "active_catalog": any(item["is_active"] for item in catalog),
-        "page": page, "registry_url": registry_link(query), "registry_query": query.urlencode(),
+        "record": record,
+        "status_label": status.label,
+        "editable": editable,
+        "can_pick": can_pick,
+        "can_assign": can_assign,
+        "can_check_repeats": status != RequestStatus.HISTORICAL
+        and request.user.has_perm("workwear.view_employee"),
+        "catalog": catalog,
+        "active_catalog": any(item["is_active"] for item in catalog),
+        "page": page,
+        "registry_url": registry_link(query),
+        "registry_query": query.urlencode(),
         "state_script": json_script(state, "request-state", encoder=CompositionJSONEncoder),
         "latest_import": latest_import() if can_pick else None,
     }
@@ -136,7 +176,10 @@ def detail(request, request_id):
 
 
 @login_required
-@permission_required(("workwear.view_request", "workwear.change_request", "workwear.view_employee"), raise_exception=True)
+@permission_required(
+    ("workwear.view_request", "workwear.change_request", "workwear.view_employee"),
+    raise_exception=True,
+)
 @require_safe
 @never_cache
 def employees(request, request_id):
@@ -146,18 +189,34 @@ def employees(request, request_id):
     try:
         page = find_employees(params, organization_id=draft.organization_id)
     except ValidationError as error:
-        return render(request, "workwear/employee_results.html", context | {"error": error.messages[0]}, status=400)
+        return render(
+            request,
+            "workwear/employee_results.html",
+            context | {"error": error.messages[0]},
+            status=400,
+        )
     offset, limit = page["offset"], page["limit"]
     url = "workwear_page:employees"
     if offset:
-        page["previous_url"] = reverse(url, args=[request_id], query={"q": context["q"], "limit": limit, "offset": max(0, offset - limit)})
+        page["previous_url"] = reverse(
+            url,
+            args=[request_id],
+            query={"q": context["q"], "limit": limit, "offset": max(0, offset - limit)},
+        )
     if page["has_more"]:
-        page["next_url"] = reverse(url, args=[request_id], query={"q": context["q"], "limit": limit, "offset": offset + limit})
+        page["next_url"] = reverse(
+            url,
+            args=[request_id],
+            query={"q": context["q"], "limit": limit, "offset": offset + limit},
+        )
     return render(request, "workwear/employee_results.html", context | {"page": page})
 
 
 @login_required
-@permission_required(("workwear.view_request", "workwear.change_request", "workwear.view_employee"), raise_exception=True)
+@permission_required(
+    ("workwear.view_request", "workwear.change_request", "workwear.view_employee"),
+    raise_exception=True,
+)
 @require_POST
 @never_cache
 def bulk_lookup(request, request_id):
@@ -165,9 +224,12 @@ def bulk_lookup(request, request_id):
     form = BulkLookupForm(request.POST)
     template = "workwear/bulk_results.html"
     if not form.is_valid():
-        return render(request, template, {"error": "Проверьте длину списка и повторите подбор."}, status=400)
+        return render(
+            request, template, {"error": "Проверьте длину списка и повторите подбор."}, status=400
+        )
     obj = {
-        "organization_id": draft.organization_id, "request_id": draft.pk,
+        "organization_id": draft.organization_id,
+        "request_id": draft.pk,
         "lines": [line.strip() for line in form.cleaned_data["lines"].splitlines() if line.strip()],
         "present_employee_ids": form.cleaned_data["present_employee_ids"],
     }
@@ -193,9 +255,13 @@ def events(request, request_id):
     offset, limit = page["offset"], page["limit"]
     url = "workwear_page:events"
     if offset:
-        page["previous_url"] = reverse(url, args=[request_id], query={"limit": limit, "offset": max(0, offset - limit)})
+        page["previous_url"] = reverse(
+            url, args=[request_id], query={"limit": limit, "offset": max(0, offset - limit)}
+        )
     if page["has_more"]:
-        page["next_url"] = reverse(url, args=[request_id], query={"limit": limit, "offset": offset + limit})
+        page["next_url"] = reverse(
+            url, args=[request_id], query={"limit": limit, "offset": offset + limit}
+        )
     return render(request, template, {"page": page})
 
 

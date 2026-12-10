@@ -1,6 +1,7 @@
 """Проверяем согласованное чтение карточки и состава заявки."""
-from django.db import connection
+
 from django.contrib.auth.models import Permission
+from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -18,10 +19,13 @@ class RequestDetailSnapshotTests(TestCase):
         people = make_employees(snapshot, count=2)
         item = make_items(1)[0]
         request = services.create_request(
-            organization_id=people[0].organization_id, actor=actor,
+            organization_id=people[0].organization_id,
+            actor=actor,
         )
         save_draft(
-            request_id=request.pk, actor=actor, expected_version=request.version,
+            request_id=request.pk,
+            actor=actor,
+            expected_version=request.version,
             members=[{"employee_id": people[0].pk, "item_ids": [item.pk]}],
             finish=False,
         )
@@ -32,7 +36,8 @@ class RequestDetailSnapshotTests(TestCase):
             response = client.get(f"/workwear/api/requests/{request.pk}/")
 
         detail_queries = [
-            query["sql"] for query in captured.captured_queries
+            query["sql"]
+            for query in captured.captured_queries
             if '"workwear_request"' in query["sql"]
         ]
         self.assertEqual(len(detail_queries), 1)
@@ -46,11 +51,14 @@ class RequestDetailSnapshotTests(TestCase):
         self.assertEqual(body["members"][0]["assignments"][0]["item_id"], item.pk)
         compact = client.get(f"/workwear/api/requests/{request.pk}/", {"view": "composition"})
         self.assertIn("no-store", compact.headers["Cache-Control"])
-        self.assertEqual(compact.json(), {
-            "version": body["version"],
-            "members": [body["members"][0] | {"assignments": [0]}],
-            "snapshots": [[item.pk, item.name, item.category, item.validity_days]],
-        })
+        self.assertEqual(
+            compact.json(),
+            {
+                "version": body["version"],
+                "members": [body["members"][0] | {"assignments": [0]}],
+                "snapshots": [[item.pk, item.name, item.category, item.validity_days]],
+            },
+        )
 
     def test_closed_composition_limits_member_join_to_one_page(self):
         actor = make_user()
@@ -58,8 +66,13 @@ class RequestDetailSnapshotTests(TestCase):
         items = make_items(2)
         request = services.create_request(organization_id=people[0].organization_id, actor=actor)
         completion = save_draft(
-            request_id=request.pk, actor=actor, expected_version=request.version,
-            members=[{"employee_id": person.pk, "item_ids": [item.pk for item in items]} for person in people],
+            request_id=request.pk,
+            actor=actor,
+            expected_version=request.version,
+            members=[
+                {"employee_id": person.pk, "item_ids": [item.pk for item in items]}
+                for person in people
+            ],
             finish=True,
         )
         self.client.force_login(actor)
@@ -69,10 +82,14 @@ class RequestDetailSnapshotTests(TestCase):
         page = response.context["page"]
         self.assertEqual(page.paginator.count, 42)
         self.assertEqual(response.context["record"]["version"], completion.version)
-        self.assertEqual([member["employee_id"] for member in page], [person.pk for person in people[40:]])
+        self.assertEqual(
+            [member["employee_id"] for member in page], [person.pk for person in people[40:]]
+        )
         self.assertTrue(all(len(member["assignments"]) == 2 for member in page))
         assignment_queries = [
-            query["sql"] for query in captured.captured_queries if '"workwear_requestassignment"' in query["sql"]
+            query["sql"]
+            for query in captured.captured_queries
+            if '"workwear_requestassignment"' in query["sql"]
         ]
         self.assertEqual(len(assignment_queries), 1)
         self.assertIn("LIMIT 2 OFFSET 40", assignment_queries[0])
@@ -82,9 +99,12 @@ class RequestDetailSnapshotTests(TestCase):
         person = make_employees(make_import(employee_count=1), count=1)[0]
         request = services.create_request(organization_id=person.organization_id, actor=actor)
         reader = make_user(administrator=False)
-        reader.user_permissions.add(Permission.objects.get(
-            content_type__app_label="workwear", codename="view_request",
-        ))
+        reader.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="workwear",
+                codename="view_request",
+            )
+        )
         self.client.force_login(reader)
         response = self.client.get(f"/workwear/requests/{request.pk}/")
         self.assertContains(response, "В заявке пока нет сотрудников.")
@@ -96,7 +116,9 @@ class RequestDetailSnapshotTests(TestCase):
         item = make_items(1)[0]
         request = services.create_request(organization_id=people[0].organization_id, actor=actor)
         completion = save_draft(
-            request_id=request.pk, actor=actor, expected_version=request.version,
+            request_id=request.pk,
+            actor=actor,
+            expected_version=request.version,
             members=[{"employee_id": person.pk, "item_ids": [item.pk]} for person in people],
             finish=True,
         )
@@ -105,9 +127,15 @@ class RequestDetailSnapshotTests(TestCase):
 
         def reopen_before_join(execute, sql, params, many, context):
             nonlocal reopened
-            if reopened is None and '"page_members"' in sql and '"workwear_requestassignment"' in sql:
+            if (
+                reopened is None
+                and '"page_members"' in sql
+                and '"workwear_requestassignment"' in sql
+            ):
                 reopened = services.reopen_request(
-                    request_id=request.pk, actor=actor, expected_version=completion.version,
+                    request_id=request.pk,
+                    actor=actor,
+                    expected_version=completion.version,
                 )
             return execute(sql, params, many, context)
 

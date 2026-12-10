@@ -13,38 +13,50 @@ def query_organization_id(value):
     if not value or not value.isascii() or not value.isdecimal() or len(value) > 19:
         raise ValidationError("Недопустимая организация")
     number = int(value)
-    if number <= 0 or number > 9223372036854775807 or not Organization.objects.filter(pk=number).exists():
+    if (
+        number <= 0
+        or number > 9223372036854775807
+        or not Organization.objects.filter(pk=number).exists()
+    ):
         raise ValidationError("Недопустимая организация")
     return number
 
 
 class RegistryFiltersForm(forms.Form):
     organization_id = forms.CharField(
-        required=False, max_length=19,
+        required=False,
+        max_length=19,
         error_messages={"max_length": "Слишком длинный параметр organization_id"},
     )
     status = forms.ChoiceField(
-        required=False, choices=RequestStatus.choices,
+        required=False,
+        choices=RequestStatus.choices,
         error_messages={"invalid_choice": "Недопустимый статус"},
     )
     q = forms.CharField(
-        required=False, max_length=120, validators=[validate_text],
+        required=False,
+        max_length=120,
+        validators=[validate_text],
         error_messages={"max_length": "Слишком длинный параметр q"},
     )
     date_basis = forms.ChoiceField(
-        required=False, choices=(("created", "Дата заявки"), ("completed", "Дата завершения")),
+        required=False,
+        choices=(("created", "Дата заявки"), ("completed", "Дата завершения")),
         error_messages={"invalid_choice": "Недопустимый вид даты"},
     )
     date_from = forms.DateField(
-        required=False, input_formats=["%Y-%m-%d"],
+        required=False,
+        input_formats=["%Y-%m-%d"],
         error_messages={"invalid": "Дата должна иметь формат YYYY-MM-DD"},
     )
     date_to = forms.DateField(
-        required=False, input_formats=["%Y-%m-%d"],
+        required=False,
+        input_formats=["%Y-%m-%d"],
         error_messages={"invalid": "Дата должна иметь формат YYYY-MM-DD"},
     )
     sort = forms.ChoiceField(
-        required=False, choices=(("newest", "Сначала новые"), ("oldest", "Сначала старые")),
+        required=False,
+        choices=(("newest", "Сначала новые"), ("oldest", "Сначала старые")),
         error_messages={"invalid_choice": "Недопустимый порядок сортировки"},
     )
 

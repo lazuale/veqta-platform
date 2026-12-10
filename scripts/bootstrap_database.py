@@ -1,8 +1,9 @@
 """Создаём роли и базу с помощью psql и SCRAM-верификаторов libpq."""
+
 import argparse
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import psycopg
 
@@ -25,10 +26,14 @@ def main():
             ("VEQTA_MIGRATOR_VERIFIER", f"{runtime}_migrator", migration_password),
         ):
             environment[name] = connection.pgconn.encrypt_password(
-                password.encode(), role.encode(), algorithm=b"scram-sha-256",
+                password.encode(),
+                role.encode(),
+                algorithm=b"scram-sha-256",
             ).decode("ascii")
 
-    sql_file = Path(__file__).resolve().parent.parent / "deploy" / "postgresql" / f"{args.environment}.sql"
+    sql_file = (
+        Path(__file__).resolve().parent.parent / "deploy" / "postgresql" / f"{args.environment}.sql"
+    )
     command = ["psql", "-Xw", "-d", "postgres", "-f", str(sql_file)]
     if args.roles_only:
         command.extend(["-v", "roles_only=1"])

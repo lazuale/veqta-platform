@@ -17,7 +17,12 @@ def composition_state(members):
     for member in members:
         choices = []
         for assignment in member["assignments"]:
-            snapshot = (assignment["item_id"], assignment["name"], assignment["category"], assignment["validity_days"])
+            snapshot = (
+                assignment["item_id"],
+                assignment["name"],
+                assignment["category"],
+                assignment["validity_days"],
+            )
             choices.append(snapshots.setdefault(snapshot, len(snapshots)))
         rows.append(member | {"assignments": choices})
     return {"members": rows, "snapshots": list(snapshots)}

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Проверяем сторонние файлы и выбранные контуры Lucide по манифесту."""
-from hashlib import sha256
+
 import json
-from pathlib import Path
 import re
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 from check_source import ROOT, VENDOR_MANIFEST
 
@@ -59,7 +60,9 @@ def main():
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:
-        print(f"Проверено сторонних файлов: {len(manifest['files'])}; контуров: {len(manifest['lucide']['icons'])}")
+        print(
+            f"Проверено сторонних файлов: {len(manifest['files'])}; контуров: {len(manifest['lucide']['icons'])}"
+        )
     return bool(problems)
 
 

@@ -26,26 +26,17 @@ class HistoricalSourceTests(SimpleTestCase):
         self.assertEqual(parsed.rows[2].request_date.isoformat(), "2026-01-02")
 
     def test_empty_required_value_is_rejected(self):
-        source = (
-            "Табельный номер;Спец. Одежда;Дата заявки\n"
-            "00123;;01.01.2026\n"
-        )
+        source = "Табельный номер;Спец. Одежда;Дата заявки\n00123;;01.01.2026\n"
         with self.assertRaises(ImportRejected):
             parse_source_text(source)
 
     def test_unknown_date_format_is_rejected(self):
-        source = (
-            "Табельный номер;Спец. Одежда;Дата заявки\n"
-            "00123;Каска;01/01/2026\n"
-        )
+        source = "Табельный номер;Спец. Одежда;Дата заявки\n00123;Каска;01/01/2026\n"
         with self.assertRaises(ImportRejected):
             parse_source_text(source)
 
     def test_header_order_is_part_of_the_contract(self):
-        source = (
-            "Спец. Одежда;Табельный номер;Дата заявки\n"
-            "Каска;00123;01.01.2026\n"
-        )
+        source = "Спец. Одежда;Табельный номер;Дата заявки\nКаска;00123;01.01.2026\n"
         with self.assertRaises(ImportRejected):
             parse_source_text(source)
 

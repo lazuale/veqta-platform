@@ -1,8 +1,14 @@
 """Проверяем методы, сессию и CSRF. Ошибки БД не раскрываем в ответах."""
+
 import json
 from functools import wraps
 
-from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, RequestDataTooBig, ValidationError
+from django.core.exceptions import (
+    ObjectDoesNotExist,
+    PermissionDenied,
+    RequestDataTooBig,
+    ValidationError,
+)
 from django.db import IntegrityError
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
@@ -11,9 +17,8 @@ from django.views.decorators.csrf import csrf_protect
 
 from . import services
 from .composition import CompositionJSONEncoder, composition_state
-from .queries import find_request
-
 from .limits import MAX_JSON_BYTES
+from .queries import find_request
 
 
 def respond(data, status=200):
@@ -26,6 +31,7 @@ def error(status, code, message):
 
 def endpoint(*methods):
     """Проверяем метод, сессию и CSRF. Ошибки целостности возвращаем без подробностей SQL."""
+
     def decorate(view):
         @never_cache
         @csrf_protect
@@ -51,8 +57,14 @@ def endpoint(*methods):
                 return error(404, "not_found", "Объект не найден")
             except IntegrityError:
                 # Не раскрываем SQL и имена ограничений в ответе.
-                return error(409, "integrity_conflict", "Не удалось выполнить действие из-за конфликта данных")
+                return error(
+                    409,
+                    "integrity_conflict",
+                    "Не удалось выполнить действие из-за конфликта данных",
+                )
+
         return wrapped
+
     return decorate
 
 
@@ -80,17 +92,24 @@ def payload(request, *fields, optional_fields=(), max_bytes=MAX_JSON_BYTES):
         raise RequestDataTooBig
     try:
         obj = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         raise ValidationError("Некорректный JSON")
-    if (not isinstance(obj, dict)
-            or not set(fields).issubset(obj)
-            or not set(obj).issubset(set(fields) | set(optional_fields))):
+    if (
+        not isinstance(obj, dict)
+        or not set(fields).issubset(obj)
+        or not set(obj).issubset(set(fields) | set(optional_fields))
+    ):
         raise ValidationError("Неверный набор полей запроса")
     return obj
 
 
 def positive_int(value, field):
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > 9223372036854775807:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value <= 0
+        or value > 9223372036854775807
+    ):
         raise ValidationError(f"Поле {field} должно быть положительным целым числом")
     return value
 
@@ -101,8 +120,11 @@ def version(obj):
 
 def as_request(req):
     return {
-        "id": req.pk, "organization_id": req.organization_id, "snapshot_organization_name": req.snapshot_organization_name,
-        "status": req.status, "version": req.version,
+        "id": req.pk,
+        "organization_id": req.organization_id,
+        "snapshot_organization_name": req.snapshot_organization_name,
+        "status": req.status,
+        "version": req.version,
         "created_at": req.created_at.isoformat(),
         "historical_date": req.historical_date.isoformat() if req.historical_date else None,
         "completed_at": req.completed_at.isoformat() if req.completed_at else None,
@@ -119,7 +141,9 @@ def session(request):
 @endpoint("POST")
 def request_collection(request):
     obj = payload(request, "organization_id")
-    req = services.create_request(organization_id=positive_int(obj["organization_id"], "organization_id"), actor=request.user)
+    req = services.create_request(
+        organization_id=positive_int(obj["organization_id"], "organization_id"), actor=request.user
+    )
     return respond({"request": as_request(req)}, 201)
 
 
@@ -127,7 +151,9 @@ def request_collection(request):
 def request_detail(request, request_id):
     if request.method == "DELETE":
         obj = payload(request, "expected_version")
-        services.delete_draft(request_id=request_id, actor=request.user, expected_version=version(obj))
+        services.delete_draft(
+            request_id=request_id, actor=request.user, expected_version=version(obj)
+        )
         return respond({"deleted": True})
     require_permission(request, "view_request")
     result = find_request(request_id)

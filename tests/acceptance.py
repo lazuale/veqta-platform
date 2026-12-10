@@ -1,23 +1,27 @@
 """Приёмочные проверки конкурентной записи и интерфейса на временной базе."""
+
 import argparse
-from datetime import date
-from concurrent.futures import ThreadPoolExecutor
 import os
-from pathlib import Path
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from pathlib import Path
 from threading import Barrier
 from time import perf_counter
 from uuid import uuid4
+
 from .browser_support import live_server, sign_in
 
 
 def check_race(actor, people, items):
     """Проверяем гонку двух пользователей за одну пару сотрудник–позиция."""
-    from django.db import connections
     from django.contrib.auth import get_user_model
+    from django.db import connections
+
     from workwear import services
     from workwear.models import RequestAssignment, WorkwearEvent
     from workwear.services import save_draft
+
     from .factories import make_user
 
     person, item = people[0], items[0]
@@ -47,9 +51,11 @@ def check_race(actor, people, items):
     assert sorted(results) == ["conflict", "saved"], results
 
     req.refresh_from_db()
-    pairs = list(RequestAssignment.objects.filter(
-        request_employee__request_id=req.pk,
-    ).values_list("request_employee__employee_id", "item_id"))
+    pairs = list(
+        RequestAssignment.objects.filter(
+            request_employee__request_id=req.pk,
+        ).values_list("request_employee__employee_id", "item_id")
+    )
     assert req.version == 2 and req.members.count() == 1
     assert pairs == [(person.pk, item.pk)], pairs
     assert WorkwearEvent.objects.filter(request_number=req.pk).count() == 2
@@ -58,32 +64,47 @@ def check_race(actor, people, items):
         "одна запись, один конфликт версии, история без частичных изменений",
         flush=True,
     )
+
+
 def check_parallel_load(organization_id, employee_ids, item_ids, users=8):
-    from django.db import connections
     from django.contrib.auth import get_user_model
+    from django.db import connections
     from django.test.utils import CaptureQueriesContext
+
     from workwear import services
     from workwear.models import RequestAssignment, WorkwearEvent
     from workwear.services import save_draft
+
     from .factories import make_user
+
     actors = [make_user() for _ in range(users)]
-    requests = [(user.pk, services.create_request(organization_id=organization_id, actor=user).pk) for user in actors]
+    requests = [
+        (user.pk, services.create_request(organization_id=organization_id, actor=user).pk)
+        for user in actors
+    ]
     barrier = Barrier(users)
     members = [{"employee_id": person, "item_ids": item_ids} for person in employee_ids]
 
     def worker(arguments):
         connection = connections["default"]
-        connection.settings_dict = {**connection.settings_dict, "USER": "svc_platform_dev",
-                                    "PASSWORD": os.environ["DB_RUNTIME_PASSWORD"]}
+        connection.settings_dict = {
+            **connection.settings_dict,
+            "USER": "svc_platform_dev",
+            "PASSWORD": os.environ["DB_RUNTIME_PASSWORD"],
+        }
         try:
             user_id, request_id = arguments
             user = get_user_model().objects.get(pk=user_id)
             barrier.wait(timeout=15)
             started = perf_counter()
             with CaptureQueriesContext(connection) as queries:
-                result = save_draft(request_id=request_id, actor=user, expected_version=1, members=members)
+                result = save_draft(
+                    request_id=request_id, actor=user, expected_version=1, members=members
+                )
             seconds = perf_counter() - started
-            count = RequestAssignment.objects.filter(request_employee__request_id=request_id).count()
+            count = RequestAssignment.objects.filter(
+                request_employee__request_id=request_id
+            ).count()
             assert count == len(employee_ids) * len(item_ids) and result.version == 2
             assert WorkwearEvent.objects.filter(request_number=request_id).count() == 2
             return {"seconds": round(seconds, 3), "sql_queries": len(queries), "assignments": count}
@@ -93,20 +114,29 @@ def check_parallel_load(organization_id, employee_ids, item_ids, users=8):
     started = perf_counter()
     with ThreadPoolExecutor(max_workers=users) as pool:
         results = list(pool.map(worker, requests))
-    report = {"users": users, "employees_per_user": len(employee_ids), "items_per_employee": len(item_ids),
-              "total_seconds": round(perf_counter()-started, 3), "sessions": results,
-              "scope": "concurrent application-role service transactions; local PostgreSQL"}
-    print(f"Параллельные прикладные сеансы: {users} × {len(employee_ids)} × {len(item_ids)} — успешно", flush=True)
+    report = {
+        "users": users,
+        "employees_per_user": len(employee_ids),
+        "items_per_employee": len(item_ids),
+        "total_seconds": round(perf_counter() - started, 3),
+        "sessions": results,
+        "scope": "concurrent application-role service transactions; local PostgreSQL",
+    }
+    print(
+        f"Параллельные прикладные сеансы: {users} × {len(employee_ids)} × {len(item_ids)} — успешно",
+        flush=True,
+    )
     return report
 
 
 def check_http_load(server, organization_id, employee_ids, item_ids):
-    from http.cookiejar import CookieJar
     import json
     import ssl
     import urllib.error
     import urllib.parse
     import urllib.request
+    from http.cookiejar import CookieJar
+
     from .browser_support import database_call
     from .browser_workwear import persisted
     from .factories import make_user
@@ -124,11 +154,15 @@ def check_http_load(server, organization_id, employee_ids, item_ids):
     users = database_call(identities)
     base = server.url
     context = ssl.create_default_context(cafile=str(server.ca_file)) if server.ca_file else None
+
     class Session:
         def __init__(self):
             self.cookies = CookieJar()
-            self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                urllib.request.HTTPCookieProcessor(self.cookies), urllib.request.HTTPSHandler(context=context))
+            self.opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),
+                urllib.request.HTTPCookieProcessor(self.cookies),
+                urllib.request.HTTPSHandler(context=context),
+            )
             self.csrf = None
             self.measurements = []
 
@@ -152,58 +186,88 @@ def check_http_load(server, organization_id, employee_ids, item_ids):
                 response = error
             with response:
                 payload = response.read()
-                record = {"method": method, "path": path, "status": response.status,
-                    "seconds": round(perf_counter()-started, 3), "response_bytes": len(payload),
+                record = {
+                    "method": method,
+                    "path": path,
+                    "status": response.status,
+                    "seconds": round(perf_counter() - started, 3),
+                    "response_bytes": len(payload),
                     "sql_queries": int(response.headers.get("X-Veqta-Test-SQL", "0")),
-                    "database_role": response.headers.get("X-Veqta-Test-DB-User")}
+                    "database_role": response.headers.get("X-Veqta-Test-DB-User"),
+                }
                 self.measurements.append(record)
-                result = json.loads(payload) if response.headers.get_content_type() == "application/json" else None
+                result = (
+                    json.loads(payload)
+                    if response.headers.get_content_type() == "application/json"
+                    else None
+                )
                 return response.status, result
 
         def login(self, username, password):
             assert self.request("GET", "/login/")[0] == 200
             token = next(cookie.value for cookie in self.cookies if cookie.name == "veqta_dev_csrf")
-            assert self.request("POST", "/login/", form={"username": username, "password": password,
-                "csrfmiddlewaretoken": token})[0] == 200
+            assert (
+                self.request(
+                    "POST",
+                    "/login/",
+                    form={"username": username, "password": password, "csrfmiddlewaretoken": token},
+                )[0]
+                == 200
+            )
             status, session = self.request("GET", "/workwear/api/session/")
             assert status == 200 and session["username"] == username
             self.csrf = session["csrf_token"]
             if server.ca_file:
-                assert all(cookie.secure for cookie in self.cookies
-                           if cookie.name in {"veqta_dev_csrf", "veqta_dev_session"})
+                assert all(
+                    cookie.secure
+                    for cookie in self.cookies
+                    if cookie.name in {"veqta_dev_csrf", "veqta_dev_session"}
+                )
 
         def create(self):
-            status, body = self.request("POST", "/workwear/api/requests/", data={"organization_id": organization_id})
+            status, body = self.request(
+                "POST", "/workwear/api/requests/", data={"organization_id": organization_id}
+            )
             assert status == 201, (status, body)
             return body["request"]["id"]
 
     members = [{"employee_id": person, "item_ids": item_ids} for person in employee_ids]
     expected = sorted((person, item) for person in employee_ids for item in item_ids)
     barrier = Barrier(8)
+
     def worker(identity):
         client = Session()
         client.login(*identity)
         request_id = client.create()
         barrier.wait(timeout=30)
-        status, body = client.request("POST", f"/workwear/api/ui/requests/{request_id}/sync/",
-                                      data={"expected_version": 1, "members": members, "finish": False})
+        status, body = client.request(
+            "POST",
+            f"/workwear/api/ui/requests/{request_id}/sync/",
+            data={"expected_version": 1, "members": members, "finish": False},
+        )
         saving = client.measurements[-1].copy()
         assert status == 200 and body["version"] == 2 and body["changed"] is True, (status, body)
         assert saving["database_role"] == "svc_platform_dev", saving
         status, stored = client.request("GET", f"/workwear/api/requests/{request_id}/")
         assert status == 200
-        pairs = sorted((member["employee_id"], assignment["item_id"])
-                       for member in stored["request"]["members"] for assignment in member["assignments"])
+        pairs = sorted(
+            (member["employee_id"], assignment["item_id"])
+            for member in stored["request"]["members"]
+            for assignment in member["assignments"]
+        )
         assert pairs == expected
-        status, unchanged = client.request("POST", f"/workwear/api/ui/requests/{request_id}/sync/",
-                                          data={"expected_version": 2, "members": members, "finish": False})
+        status, unchanged = client.request(
+            "POST",
+            f"/workwear/api/ui/requests/{request_id}/sync/",
+            data={"expected_version": 2, "members": members, "finish": False},
+        )
         assert status == 200 and unchanged["version"] == 2 and unchanged["changed"] is False
         return client, request_id, saving
 
     started = perf_counter()
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(worker, users))
-    elapsed = perf_counter()-started
+    elapsed = perf_counter() - started
     for _, request_id, _ in results:
         stored = database_call(lambda: persisted(request_id))
         assert stored["pairs"] == expected and stored["version"] == 2 and stored["events"] == 2
@@ -303,12 +367,20 @@ def check_http_load(server, organization_id, employee_ids, item_ids):
 
 
 def check_registry(page, base, actor, organization_id, organization_name):
-    from playwright.sync_api import expect
     from django.contrib.auth import get_user_model
+    from playwright.sync_api import expect
+
     from workwear.models import (
-        Employee, EmployeeImport, Request, RequestEmployee, RequestAssignment, WorkwearEvent, WorkwearItem,
+        Employee,
+        EmployeeImport,
+        Request,
+        RequestAssignment,
+        RequestEmployee,
+        WorkwearEvent,
+        WorkwearItem,
     )
     from workwear.services import create_request
+
     from .browser_support import database_call
 
     page_size = 30
@@ -326,10 +398,14 @@ def check_registry(page, base, actor, organization_id, organization_name):
             historical_actor.set_unusable_password()
             historical_actor.save(update_fields=["password"])
         elif (
-            historical_actor.is_active or historical_actor.is_staff
-            or historical_actor.is_superuser or historical_actor.has_usable_password()
+            historical_actor.is_active
+            or historical_actor.is_staff
+            or historical_actor.is_superuser
+            or historical_actor.has_usable_password()
         ):
-            raise AssertionError("Служебная учётная запись исторического импорта должна быть отключена")
+            raise AssertionError(
+                "Служебная учётная запись исторического импорта должна быть отключена"
+            )
 
         employee = Employee.objects.filter(organization_id=organization_id).order_by("pk").first()
         if employee is None:
@@ -344,13 +420,19 @@ def check_registry(page, base, actor, organization_id, organization_name):
                 last_seen_import=snapshot,
             )
         item = WorkwearItem.objects.filter(is_active=True).order_by("pk").first()
-        historical = Request.objects.create(organization_id=organization_id, created_by=historical_actor)
+        historical = Request.objects.create(
+            organization_id=organization_id, created_by=historical_actor
+        )
         member = RequestEmployee.objects.create(
-            request=historical, employee=employee, organization_id=organization_id,
+            request=historical,
+            employee=employee,
+            organization_id=organization_id,
         )
         RequestAssignment.objects.create(request_employee=member, item=item)
         Request.objects.filter(pk=historical.pk).update(
-            status="historical", historical_date=date(2026, 1, 1), version=2,
+            status="historical",
+            historical_date=date(2026, 1, 1),
+            version=2,
         )
         WorkwearEvent.objects.create(
             request_number=historical.pk,
@@ -382,7 +464,9 @@ def check_registry(page, base, actor, organization_id, organization_name):
         expect(rows).to_have_count(shown)
 
     results(total, page_size)
-    with page.expect_response(lambda response: "/workwear/?" in response.url and "offset=30" in response.url) as listing:
+    with page.expect_response(
+        lambda response: "/workwear/?" in response.url and "offset=30" in response.url
+    ) as listing:
         page.get_by_role("link", name="Следующая").click()
     assert "<html" not in listing.value.text()
     results(total, total - page_size)
@@ -405,12 +489,20 @@ def check_registry(page, base, actor, organization_id, organization_name):
     status.select_option("historical")
     submit.click()
     results(1, 1)
-    historical = rows.filter(has=page.get_by_role("link", name=f"Открыть заявку {historical_id}", exact=True))
+    historical = rows.filter(
+        has=page.get_by_role("link", name=f"Открыть заявку {historical_id}", exact=True)
+    )
     expect(historical).to_contain_text("01.01.2026")
     historical.get_by_role("link").click()
     expect(page.get_by_text("Только просмотр")).to_be_visible()
     expect(page.get_by_text("Дата заявки 01.01.2026", exact=False)).to_contain_text("Импортировано")
-    for action in ("Сохранить", "Завершить заявку", "Вернуть в работу", "Удалить черновик", "Добавить сотрудников"):
+    for action in (
+        "Сохранить",
+        "Завершить заявку",
+        "Вернуть в работу",
+        "Удалить черновик",
+        "Добавить сотрудников",
+    ):
         expect(page.get_by_role("button", name=action, exact=True)).to_have_count(0)
     page.get_by_role("button", name="История операций").click()
     expect(page.locator("#event-results")).to_contain_text("Историческая заявка загружена")
@@ -436,19 +528,27 @@ def check_registry(page, base, actor, organization_id, organization_name):
     submit.click()
     results(1, 1)
     page.get_by_label("С даты").fill("2026-01-02")
-    with page.expect_response(lambda response: response.status == 400 and "/workwear/?" in response.url) as invalid:
+    with page.expect_response(
+        lambda response: response.status == 400 and "/workwear/?" in response.url
+    ) as invalid:
         submit.click()
-    expect(page.get_by_role("alert", name="").filter(has_text="Начало периода позже окончания")).to_be_visible()
+    expect(
+        page.get_by_role("alert", name="").filter(has_text="Начало периода позже окончания")
+    ).to_be_visible()
     page.get_by_label("С даты").fill("")
     page.get_by_label("По дату").fill("")
     submit.click()
     results(total, page_size)
-    print("Реестр: серверная выдача, история URL, даты, поиск, права исторической заявки и ошибка периода — успешно", flush=True)
+    print(
+        "Реестр: серверная выдача, история URL, даты, поиск, права исторической заявки и ошибка периода — успешно",
+        flush=True,
+    )
     return invalid.value.status, invalid.value.url
 
 
 def check_browser(actor, people, executable, engine="chromium", server_options=None):
-    from playwright.sync_api import sync_playwright, expect
+    from playwright.sync_api import expect, sync_playwright
+
     password = secrets.token_urlsafe(32)
     actor.set_password(password)
     actor.save(update_fields=["password"])
@@ -458,37 +558,51 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         if executable:
             options["executable_path"] = executable
         browser = getattr(playwright, engine).launch(**options)
-        page = browser.new_page(viewport={"width": 1440, "height": 1000}, ignore_https_errors=server.ca_file is not None)
+        page = browser.new_page(
+            viewport={"width": 1440, "height": 1000}, ignore_https_errors=server.ca_file is not None
+        )
         page.set_default_timeout(10000)
         errors, failures = [], []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.on("response", lambda response: failures.append((response.status, response.url)) if response.status >= 400 else None)
+        page.on(
+            "response",
+            lambda response: (
+                failures.append((response.status, response.url)) if response.status >= 400 else None
+            ),
+        )
         sign_in(page, base, actor.username, password)
         if server.ca_file:
-            session_cookie = next(cookie for cookie in page.context.cookies(base)
-                                  if cookie["name"] == "veqta_dev_session")
-            assert session_cookie["secure"] and session_cookie["httpOnly"] and session_cookie["sameSite"] == "Lax"
+            session_cookie = next(
+                cookie
+                for cookie in page.context.cookies(base)
+                if cookie["name"] == "veqta_dev_session"
+            )
+            assert (
+                session_cookie["secure"]
+                and session_cookie["httpOnly"]
+                and session_cookie["sameSite"] == "Lax"
+            )
             print("Сессионная cookie через HTTPS: Secure, HttpOnly, SameSite=Lax — успешно")
         page.goto(base + "/profile/")
-        expect(page.locator('h1')).to_have_text("Профиль")
-        expect(page.locator('dl')).to_contain_text(actor.username)
+        expect(page.locator("h1")).to_have_text("Профиль")
+        expect(page.locator("dl")).to_contain_text(actor.username)
         page.locator('.vq-profile a[href="/password/change/"]').click()
         page.locator('[name="old_password"]').fill(password)
         new_password = secrets.token_urlsafe(32)
         page.locator('[name="new_password1"]').fill(new_password)
         page.locator('[name="new_password2"]').fill(new_password)
-        page.get_by_role('button', name='Сохранить новый пароль').click()
+        page.get_by_role("button", name="Сохранить новый пароль").click()
         expect(page).to_have_url(base + "/password/change/done/")
         page.goto(base + "/")
         expect(page).to_have_url(base + "/")
         page.locator('a[href="/workwear/"]:visible').first.click()
-        expect(page.locator('h1')).to_have_text("Заявки на спецодежду")
+        expect(page.locator("h1")).to_have_text("Заявки на спецодежду")
         page.goto(base + "/admin/workwear/organization/add/")
         page.locator('[name="name"]').fill("Организация из браузерного теста")
         page.locator('[name="external_id"]').fill(str(uuid4()))
         page.locator('[name="requests_enabled"]').check()
         page.locator('[name="_save"]').click()
-        expect(page.locator('#changelist')).to_be_visible()
+        expect(page.locator("#changelist")).to_be_visible()
         page.goto(base + "/admin/workwear/workwearitem/add/")
         page.locator('[name="code"]').fill("BROWSER-90")
         page.locator('[name="name"]').fill("Позиция из браузерного теста")
@@ -497,14 +611,22 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         page.locator('[name="sort_order"]').fill("0")
         page.locator('[name="is_active"]').check()
         page.locator('[name="_save"]').click()
-        expect(page.locator('#changelist')).to_be_visible()
+        expect(page.locator("#changelist")).to_be_visible()
         metadata = page.request.get(base + "/workwear/api/ui/metadata/").json()
-        assert any(item["code"] == "BROWSER-90" and item["validity_days"] == 90 for item in metadata["items"])
-        added_org = next(org for org in metadata["organizations"]
-            if org["label"] == "Организация из браузерного теста")
+        assert any(
+            item["code"] == "BROWSER-90" and item["validity_days"] == 90
+            for item in metadata["items"]
+        )
+        added_org = next(
+            org
+            for org in metadata["organizations"]
+            if org["label"] == "Организация из браузерного теста"
+        )
         page.goto(base + "/workwear/")
         page.get_by_role("link", name="Новая заявка").click()
-        expect(page.get_by_label("Организация").locator(f'option[value="{added_org["value"]}"]')).to_have_text(added_org["label"])
+        expect(
+            page.get_by_label("Организация").locator(f'option[value="{added_org["value"]}"]')
+        ).to_have_text(added_org["label"])
         page.get_by_label("Организация").select_option(str(people[0].organization_id))
         page.get_by_role("button", name="Создать заявку").click()
         expect(page.get_by_role("heading", name="Состав заявки")).to_be_visible()
@@ -514,17 +636,17 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         failures.remove(expected_failure)
 
         for org in metadata["organizations"]:
-            page.goto(base + f'/admin/workwear/organization/{org["value"]}/change/')
+            page.goto(base + f"/admin/workwear/organization/{org['value']}/change/")
             page.locator('[name="requests_enabled"]').uncheck()
             page.locator('[name="_save"]').click()
-            expect(page.locator('#changelist')).to_be_visible()
+            expect(page.locator("#changelist")).to_be_visible()
         for catalog_item in metadata["items"]:
             if not catalog_item["is_active"]:
                 continue
-            page.goto(base + f'/admin/workwear/workwearitem/{catalog_item["id"]}/change/')
+            page.goto(base + f"/admin/workwear/workwearitem/{catalog_item['id']}/change/")
             page.locator('[name="is_active"]').uncheck()
             page.locator('[name="_save"]').click()
-            expect(page.locator('#changelist')).to_be_visible()
+            expect(page.locator("#changelist")).to_be_visible()
         page.goto(base + "/workwear/requests/new/")
         expect(page.get_by_role("button", name="Создать заявку")).to_be_disabled()
         expect(page.get_by_text("Нет организаций, для которых разрешены заявки.")).to_be_visible()
@@ -533,12 +655,18 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
 
         page.goto(base + "/admin/auth/group/add/")
         page.locator('[name="name"]').fill("Группа браузерного теста")
-        options = page.locator('#id_permissions_from option').evaluate_all("nodes => nodes.map(n => ({value:n.value,label:n.textContent}))")
-        permission = next(item for item in options if 'view' in item['label'].lower() and 'заявка на спецодежду' in item['label'].lower())
-        page.locator('#id_permissions_from').select_option(permission['value'])
-        page.locator('#id_permissions_add').click()
+        options = page.locator("#id_permissions_from option").evaluate_all(
+            "nodes => nodes.map(n => ({value:n.value,label:n.textContent}))"
+        )
+        permission = next(
+            item
+            for item in options
+            if "view" in item["label"].lower() and "заявка на спецодежду" in item["label"].lower()
+        )
+        page.locator("#id_permissions_from").select_option(permission["value"])
+        page.locator("#id_permissions_add").click()
         page.locator('[name="_save"]').click()
-        expect(page.locator('#changelist')).to_contain_text("Группа браузерного теста")
+        expect(page.locator("#changelist")).to_contain_text("Группа браузерного теста")
         page.goto(base + "/admin/auth/user/add/")
         page.locator('[name="username"]').fill("rc_browser_user")
         user_password = secrets.token_urlsafe(32)
@@ -546,15 +674,15 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         page.locator('[name="password2"]').fill(user_password)
         page.locator('[name="_save"]').click()
         expect(page.locator('[name="username"]')).to_have_value("rc_browser_user")
-        page.locator('#id_groups_from').select_option(label="Группа браузерного теста")
-        page.locator('#id_groups_add').click()
+        page.locator("#id_groups_from").select_option(label="Группа браузерного теста")
+        page.locator("#id_groups_add").click()
         page.locator('[name="_save"]').click()
-        expect(page.locator('#changelist')).to_contain_text("rc_browser_user")
+        expect(page.locator("#changelist")).to_contain_text("rc_browser_user")
         reader_context = browser.new_context(ignore_https_errors=server.ca_file is not None)
         reader = reader_context.new_page()
         sign_in(reader, base, "rc_browser_user", user_password)
         reader.goto(base + "/workwear/")
-        expect(reader.locator('h1')).to_have_text("Заявки на спецодежду")
+        expect(reader.locator("h1")).to_have_text("Заявки на спецодежду")
         expect(reader.get_by_role("link", name="Новая заявка")).to_have_count(0)
         reader.goto(draft_url)
         expect(reader.get_by_text("Только просмотр")).to_be_visible()
@@ -563,9 +691,15 @@ def check_browser(actor, people, executable, engine="chromium", server_options=N
         reader_context.close()
         assert not errors, errors
         assert not failures, failures
-        print(f"Браузер {browser.version}: вход, Portal, создание заявки, реестр, права и справочники Django Admin — успешно")
-        print("Профиль, смена пароля, создание пользователя/группы и назначение штатного разрешения через Admin — успешно")
-        print("Пустые состояния: создание без разрешённых организаций заблокировано, отсутствие активных СИЗ объяснено — успешно")
+        print(
+            f"Браузер {browser.version}: вход, Portal, создание заявки, реестр, права и справочники Django Admin — успешно"
+        )
+        print(
+            "Профиль, смена пароля, создание пользователя/группы и назначение штатного разрешения через Admin — успешно"
+        )
+        print(
+            "Пустые состояния: создание без разрешённых организаций заблокировано, отсутствие активных СИЗ объяснено — успешно"
+        )
         browser.close()
 
 
@@ -574,23 +708,34 @@ def main():
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--browser-executable")
     parser.add_argument("--nginx-executable", help="Путь к изолированному Nginx для HTTPS-приёмки")
-    parser.add_argument("--http-load", action="store_true", help="Восемь одновременных HTTP-пользователей; требует --browser")
+    parser.add_argument(
+        "--http-load",
+        action="store_true",
+        help="Восемь одновременных HTTP-пользователей; требует --browser",
+    )
     parser.add_argument("--engine", choices=["chromium", "firefox", "webkit"], default="chromium")
-    parser.add_argument("--axe-script", help="Локальный axe.min.js для расширенной проверки доступности")
+    parser.add_argument(
+        "--axe-script", help="Локальный axe.min.js для расширенной проверки доступности"
+    )
     parser.add_argument("--ui-baseline", help="Каталог исходной ревизии для сравнения снимков")
-    parser.add_argument("--artifacts", default="test-results/rc", help="Скриншоты и измерения браузера")
+    parser.add_argument(
+        "--artifacts", default="test-results/rc", help="Скриншоты и измерения браузера"
+    )
     args = parser.parse_args()
     if args.http_load and not args.browser:
         parser.error("--http-load требует --browser")
     server_options = {"nginx_executable": args.nginx_executable}
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tests.settings")
     import django
+
     django.setup()
     from django.conf import settings
     from django.core.management import call_command
     from django.db import connection
+
     from config.database import verify_connection
-    from .factories import make_user, make_import, make_employees, make_items
+
+    from .factories import make_employees, make_import, make_items, make_user
 
     if settings.SETTINGS_MODULE != "tests.settings":
         raise RuntimeError("Приёмка требует настройки одноразовой базы")
@@ -605,12 +750,26 @@ def main():
     people, items = make_employees(snapshot), make_items()
     check_race(actor, people, items)
     if args.browser:
-        check_browser(actor, people, args.browser_executable, args.engine,
-            server_options | {"artifacts": Path(args.artifacts) / "servers/basic"})
+        check_browser(
+            actor,
+            people,
+            args.browser_executable,
+            args.engine,
+            server_options | {"artifacts": Path(args.artifacts) / "servers/basic"},
+        )
         from .browser_workwear import check_workwear
-        check_workwear(actor, args.browser_executable, Path(args.artifacts), args.engine, args.axe_script,
-            server_options=server_options | {"artifacts": Path(args.artifacts) / "servers/workwear"},
-            http_load=args.http_load, ui_baseline=args.ui_baseline)
+
+        check_workwear(
+            actor,
+            args.browser_executable,
+            Path(args.artifacts),
+            args.engine,
+            args.axe_script,
+            server_options=server_options
+            | {"artifacts": Path(args.artifacts) / "servers/workwear"},
+            http_load=args.http_load,
+            ui_baseline=args.ui_baseline,
+        )
 
 
 if __name__ == "__main__":

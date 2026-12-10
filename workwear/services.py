@@ -1,4 +1,5 @@
 """Изменения заявки и историю записываем одной транзакцией. При изменении состава блокируем импорт до строки заявки."""
+
 from dataclasses import asdict, dataclass
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -72,8 +73,7 @@ def _lock_request(request_id, expected_version, *, status, membership_lock):
         raise ValidationError("Требуется текущая версия заявки")
     if req.version != expected_version:
         raise WorkwearConflict(
-            f"Заявка изменена: ожидалась версия {expected_version}, "
-            f"текущая версия {req.version}"
+            f"Заявка изменена: ожидалась версия {expected_version}, текущая версия {req.version}"
         )
     if req.status != status:
         raise ValidationError("Недопустимая операция для текущего статуса заявки")
@@ -91,22 +91,35 @@ def create_request(*, organization_id, actor):
     _authorize(actor, "add_request")
     if type(organization_id) is not int or not 0 < organization_id <= 9223372036854775807:
         raise ValidationError("Недопустимая организация")
-    organization = Organization.objects.select_for_update().filter(
-        pk=organization_id, requests_enabled=True).first()
+    organization = (
+        Organization.objects.select_for_update()
+        .filter(pk=organization_id, requests_enabled=True)
+        .first()
+    )
     if organization is None:
         raise ValidationError("Создание заявок для организации не разрешено")
     req = Request.objects.create(
-        organization=organization, created_by=actor,
+        organization=organization,
+        created_by=actor,
     )
-    _audit(req.pk, actor, "created", organization_id=organization.pk, snapshot_organization_name=organization.name)
+    _audit(
+        req.pk,
+        actor,
+        "created",
+        organization_id=organization.pk,
+        snapshot_organization_name=organization.name,
+    )
     req.refresh_from_db()
     return req
 
 
 def _complete_locked_draft(req, actor):
     """Завершаем черновик после проверки прав и версии под блокировкой заявки."""
-    excluded_people = list(RequestEmployee.objects.filter(request_id=req.pk, assignments__isnull=True)
-        .values("id", "employee_id", "snapshot_full_name", "snapshot_personnel_number"))
+    excluded_people = list(
+        RequestEmployee.objects.filter(request_id=req.pk, assignments__isnull=True).values(
+            "id", "employee_id", "snapshot_full_name", "snapshot_personnel_number"
+        )
+    )
     if excluded_people:
         RequestEmployee.objects.filter(pk__in=[member["id"] for member in excluded_people]).delete()
 
@@ -124,13 +137,19 @@ def _complete_locked_draft(req, actor):
     req.completed_by = actor
     req.save(update_fields=["status", "version", "completed_at", "completed_by"])
     _audit(
-        req.pk, actor, "completed", excluded_members=len(excluded_people),
-        final_members=final_members, final_assignments=final_assignments,
+        req.pk,
+        actor,
+        "completed",
+        excluded_members=len(excluded_people),
+        final_members=final_members,
+        final_assignments=final_assignments,
         excluded_people=excluded_people,
     )
     return CompletionResult(
-        request_id=req.pk, version=req.version,
-        excluded_members=len(excluded_people), final_members=final_members,
+        request_id=req.pk,
+        version=req.version,
+        excluded_members=len(excluded_people),
+        final_members=final_members,
         final_assignments=final_assignments,
     )
 
@@ -145,9 +164,12 @@ def _validate_draft_members(members):
         employee_id, item_ids = entry["employee_id"], entry["item_ids"]
         if type(employee_id) is not int or employee_id <= 0 or employee_id in desired:
             raise ValidationError("Дубликат или неверный идентификатор сотрудника")
-        if not isinstance(item_ids, list) or len(item_ids) > MAX_ITEMS_PER_MEMBER or any(
-            type(item_id) is not int or item_id <= 0 for item_id in item_ids
-        ) or len(item_ids) != len(set(item_ids)):
+        if (
+            not isinstance(item_ids, list)
+            or len(item_ids) > MAX_ITEMS_PER_MEMBER
+            or any(type(item_id) is not int or item_id <= 0 for item_id in item_ids)
+            or len(item_ids) != len(set(item_ids))
+        ):
             raise ValidationError("Некорректный список позиций")
         desired[employee_id] = set(item_ids)
     return desired
@@ -161,14 +183,21 @@ def save_draft(*, request_id, actor, expected_version, members, finish=False):
         raise ValidationError("Некорректный признак завершения")
     desired = _validate_draft_members(members)
     request_record = _lock_request(
-        request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=True,
+        request_id,
+        expected_version,
+        status=RequestStatus.DRAFT,
+        membership_lock=True,
     )
     item_ids = {item_id for requested in desired.values() for item_id in requested}
-    items = dict(WorkwearItem.objects.filter(pk__in=item_ids).order_by().values_list("pk", "is_active"))
+    items = dict(
+        WorkwearItem.objects.filter(pk__in=item_ids).order_by().values_list("pk", "is_active")
+    )
     if set(items) != item_ids:
         raise ValidationError("Неизвестная позиция спецодежды")
 
-    existing_members = RequestEmployee.objects.filter(request_id=request_id).prefetch_related("assignments")
+    existing_members = RequestEmployee.objects.filter(request_id=request_id).prefetch_related(
+        "assignments"
+    )
     members_by_employee = {member.employee_id: member for member in existing_members}
     current_items = {
         employee_id: {assignment.item_id: assignment.pk for assignment in member.assignments.all()}
@@ -193,7 +222,11 @@ def save_draft(*, request_id, actor, expected_version, members, finish=False):
     if employees:
         latest = latest_import()
         for employee_id in new_employee_ids:
-            require_current(employees[employee_id], organization_id=request_record.organization_id, latest=latest)
+            require_current(
+                employees[employee_id],
+                organization_id=request_record.organization_id,
+                latest=latest,
+            )
 
     if removed_employee_ids:
         RequestEmployee.objects.filter(
@@ -201,7 +234,9 @@ def save_draft(*, request_id, actor, expected_version, members, finish=False):
         ).delete()
     new_members = [
         RequestEmployee(
-            request=request_record, employee=employees[employee_id], organization_id=request_record.organization_id,
+            request=request_record,
+            employee=employees[employee_id],
+            organization_id=request_record.organization_id,
         )
         for employee_id in desired
         if employee_id in employees
@@ -225,11 +260,16 @@ def save_draft(*, request_id, actor, expected_version, members, finish=False):
     if new_assignments:
         RequestAssignment.objects.bulk_create(new_assignments, batch_size=WRITE_BATCH_SIZE)
 
-    changed = bool(removed_employee_ids or new_members or assignment_ids_to_remove or new_assignments)
+    changed = bool(
+        removed_employee_ids or new_members or assignment_ids_to_remove or new_assignments
+    )
     if changed:
         _bump_draft_version(request_record)
         _audit(
-            request_id, actor, "draft_synced", members=len(desired),
+            request_id,
+            actor,
+            "draft_synced",
+            members=len(desired),
             assignments=sum(map(len, desired.values())),
             changes={
                 "members_added": [
@@ -245,8 +285,12 @@ def save_draft(*, request_id, actor, expected_version, members, finish=False):
                     {
                         "employee_id": employee_id,
                         "full_name": members_by_employee[employee_id].snapshot_full_name,
-                        "personnel_number": members_by_employee[employee_id].snapshot_personnel_number,
-                        "snapshot_organization_name": members_by_employee[employee_id].snapshot_organization_name,
+                        "personnel_number": members_by_employee[
+                            employee_id
+                        ].snapshot_personnel_number,
+                        "snapshot_organization_name": members_by_employee[
+                            employee_id
+                        ].snapshot_organization_name,
                         "item_ids": sorted(current_items[employee_id]),
                     }
                     for employee_id in removed_employee_ids
@@ -274,7 +318,9 @@ def reopen_request(*, request_id, actor, expected_version, reason=""):
     if not isinstance(reason, str) or len(reason) > 500:
         raise ValidationError("Причина возврата должна содержать не более 500 символов")
     validate_text(reason)
-    req = _lock_request(request_id, expected_version, status=RequestStatus.CLOSED, membership_lock=False)
+    req = _lock_request(
+        request_id, expected_version, status=RequestStatus.CLOSED, membership_lock=False
+    )
     old_completed_at = req.completed_at.isoformat()
     old_completed_by_id = req.completed_by_id
     req.status = RequestStatus.DRAFT
@@ -283,8 +329,12 @@ def reopen_request(*, request_id, actor, expected_version, reason=""):
     req.completed_by = None
     req.save(update_fields=["status", "version", "completed_at", "completed_by"])
     _audit(
-        req.pk, actor, "reopened", previous_completed_at=old_completed_at,
-        previous_completed_by_id=old_completed_by_id, reason=reason.strip(),
+        req.pk,
+        actor,
+        "reopened",
+        previous_completed_at=old_completed_at,
+        previous_completed_by_id=old_completed_by_id,
+        reason=reason.strip(),
     )
     return req
 
@@ -293,7 +343,9 @@ def reopen_request(*, request_id, actor, expected_version, reason=""):
 def delete_draft(*, request_id, actor, expected_version):
     """История удаления сохраняется после самого черновика."""
     _authorize(actor, "delete_request")
-    req = _lock_request(request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=False)
+    req = _lock_request(
+        request_id, expected_version, status=RequestStatus.DRAFT, membership_lock=False
+    )
 
     _audit(req.pk, actor, "draft_deleted", version=req.version)
     req.delete()

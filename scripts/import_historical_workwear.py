@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import argparse
 import csv
-from collections import Counter, defaultdict
-from dataclasses import dataclass, field
-from datetime import date, datetime
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import unicodedata
-
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
 
 SOURCE_SHA256 = "13fda0d91d7a04ff2c993e10d3d52e8c46506e52f8ef832706fb538dbc600e7e"
 CATALOG_SHA256 = "ec33ed9f0d8b2fb0c36ab2a5db830c11e9f99846cfe584668de696f65ca17f84"
@@ -188,7 +187,12 @@ def parse_catalog_text(text: str) -> dict[str, CatalogRow]:
             raise ImportRejected(f"Некорректные значения каталога в строке {line}")
 
         result[code] = CatalogRow(
-            code, name, category, validity_days, sort_order, active_value == "1",
+            code,
+            name,
+            category,
+            validity_days,
+            sort_order,
+            active_value == "1",
         )
 
     if len(result) != 12 or not all(item.is_active for item in result.values()):
@@ -220,10 +224,7 @@ def resolve_item_code(label: str, catalog: dict[str, CatalogRow]) -> str:
             raise ImportRejected("Целевая позиция для утверждённого соответствия отсутствует")
         return alias
 
-    matches = [
-        code for code, item in catalog.items()
-        if normalize_name(item.name) == normalized
-    ]
+    matches = [code for code, item in catalog.items() if normalize_name(item.name) == normalized]
     if len(matches) != 1:
         raise ImportRejected("Наименование СИЗ не имеет единственного точного соответствия")
     return matches[0]
@@ -245,7 +246,9 @@ def build_plan(source, catalog, catalog_sha256, roster, employees, items_by_code
     if len(source_item_labels) != 12:
         raise ImportRejected("Ожидается ровно 12 наименований СИЗ в историческом источнике")
     missing = {number for number in source_numbers if not employees_by_number.get(number)}
-    ambiguous = {number for number in source_numbers if len(employees_by_number.get(number, ())) > 1}
+    ambiguous = {
+        number for number in source_numbers if len(employees_by_number.get(number, ())) > 1
+    }
     if missing or ambiguous:
         raise ImportRejected(
             f"Сопоставление сотрудников не прошло: отсутствует {len(missing)}, "
@@ -257,12 +260,18 @@ def build_plan(source, catalog, catalog_sha256, roster, employees, items_by_code
     for code, expected in catalog.items():
         actual = items_by_code[code]
         actual_values = (
-            actual.name, actual.category, actual.validity_days,
-            actual.sort_order, actual.is_active,
+            actual.name,
+            actual.category,
+            actual.validity_days,
+            actual.sort_order,
+            actual.is_active,
         )
         expected_values = (
-            expected.name, expected.category, expected.validity_days,
-            expected.sort_order, expected.is_active,
+            expected.name,
+            expected.category,
+            expected.validity_days,
+            expected.sort_order,
+            expected.is_active,
         )
         if actual_values != expected_values:
             raise ImportRejected(f"Позиция каталога {code} в базе отличается от источника")
@@ -282,7 +291,8 @@ def build_plan(source, catalog, catalog_sha256, roster, employees, items_by_code
 
         key = (employee.organization_id, row.request_date)
         group = groups_by_key.setdefault(
-            key, RequestGroup(employee.organization_id, row.request_date),
+            key,
+            RequestGroup(employee.organization_id, row.request_date),
         )
         organizations[employee.organization_id] = employee.organization
         group.source_rows += 1
@@ -299,21 +309,24 @@ def build_plan(source, catalog, catalog_sha256, roster, employees, items_by_code
         group.members.add(employee.pk)
         group.assignments.add(assignment_key)
 
-    groups = tuple(sorted(
-        groups_by_key.values(),
-        key=lambda group: (group.request_date, group.organization_id),
-    ))
-    unique_employees = {
-        employee_id for group in groups for employee_id in group.members
-    }
+    groups = tuple(
+        sorted(
+            groups_by_key.values(),
+            key=lambda group: (group.request_date, group.organization_id),
+        )
+    )
+    unique_employees = {employee_id for group in groups for employee_id in group.members}
     memberships = sum(len(group.members) for group in groups)
     assignments = sum(len(group.assignments) for group in groups)
     max_members = max((len(group.members) for group in groups), default=0)
     max_assignments = max((len(group.assignments) for group in groups), default=0)
-    max_items_per_employee = max((
-        max(Counter(employee_id for employee_id, _ in group.assignments).values(), default=0)
-        for group in groups
-    ), default=0)
+    max_items_per_employee = max(
+        (
+            max(Counter(employee_id for employee_id, _ in group.assignments).values(), default=0)
+            for group in groups
+        ),
+        default=0,
+    )
 
     dates = [row.request_date for row in source.rows]
     organization_groups = Counter(group.organization_id for group in groups)
@@ -365,8 +378,13 @@ def build_plan(source, catalog, catalog_sha256, roster, employees, items_by_code
         "batch_sha256": batch_sha256,
     }
     return ImportPlan(
-        source, catalog_sha256, roster, groups, organizations,
-        batch_sha256, summary,
+        source,
+        catalog_sha256,
+        roster,
+        groups,
+        organizations,
+        batch_sha256,
+        summary,
     )
 
 
@@ -382,7 +400,9 @@ def _load_plan(source_path, catalog_path):
     for field_name, expected in ROSTER.items():
         actual = getattr(roster, field_name)
         if actual != expected:
-            raise ImportRejected(f"Кадровая выгрузка не соответствует утверждённому полю {field_name}")
+            raise ImportRejected(
+                f"Кадровая выгрузка не соответствует утверждённому полю {field_name}"
+            )
 
     employees = list(
         Employee.objects.filter(last_seen_import=roster).select_related("organization")
@@ -442,21 +462,22 @@ def _ensure_import_actor():
         )
         actor.set_unusable_password()
         actor.save()
-    elif (
-        actor.is_active
-        or actor.is_staff
-        or actor.is_superuser
-        or actor.has_usable_password()
-    ):
+    elif actor.is_active or actor.is_staff or actor.is_superuser or actor.has_usable_password():
         raise ImportRejected("Служебная учётная запись исторического импорта настроена небезопасно")
     return actor
 
 
 def _apply_plan(plan, source_path, catalog_path):
     from django.db import connection, transaction
+
     from workwear.models import (
-        Organization, Request, RequestEmployee, RequestAssignment,
-        RequestStatus, WorkwearEvent, WorkwearItem,
+        Organization,
+        Request,
+        RequestAssignment,
+        RequestEmployee,
+        RequestStatus,
+        WorkwearEvent,
+        WorkwearItem,
     )
 
     with transaction.atomic():
@@ -470,9 +491,7 @@ def _apply_plan(plan, source_path, catalog_path):
             raise ImportRejected("Каталог изменился перед импортом")
 
         locked_orgs = list(
-            Organization.objects.select_for_update().filter(
-                pk__in=plan.organizations.keys()
-            )
+            Organization.objects.select_for_update().filter(pk__in=plan.organizations.keys())
         )
         if len(locked_orgs) != len(plan.organizations):
             raise ImportRejected("Организация исторической заявки отсутствует")
@@ -516,8 +535,9 @@ def _apply_plan(plan, source_path, catalog_path):
                 batch_size=500,
             )
             member_ids = dict(
-                RequestEmployee.objects.filter(request_id=request.pk)
-                .values_list("employee_id", "pk")
+                RequestEmployee.objects.filter(request_id=request.pk).values_list(
+                    "employee_id", "pk"
+                )
             )
             if set(member_ids) != group.members:
                 raise ImportRejected("Не удалось создать полный состав исторической заявки")
@@ -577,24 +597,28 @@ def _apply_plan(plan, source_path, catalog_path):
         historical = Request.objects.filter(status=RequestStatus.HISTORICAL)
         if historical.count() != len(current_plan.groups):
             raise ImportRejected("Контрольное число исторических заявок не совпало")
-        if RequestEmployee.objects.filter(request__status=RequestStatus.HISTORICAL).count() != EXPECTED["memberships"]:
+        if (
+            RequestEmployee.objects.filter(request__status=RequestStatus.HISTORICAL).count()
+            != EXPECTED["memberships"]
+        ):
             raise ImportRejected("Контрольное число участников исторических заявок не совпало")
-        if RequestAssignment.objects.filter(
-            request_employee__request__status=RequestStatus.HISTORICAL
-        ).count() != EXPECTED["unique_assignments"]:
+        if (
+            RequestAssignment.objects.filter(
+                request_employee__request__status=RequestStatus.HISTORICAL
+            ).count()
+            != EXPECTED["unique_assignments"]
+        ):
             raise ImportRejected("Контрольное число назначений исторических заявок не совпало")
         if WorkwearEvent.objects.filter(
             event_type=EVENT_TYPE,
             details__batch_sha256=current_plan.batch_sha256,
         ).count() != len(current_plan.groups):
             raise ImportRejected("Не все исторические заявки получили запись аудита")
-        if historical.filter(
-            historical_date__isnull=True
-        ).exists() or historical.filter(
-            completed_at__isnull=False
-        ).exists() or historical.filter(
-            completed_by__isnull=False
-        ).exists():
+        if (
+            historical.filter(historical_date__isnull=True).exists()
+            or historical.filter(completed_at__isnull=False).exists()
+            or historical.filter(completed_by__isnull=False).exists()
+        ):
             raise ImportRejected("Нарушены ограничения исторического состояния")
 
         if RequestEmployee.objects.filter(
@@ -617,15 +641,19 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--catalog", required=True, type=Path)
-    parser.add_argument("--apply", action="store_true", help="Записать проверенные исторические заявки")
+    parser.add_argument(
+        "--apply", action="store_true", help="Записать проверенные исторические заявки"
+    )
     args = parser.parse_args(argv)
 
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.migration")
     import django
+
     django.setup()
 
     from django.conf import settings
     from django.db import connection
+
     from config.database import database_role, verify_connection
 
     if settings.VEQTA_ENV not in {"dev", "prod"}:
@@ -640,26 +668,42 @@ def main(argv=None):
     plan = _load_plan(args.source, args.catalog)
     already = _already_imported(plan)
     if already:
-        print(json.dumps(
-            {"mode": "ALREADY_IMPORTED", "database": settings.DATABASES["default"]["NAME"],
-             **plan.summary},
-            ensure_ascii=False, indent=2,
-        ))
+        print(
+            json.dumps(
+                {
+                    "mode": "ALREADY_IMPORTED",
+                    "database": settings.DATABASES["default"]["NAME"],
+                    **plan.summary,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
         return 0
 
     if not args.apply:
-        print(json.dumps(
-            {"mode": "DRY_RUN", "database": settings.DATABASES["default"]["NAME"],
-             "writes": False, **plan.summary},
-            ensure_ascii=False, indent=2,
-        ))
+        print(
+            json.dumps(
+                {
+                    "mode": "DRY_RUN",
+                    "database": settings.DATABASES["default"]["NAME"],
+                    "writes": False,
+                    **plan.summary,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
         return 0
 
     result = _apply_plan(plan, args.source, args.catalog)
-    print(json.dumps(
-        {"database": settings.DATABASES["default"]["NAME"], **result},
-        ensure_ascii=False, indent=2,
-    ))
+    print(
+        json.dumps(
+            {"database": settings.DATABASES["default"]["NAME"], **result},
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
     return 0
 
 

@@ -1,4 +1,5 @@
 """Проверяем Portal и Workwear через браузер на общей контрольной выборке."""
+
 import json
 from pathlib import Path
 from time import perf_counter
@@ -28,10 +29,13 @@ def axe_report(page, script):
 def bootstrap_transition(element, event_name, action):
     from playwright.sync_api import expect
 
-    element.evaluate("""(element, name) => {
+    element.evaluate(
+        """(element, name) => {
         delete element.dataset.veqtaTestTransition;
         element.addEventListener(name, () => { element.dataset.veqtaTestTransition = name; }, {once: true});
-    }""", event_name)
+    }""",
+        event_name,
+    )
     action()
     expect(element).to_have_attribute("data-veqta-test-transition", event_name)
 
@@ -50,8 +54,10 @@ def check_focus(page, trigger, target, component):
     controls = overlay.locator(
         ":is(a[href],button,input,select,textarea,[tabindex='0']):not(:disabled):not([tabindex='-1']):visible"
     )
-    for origin, key, destination in ((controls.last, "Tab", controls.first),
-                                     (controls.first, "Shift+Tab", controls.last)):
+    for origin, key, destination in (
+        (controls.last, "Tab", controls.first),
+        (controls.first, "Shift+Tab", controls.last),
+    ):
         origin.focus()
         page.keyboard.press(key)
         expect(destination).to_be_focused()
@@ -64,14 +70,21 @@ def check_touch_controls(browser, server, data, destination):
     from playwright.sync_api import expect
 
     measured = {}
-    context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True,
-                                  locale="ru-RU", reduced_motion="reduce", ignore_https_errors=True)
+    context = browser.new_context(
+        viewport={"width": 390, "height": 844},
+        has_touch=True,
+        locale="ru-RU",
+        reduced_motion="reduce",
+        ignore_https_errors=True,
+    )
     page = context.new_page()
 
     def check(name, selector, *, minimum=44, input_control=False):
         control = page.locator(selector).first
         expect(control).to_be_visible()
-        height, font = control.evaluate("el => [el.getBoundingClientRect().height, getComputedStyle(el).fontSize]")
+        height, font = control.evaluate(
+            "el => [el.getBoundingClientRect().height, getComputedStyle(el).fontSize]"
+        )
         assert height >= minimum, {name: height}
         if input_control:
             assert font == "16px", {name: font}
@@ -96,7 +109,9 @@ def check_touch_controls(browser, server, data, destination):
         check("picker_search", "#directory-q", input_control=True)
         page.get_by_role("tab", name="По списку").tap()
         check("bulk_input", "#bulk-lines", input_control=True)
-        assert page.locator("#employee-picker .modal-body").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        assert page.locator("#employee-picker .modal-body").evaluate(
+            "el => el.scrollWidth <= el.clientWidth + 1"
+        )
         page.get_by_role("tab", name="Поиск").tap()
         page.locator("#directory-q").fill("RC-0300")
         page.get_by_role("button", name="Найти").tap()
@@ -114,31 +129,52 @@ def compare_openings(browser, server, data, reference, server_options):
     from playwright.sync_api import expect
 
     def capture(app, old=False):
-        context = browser.new_context(viewport={"width": 1440, "height": 900}, ignore_https_errors=True)
+        context = browser.new_context(
+            viewport={"width": 1440, "height": 900}, ignore_https_errors=True
+        )
         page = context.new_page()
         page.set_default_timeout(10000)
         data_requests, sql = [], []
-        page.on("response", lambda response: sql.append(int(response.headers.get("x-veqta-test-sql", 0))))
-        page.on("request", lambda request: data_requests.append(request.url) if "/workwear/api/" in request.url else None)
+        page.on(
+            "response",
+            lambda response: sql.append(int(response.headers.get("x-veqta-test-sql", 0))),
+        )
+        page.on(
+            "request",
+            lambda request: (
+                data_requests.append(request.url) if "/workwear/api/" in request.url else None
+            ),
+        )
         sign_in(page, app.url, data["username"], data["password"])
         capture = {}
         for case, url, selector in (
             ("registry", "/workwear/", "tr.registry-row" if old else "#registry-results tbody tr"),
-            ("request", f"/workwear/?request={data['request']}" if old else f"/workwear/requests/{data['request']}/",
-             "tr[data-row]" if old else "tr[data-member-id]"),
+            (
+                "request",
+                f"/workwear/?request={data['request']}"
+                if old
+                else f"/workwear/requests/{data['request']}/",
+                "tr[data-row]" if old else "tr[data-member-id]",
+            ),
         ):
             data_requests.clear()
             sql.clear()
             start = perf_counter()
             response = page.goto(app.url + url)
             expect(page.locator(selector).first).to_be_visible()
-            capture[case] = {"seconds": round(perf_counter() - start, 3), "api_requests": len(data_requests),
-                             "sql": sum(sql), "document_bytes": len(response.body())}
+            capture[case] = {
+                "seconds": round(perf_counter() - start, 3),
+                "api_requests": len(data_requests),
+                "sql": sum(sql),
+                "document_bytes": len(response.body()),
+            }
         context.close()
         return capture
 
     current = capture(server)
-    with live_server(source_root=reference, nginx_executable=(server_options or {}).get("nginx_executable")) as original:
+    with live_server(
+        source_root=reference, nginx_executable=(server_options or {}).get("nginx_executable")
+    ) as original:
         # До перехода использовался единственный маршрут с параметром request.
         old = not (Path(reference) / "workwear/templates/workwear/detail.html").exists()
         before = capture(original, old=old)
@@ -150,8 +186,12 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
 
     target = artifacts / "ui"
     target.mkdir(exist_ok=True)
-    context = browser.new_context(locale="ru-RU", timezone_id="Europe/Moscow", reduced_motion="reduce",
-                                  ignore_https_errors=True)
+    context = browser.new_context(
+        locale="ru-RU",
+        timezone_id="Europe/Moscow",
+        reduced_motion="reduce",
+        ignore_https_errors=True,
+    )
     page = context.new_page()
     page.set_default_timeout(10000)
     js_errors = []
@@ -162,7 +202,9 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
 
     def capture(name):
         key = f"{width}-{name}"
-        geometry[key] = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        geometry[key] = page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+        )
         assert geometry[key] <= 1, {key: geometry[key]}
         page.screenshot(path=target / f"{key}.png", animations="disabled")
         if axe_script and width in (1440, 390, 320):
@@ -179,7 +221,9 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
         expect(page.locator(".vq-app-entry svg").first).to_have_attribute("aria-hidden", "true")
         menu = page.locator("header .dropdown-toggle").first
         menu.focus()
-        assert menu.evaluate("el => { const css = getComputedStyle(el); return css.outlineStyle !== 'none' || css.boxShadow !== 'none'; }")
+        assert menu.evaluate(
+            "el => { const css = getComputedStyle(el); return css.outlineStyle !== 'none' || css.boxShadow !== 'none'; }"
+        )
         menu.press("Enter")
         expect(menu).to_have_attribute("aria-expanded", "true")
         capture("portal-menu")
@@ -199,12 +243,16 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
                 submit = page.locator("#workwear-registry button[type=submit]")
                 page.locator("#registry-q").fill("999999999")
                 submit.press("Enter")
-                expect(page.locator("#registry-results").get_by_role("status")).to_have_text("Найдено: 0")
+                expect(page.locator("#registry-results").get_by_role("status")).to_have_text(
+                    "Найдено: 0"
+                )
                 capture("registry-empty")
                 page.locator("#registry-date-from").fill("2026-03-01")
                 page.locator("#registry-date-to").fill("2026-02-01")
                 submit.press("Enter")
-                expect(page.locator("#registry-results").get_by_role("alert")).to_have_text("Начало периода позже окончания")
+                expect(page.locator("#registry-results").get_by_role("alert")).to_have_text(
+                    "Начало периода позже окончания"
+                )
                 capture("registry-invalid")
                 page.get_by_role("link", name="Новая заявка").click()
                 expect(page.get_by_role("heading", name="Новая заявка")).to_be_visible()
@@ -231,19 +279,27 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
             start = perf_counter()
             with page.expect_response(lambda response: "/employees/?" in response.url) as found:
                 modal.get_by_role("button", name="Найти").click()
-            assert found.value.ok and "id=\"directory-results\"" in found.value.text()
+            assert found.value.ok and 'id="directory-results"' in found.value.text()
             expect(modal.locator("#directory-results tbody tr")).to_have_count(1)
             assert perf_counter() - start < 5
             capture("picker")
-            bootstrap_transition(modal, "hidden.bs.modal", lambda: modal.get_by_role("button", name="Отмена").click())
+            bootstrap_transition(
+                modal, "hidden.bs.modal", lambda: modal.get_by_role("button", name="Отмена").click()
+            )
             drawer = page.locator("#employee-detail")
             bootstrap_transition(drawer, "shown.bs.offcanvas", employee.click)
             if width == 1440:
                 capture("employee-detail")
             page.locator("#load-employee-history").click()
-            expect(page.locator("#employee-history")).to_contain_text(f"Заявка № {data['previous_request']}")
+            expect(page.locator("#employee-history")).to_contain_text(
+                f"Заявка № {data['previous_request']}"
+            )
             capture("employee-history")
-            bootstrap_transition(drawer, "hidden.bs.offcanvas", lambda: drawer.get_by_role("button", name="Закрыть карточку").click())
+            bootstrap_transition(
+                drawer,
+                "hidden.bs.offcanvas",
+                lambda: drawer.get_by_role("button", name="Закрыть карточку").click(),
+            )
 
         check_touch_controls(browser, server, data, target)
     finally:
@@ -251,9 +307,15 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
         (target / "geometry.json").write_text(json.dumps(geometry, ensure_ascii=False, indent=2))
         context.close()
     assert not js_errors, js_errors
-    violations = {screen: details["violations"] for screen, details in audits.items() if details["violations"]}
-    assert not violations, {screen: [(item["id"], len(item["nodes"])) for item in entries]
-                            for screen, entries in violations.items()}
+    violations = {
+        screen: details["violations"] for screen, details in audits.items() if details["violations"]
+    }
+    assert not violations, {
+        screen: [(item["id"], len(item["nodes"])) for item in entries]
+        for screen, entries in violations.items()
+    }
     if reference:
         comparison = compare_openings(browser, server, data, reference, server_options)
-        (target / "opening-comparison.json").write_text(json.dumps(comparison, ensure_ascii=False, indent=2))
+        (target / "opening-comparison.json").write_text(
+            json.dumps(comparison, ensure_ascii=False, indent=2)
+        )
