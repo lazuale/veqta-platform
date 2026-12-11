@@ -1,20 +1,97 @@
 #!/usr/bin/env python3
-"""Проверяем исходники на секреты, приватные ключи и адреса внутренних сетей."""
+"""Проверяем состав и границы исходного кода VEQTA."""
+
 import argparse
+import ast
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED = {".git", ".venv", "venv", "__pycache__", "node_modules", "staticfiles", "media", "private", "data", "backups", "test-results", ".pytest_cache"}
-ALLOWED_SUFFIXES = {".sh", ".py", ".js", ".css", ".html", ".md", ".sql", ".txt", ".lock", ".service", ".conf", ".example", ".yml", ".svg"}
+EXCLUDED = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    "staticfiles",
+    "media",
+    "private",
+    "data",
+    "backups",
+    "test-results",
+    ".pytest_cache",
+}
+ALLOWED_SUFFIXES = {
+    ".sh",
+    ".py",
+    ".js",
+    ".css",
+    ".html",
+    ".md",
+    ".sql",
+    ".txt",
+    ".lock",
+    ".service",
+    ".conf",
+    ".example",
+    ".yml",
+    ".svg",
+}
 SVG_STATIC_ROOTS = (Path("portal/static"), Path("workwear/static"))
 SVG_ELEMENTS = {"svg", "g", "path", "circle", "rect", "line", "polyline", "polygon", "ellipse"}
-SVG_ATTRIBUTES = {"width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r", "x", "y", "x1", "y1", "x2", "y2", "points", "aria-hidden", "aria-label", "role"}
-ALLOWED_NAMES = {".gitignore", ".gitattributes", ".python-version"}
+SVG_ATTRIBUTES = {
+    "width",
+    "height",
+    "viewBox",
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "d",
+    "cx",
+    "cy",
+    "r",
+    "x",
+    "y",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "points",
+    "aria-hidden",
+    "aria-label",
+    "role",
+}
+ALLOWED_NAMES = {".gitignore", ".gitattributes", ".python-version", "pyproject.toml"}
+VENDOR_MANIFEST = Path("docs/vendor-assets.json")
+APPLICATIONS = {"portal", "workwear"}
+
+
+def inspect_imports(path, text):
+    """Приложения связываются через конфигурацию проекта и маршруты Django."""
+    app = path.parts[0]
+    try:
+        tree = ast.parse(text, filename=str(path))
+    except SyntaxError as error:
+        return [f"Синтаксическая ошибка Python в строке {error.lineno}"]
+    problems = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            modules = [node.module]
+        else:
+            continue
+        for module in modules:
+            target = module.split(".", 1)[0]
+            if target in APPLICATIONS and target != app:
+                problems.append(f"Строка {node.lineno}. Прямой импорт {module} из приложения {app}")
+    return problems
 
 
 def inspect_svg(path, text):
@@ -35,7 +112,7 @@ def inspect_svg(path, text):
         if not isinstance(element.tag, str) or not element.tag.startswith(namespace):
             problems.append("SVG содержит элемент вне пространства имён SVG")
             continue
-        name = element.tag[len(namespace):]
+        name = element.tag[len(namespace) :]
         if name not in SVG_ELEMENTS:
             problems.append("SVG содержит недопустимый элемент")
         for attribute, value in element.attrib.items():
@@ -51,7 +128,11 @@ def inspect_svg(path, text):
 
 def inspect_path(path):
     problems = []
-    if path.suffix not in ALLOWED_SUFFIXES and path.name not in ALLOWED_NAMES:
+    if (
+        path.suffix not in ALLOWED_SUFFIXES
+        and path.name not in ALLOWED_NAMES
+        and path != VENDOR_MANIFEST
+    ):
         problems.append("Недопустимый тип публикуемого файла")
     if any(part in EXCLUDED for part in path.parts) or path.name.startswith(".env"):
         problems.append("В публикацию включён локальный файл")
@@ -64,9 +145,11 @@ def inspect(path, data):
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        return problems+["Ожидался текст UTF-8"]
+        return problems + ["Ожидался текст UTF-8"]
     if path.suffix == ".svg":
         problems.extend(inspect_svg(path, text))
+    if path.suffix == ".py" and path.parts[0] in APPLICATIONS:
+        problems.extend(inspect_imports(path, text))
     if re.search(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", text):
         problems.append("Обнаружен приватный ключ")
     if re.search(r"\b(?:ghp|gho|ghs)_[A-Za-z0-9]{30,}\b", text):

@@ -63,11 +63,13 @@ sudo bash "/opt/veqta-$target/scripts/server_backup.sh" "$target" "/var/backups/
 На проверочном кластере из корня проекта администратор PostgreSQL задаёт параметры подключения через окружение libpq или закрытый `PGPASSFILE`. Параметры `DB_PASSWORD` и `DB_MIGRATION_PASSWORD` передают новые разные пароли для проверочной копии в окружении дочернего процесса. Пример для PROD.
 
 ```bash
-python scripts/bootstrap_database.py prod --roles-only
-pg_restore --no-password --create --exit-on-error --dbname=postgres "$VEQTA_RESTORE_ARCHIVE"
+python scripts/bootstrap_database.py prod --defer-access
+pg_restore --no-password --exit-on-error --no-owner --role=svc_platform_prod_migrator --dbname=veqta_prod "$VEQTA_RESTORE_ARCHIVE"
+psql -Xw -v database=veqta_prod -v runtime_role=svc_platform_prod \
+    -v migrator_role=svc_platform_prod_migrator -d postgres -f deploy/postgresql/access.sql
 ```
 
-В режиме `--roles-only` bootstrap создаёт две канонические роли. `pg_restore --create` восстанавливает каноническую базу, её владельца, ACL и настройки. Архив прикладной базы не содержит глобальных ролей кластера. Сохраняйте владельцев и ACL при восстановлении. Защитные триггеры остаются включёнными.
+Bootstrap создаёт канонические роли и пустую базу с правильным владельцем и локалью, но откладывает применение ACL и прав по умолчанию. `pg_restore --no-owner --role=svc_platform_prod_migrator` восстанавливает объекты под Migrator и применяет сохранённые в архиве ACL без примеси новых прав по умолчанию. После восстановления `access.sql` закрепляет владельца схемы, права Runtime и права по умолчанию для будущих объектов. Расширение `pg_trgm` остаётся в закрытой схеме `veqta_extensions` под Migrator. Архив прикладной базы не содержит глобальных ролей кластера и не должен пересоздавать базу через `--create`. Защитные триггеры остаются включёнными.
 
 Сверьте исходную точку и копию по списку миграций, владельцам, таблицам, последовательностям, функциям, ACL, правам по умолчанию и счётчикам данных. Пример инвентаризации выбранной базы из административного подключения.
 

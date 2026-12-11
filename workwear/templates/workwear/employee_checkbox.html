@@ -1,0 +1,5 @@
+<input type="{% if group %}radio{% else %}checkbox{% endif %}"{% if group %} name="candidate-{{ group }}"{% endif %}
+       class="form-check-input m-1" aria-label="Выбрать {{ employee.full_name }}, {{ employee.personnel_number }}"
+       data-candidate="{{ employee.id }}" data-full-name="{{ employee.full_name }}" data-number="{{ employee.personnel_number }}"
+       data-position="{{ employee.position_name }}" data-department="{{ employee.department_name }}"
+       data-organization="{{ employee.organization_name }}"{% if picked %} checked{% endif %}>

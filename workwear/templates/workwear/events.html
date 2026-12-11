@@ -1,0 +1,50 @@
+<section id="event-results" tabindex="-1" aria-label="Журнал заявки">
+    {% if error %}
+    <p class="alert alert-danger" role="alert">{{ error }}</p>
+    {% elif page.results %}
+    <p class="text-body-secondary" role="status">Записей: {{ page.count }}</p>
+    <ul class="list-group mb-3">
+        {% for event in page.results %}
+        <li class="list-group-item text-break">
+            <p class="text-body-secondary mb-1">{{ event.occurred_at|date:"d.m.Y H:i:s" }} · {{ event.actor_username }}</p>
+            {% with details=event.details %}
+            {% if event.event_type == "created" %}
+                <strong>Заявка создана</strong><p class="mb-0">{{ details.snapshot_organization_name }}</p>
+            {% elif event.event_type == "draft_synced" %}
+                <strong>Черновик сохранён</strong>
+                <p class="mb-0">Сотрудников: {{ details.members }}. Назначений: {{ details.assignments }}.
+                Добавлено сотрудников: {{ details.changes.members_added|length }}. Исключено: {{ details.changes.members_removed|length }}.
+                Новых назначений: {{ details.changes.assignments_added|length }}. Снято: {{ details.changes.assignments_removed|length }}.</p>
+            {% elif event.event_type == "completed" %}
+                <strong>Заявка завершена</strong>
+                <p class="mb-0">Сотрудников: {{ details.final_members }}. Назначений: {{ details.final_assignments }}. Исключено без позиций: {{ details.excluded_members }}.</p>
+            {% elif event.event_type == "reopened" %}
+                <strong>Заявка возвращена в работу</strong>
+                <p class="mb-0">{% if details.reason %}Причина: {{ details.reason }}{% else %}Причина не указана.{% endif %}</p>
+            {% elif event.event_type == "historical_imported" %}
+                <strong>Историческая заявка загружена</strong>
+                <p class="mb-0">Дата заявки: {{ details.historical_date|slice:"8:10" }}.{{ details.historical_date|slice:"5:7" }}.{{ details.historical_date|slice:":4" }}.
+                Сотрудников: {{ details.members }}. Назначений: {{ details.assignments }}. Источник: {{ details.source_file }}.</p>
+            {% elif event.event_type == "draft_deleted" %}<strong>Черновик удалён</strong>
+            {% elif event.event_type == "member_added" %}<strong>Сотрудник добавлен</strong>
+            {% elif event.event_type == "member_removed" %}<strong>Сотрудник исключён</strong>
+            {% elif event.event_type == "assignment_added" %}<strong>Позиция назначена</strong>
+            {% elif event.event_type == "assignment_removed" %}<strong>Назначение снято</strong>
+            {% else %}<strong>{{ event.event_type }}</strong>
+            {% endif %}
+            {% endwith %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-body-secondary">Записей пока нет.</p>
+    {% endif %}
+    {% if page.previous_url or page.next_url %}
+    <nav class="d-flex flex-wrap gap-2" aria-label="Страницы истории">
+        {% if page.previous_url %}<a id="events-previous" class="btn btn-outline-secondary" href="{{ page.previous_url }}" hx-get="{{ page.previous_url }}"
+           hx-target="#event-results" hx-select="#event-results" hx-swap="outerHTML" hx-indicator="#event-loading" hx-sync="#events-modal:replace">Предыдущая</a>{% endif %}
+        {% if page.next_url %}<a id="events-next" class="btn btn-outline-secondary" href="{{ page.next_url }}" hx-get="{{ page.next_url }}"
+           hx-target="#event-results" hx-select="#event-results" hx-swap="outerHTML" hx-indicator="#event-loading" hx-sync="#events-modal:replace">Следующая</a>{% endif %}
+    </nav>
+    {% endif %}
+</section>

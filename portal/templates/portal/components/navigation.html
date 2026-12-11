@@ -1,0 +1,28 @@
+<aside class="offcanvas-lg offcanvas-start vq-sidebar bg-body border-end"
+       id="platform-navigation" tabindex="-1" aria-labelledby="platform-navigation-title">
+    <div class="offcanvas-header border-bottom d-lg-none">
+        <h2 class="offcanvas-title h5" id="platform-navigation-title">Навигация</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas"
+                data-bs-target="#platform-navigation" aria-label="Закрыть навигацию"></button>
+    </div>
+    <div class="offcanvas-body d-flex flex-column p-2 p-lg-3">
+        <div class="small text-body-secondary text-uppercase fw-semibold px-3 mb-2 mt-3">Рабочее пространство</div>
+        <nav class="nav nav-pills flex-column gap-1" aria-label="Рабочее пространство">
+            <a class="nav-link d-flex align-items-center gap-2 px-3 py-2 {% if portal_is_home or request.resolver_match.url_name == 'applications' %}active{% endif %}"
+               href="{% url 'home' %}" {% if portal_is_home or request.resolver_match.url_name == 'applications' %}aria-current="page"{% endif %}>Главная</a>
+        </nav>
+
+        {% if platform_apps %}
+        <div class="small text-body-secondary text-uppercase fw-semibold px-3 mb-2 mt-4">Корпоративные сервисы</div>
+        <nav class="nav nav-pills flex-column gap-1" aria-label="Корпоративные сервисы">
+            {% for app in platform_apps %}
+            <a class="nav-link d-flex align-items-center gap-2 px-3 py-2 {% if platform_current_app and platform_current_app.key == app.key %}active{% endif %}"
+               href="{{ app.url }}" {% if platform_current_app and platform_current_app.key == app.key %}aria-current="page"{% endif %}>
+                {% if app.icon %}<span data-vq-icon="{{ app.icon }}" aria-hidden="true"></span>{% endif %}
+                <span>{{ app.label }}</span>
+            </a>
+            {% endfor %}
+        </nav>
+        {% endif %}
+    </div>
+</aside>

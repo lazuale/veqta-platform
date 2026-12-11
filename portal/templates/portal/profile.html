@@ -1,17 +1,21 @@
 {% extends "portal/app_shell.html" %}
 {% block title %}Профиль — VEQTA Platform{% endblock %}
-{% block main_class %}flow{% endblock %}
 {% block content %}
-<div class="vq-portal-home">
-    <div class="vq-head"><div><h1>Профиль</h1><p class="vq-sub">Ваша учётная запись и доступ к приложениям.</p></div></div>
-    <section class="vq-card vq-profile" aria-label="Учётная запись">
-        <dl>
-            <dt>Логин</dt><dd>{{ user.username }}</dd>
-            <dt>Имя</dt><dd>{{ user.get_full_name|default:"Не указано" }}</dd>
-            <dt>Группы доступа</dt><dd>{% for group in profile_groups %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}Не назначены{% endfor %}</dd>
-        </dl>
-        <p class="vq-help">Права назначает администратор. Для изменения доступа обратитесь к нему.</p>
-        <a class="vq-btn primary" href="{% url 'password_change' %}">Сменить пароль</a>
-    </section>
+<div class="mb-4">
+    <h1 class="h3 mb-1">Профиль</h1>
+    <p class="text-secondary mb-0">Ваша учётная запись и доступ к приложениям.</p>
 </div>
+<section class="card shadow-sm vq-profile" aria-label="Учётная запись">
+    <div class="card-header bg-white"><h2 class="h5 mb-0">Учётная запись</h2></div>
+    <div class="card-body">
+        <dl class="row mb-4">
+            <dt class="col-sm-4 text-secondary fw-normal">Логин</dt><dd class="col-sm-8">{{ user.username }}</dd>
+            <dt class="col-sm-4 text-secondary fw-normal">Имя</dt><dd class="col-sm-8">{{ user.get_full_name|default:"Не указано" }}</dd>
+            <dt class="col-sm-4 text-secondary fw-normal">Группы доступа</dt>
+            <dd class="col-sm-8">{% for group in profile_groups %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}Не назначены{% endfor %}</dd>
+        </dl>
+        <p class="small text-secondary">Права назначает администратор. Для изменения доступа обратитесь к нему.</p>
+        <a class="btn btn-primary" href="{% url 'password_change' %}">Сменить пароль</a>
+    </div>
+</section>
 {% endblock %}

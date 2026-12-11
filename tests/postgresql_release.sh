@@ -189,8 +189,10 @@ DB_USER=svc_platform_prod DB_PASSWORD="$runtime_password" \
   restore_port=$PGPORT
   runtime_password=$(new_password)
   migrator_password=$(new_password)
-  bootstrap --roles-only
-  pg_restore --no-password --create --exit-on-error --dbname=postgres "${archives[0]}"
+  bootstrap --defer-access
+  pg_restore --no-password --exit-on-error --no-owner --role=svc_platform_prod_migrator --dbname=veqta_prod "${archives[0]}"
+  psql -Xw -v database=veqta_prod -v runtime_role=svc_platform_prod \
+    -v migrator_role=svc_platform_prod_migrator -d postgres -f deploy/postgresql/access.sql
   # Оригинал и копия используют разные реквизиты при одинаковых именах ролей.
   VEQTA_TEST_RESTORED_MIGRATOR="$migrator_password" \
     VEQTA_TEST_RESTORED_RUNTIME="$runtime_password" DB_USER=svc_platform_prod_migrator \
@@ -208,6 +210,7 @@ from django.utils import timezone
 from tests.factories import make_employees, make_items, make_organization, make_user
 from workwear.models import EmployeeImport
 from workwear.services import create_request
+# Код выполняется в checkout старого выпуска, где сохранение находится в sync.py.
 from workwear.sync import save_draft
 
 organization = make_organization("Организация предыдущего выпуска")
@@ -279,7 +282,7 @@ python manage.py test tests.performance --keepdb --noinput --verbosity 2
 
 if [[ ${1:-} == --browser ]]; then
   export DB_RUNTIME_PASSWORD="$VEQTA_TEST_DEV_RUNTIME"
-  options=(--browser --matrix)
+  options=(--browser)
   [[ -z "${VEQTA_TEST_AXE:-}" ]] || options+=(--axe-script "$VEQTA_TEST_AXE")
   [[ -z "${VEQTA_TEST_NGINX:-}" ]] || options+=(--nginx-executable "$VEQTA_TEST_NGINX")
   baseline=${VEQTA_TEST_UI_BASELINE:-}

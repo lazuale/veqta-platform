@@ -1,5 +1,5 @@
 """Проверяем Portal и Workwear через браузер на общей контрольной выборке."""
-import base64
+
 import json
 from pathlib import Path
 from time import perf_counter
@@ -12,7 +12,7 @@ def axe_report(page, script):
         page.add_script_tag(path=str(Path(script).resolve()))
     return page.evaluate("""async () => {
         const {violations, incomplete, passes} = await axe.run(document, {
-            runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}
+            runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa']}
         });
         const describe = ({id, impact, nodes}) => ({
             id, impact, nodes: nodes.map(({target, failureSummary}) => ({target, failureSummary}))
@@ -26,465 +26,351 @@ def axe_report(page, script):
     }""")
 
 
-def capture_screens(browser, server, data, viewports, destination, axe_script, *, reference=False):
+def bootstrap_transition(element, event_name, action):
     from playwright.sync_api import expect
 
-    destination.mkdir(parents=True, exist_ok=True)
-    audits, geometry, errors, searches, search_responses = {}, {}, [], [], []
-    context = browser.new_context(locale="ru-RU", timezone_id="Europe/Moscow", reduced_motion="reduce",
-        ignore_https_errors=server.ca_file is not None)
-    page = context.new_page()
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("response", lambda response: search_responses.append({
-        "url": response.url, "status": response.status
-    }) if "/workwear/api/ui/employees/" in response.url else None)
-    base = server.url
-    sign_in(page, base, data["username"], data["password"])
-    editor = f"/workwear/?request={data['request']}"
-    request_row = page.locator(f'tr[data-open="{data["request"]}"] button')
-    cell_header = page.locator('.matrix thead th.sticky')
-    modal = page.locator('.vq-modal')
-    drawer = page.locator('.vq-drawer')
-
-    def open_page(path, ready):
-        page.goto(base + path)
-        expect(page.locator(ready).first).to_be_visible()
-        expect(page.locator("html")).to_have_attribute("data-vq-shell-ready", "1")
-
-    def capture(name, *, detailed=False):
-        filename = f"{width}-{name}"
-        page.mouse.move(0, 0)
-        page.screenshot(path=destination / f"{filename}.png", animations="disabled", caret="hide")
-        geometry[filename] = page.evaluate("""() => ({
-            document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            containers: [...document.querySelectorAll('.vq-main, .vq-toolbar, .vq-modal-body, .vq-modal-footer, .vq-drawer-body, .vq-drawer-foot')]
-                .filter(el => el.clientWidth > 0)
-                .map(el => ({element: el.className, overflow: el.scrollWidth - el.clientWidth}))
-        })""")
-        if axe_script and detailed:
-            audits[filename] = axe_report(page, axe_script)
-
-    try:
-        if not reference:
-            expect(page.locator("html")).to_have_attribute("data-vq-shell-ready", "1")
-            painted = page.evaluate("""async () => {
-                const styles = getComputedStyle(document.documentElement);
-                const canvas = document.createElement('canvas');
-                canvas.width = canvas.height = 24;
-                const context = canvas.getContext('2d');
-                const result = {};
-                for (const name of ['icon-check', 'icon-alert', 'icon-chevron-down', 'select-chevron']) {
-                    const url = styles.getPropertyValue('--vq-' + name).trim();
-                    const image = new Image();
-                    image.src = url.slice(5, -2);
-                    await image.decode();
-                    context.clearRect(0, 0, 24, 24);
-                    context.drawImage(image, 0, 0, 24, 24);
-                    result[name] = context.getImageData(0, 0, 24, 24).data.some((value, i) => i % 4 === 3 && value);
-                }
-                return result;
-            }""")
-            assert all(painted.values()), painted
-        for width, height in viewports:
-            page.set_viewport_size({"width": width, "height": height})
-            detailed = width in (1440, 390)
-            open_page("/login/", '[name="username"]')
-            capture("login", detailed=detailed)
-            if detailed:
-                page.locator('[name="username"]').fill(data["username"])
-                page.locator('[name="password"]').fill("Неверный пароль")
-                page.locator('main form button[type="submit"]').click()
-                expect(page.get_by_role("alert")).to_contain_text("Проверьте логин и пароль")
-                capture("login-error", detailed=True)
-
-            open_page("/", ".vq-app-entry")
-            capture("portal", detailed=detailed)
-            if detailed:
-                menus = page.locator("details.vq-menu")
-                for index, name in enumerate(("apps-menu", "account-menu")):
-                    trigger = menus.nth(index).locator("summary")
-                    trigger.press("Enter")
-                    expect(menus.nth(index).locator(".vq-menu-popover")).to_be_visible()
-                    capture(name, detailed=True)
-                    page.keyboard.press("Escape")
-                    expect(trigger).to_be_focused()
-                    expect(menus.nth(index).locator(".vq-menu-popover")).to_be_hidden()
-
-            open_page("/profile/", ".vq-profile")
-            capture("profile", detailed=detailed)
-            open_page("/password/change/", '[name="old_password"]')
-            capture("password", detailed=detailed)
-            if detailed:
-                page.locator('[name="old_password"]').fill("Неверный пароль")
-                page.locator('[name="new_password1"]').fill("ПроверочнаяСтрока2026")
-                page.locator('[name="new_password2"]').fill("НеСовпадает2026")
-                page.locator('main form button[type="submit"]').click()
-                expect(page.locator('[name="old_password"]')).to_have_attribute("aria-invalid", "true")
-                capture("password-error", detailed=True)
-
-            open_page("/workwear/", ".vq-registry-table")
-            if not reference:
-                caption = page.locator(".vq-head .vq-caption")
-                expect(caption).to_contain_text("Справочник 1С:")
-                assert caption.inner_text().count("Справочник 1С") == 1
-                arrows = page.evaluate(r"""() => {
-                    const readSvg = image => {
-                        const prefix = 'url("data:image/svg+xml,';
-                        if (!image.startsWith(prefix) || !image.endsWith('")')) return null;
-                        const encoded = image.slice(prefix.length, -2);
-                        const svg = new DOMParser().parseFromString(
-                            decodeURIComponent(encoded),
-                            'image/svg+xml'
-                        ).documentElement;
-                        if (svg.localName !== 'svg') return null;
-                        return {
-                            viewBox: svg.getAttribute('viewBox'),
-                            strokeWidth: svg.getAttribute('stroke-width'),
-                            linecap: svg.getAttribute('stroke-linecap'),
-                            linejoin: svg.getAttribute('stroke-linejoin'),
-                            path: svg.querySelector('path')?.getAttribute('d')
-                        };
-                    };
-                    const styles = getComputedStyle(document.documentElement);
-                    const expected = readSvg(styles.getPropertyValue('--vq-icon-chevron-down').trim());
-                    const controls = [...document.querySelectorAll(
-                        '.vq-menu-trigger, .vq-filter-toggle, .vq-select'
-                    )].filter(el => el.getClientRects().length);
-                    return {
-                        expected,
-                        controls: controls.map(el => {
-                            const select = el.matches('select');
-                            const style = getComputedStyle(el, select ? null : '::after');
-                            return {
-                                kind: select ? 'select' : el.matches('.vq-filter-toggle') ? 'filters' : 'menu',
-                                svg: readSvg(select ? style.backgroundImage : style.maskImage),
-                                size: select ? style.backgroundSize : style.width + ' ' + style.height
-                            };
-                        })
-                    };
-                }""")
-                assert arrows["expected"] and arrows["expected"]["path"], arrows
-                assert {control["kind"] for control in arrows["controls"]} == {"select", "filters", "menu"}, arrows
-                assert all(control["svg"] == arrows["expected"] and control["size"] == "12px 12px"
-                           for control in arrows["controls"]), arrows
-            capture("registry", detailed=detailed)
-            filters = page.locator('[data-action="toggle-filters"]')
-            filters.press("Enter")
-            expect(filters).to_have_attribute("aria-expanded", "true")
-            capture("registry-filters", detailed=detailed)
-            if detailed:
-                page.locator('[data-filter="date_from"]').fill("2026-11-25")
-                page.locator('[data-filter="date_to"]').fill("2026-11-01")
-                expect(page.locator("#vq-period-error")).not_to_be_empty()
-                capture("registry-error", detailed=True)
-                page.locator('[data-action="reset-period"]').click()
-                expect(page.locator(".vq-registry-table")).to_be_visible()
-
-                create = page.locator('[data-action="create"]')
-                create.press("Enter")
-                expect(modal).to_be_focused()
-                if not reference:
-                    for selector in (".vq-skip", ".vq-header", "#main"):
-                        expect(page.locator(selector)).to_have_js_property("inert", True)
-                capture("create", detailed=True)
-                page.keyboard.press("Shift+Tab")
-                expect(modal.locator('[data-action="create-now"]')).to_be_focused()
-                page.keyboard.press("Tab")
-                expect(modal.locator("#newOrg")).to_be_focused()
-                page.keyboard.press("Escape")
-                expect(create).to_be_focused()
-                if not reference:
-                    expect(page.locator(".vq-skip")).to_have_js_property("inert", False)
-
-                request_row.press("Enter")
-                expect(page).to_have_url(base + editor)
-                if not reference:
-                    expect(page.get_by_role("heading", level=1)).to_be_focused()
-            else:
-                open_page(editor, ".vq-member-list, #editorTable table")
-
-            expect(page.locator(".vq-repeat-trigger").first).to_be_visible()
-            capture("list", detailed=detailed)
-            page.locator('[data-mode="matrix"]').click()
-            expect(cell_header).to_be_visible()
-            expect(page.locator(".gridpick.on .vq-cell-check").first).to_be_attached()
-            capture("matrix", detailed=detailed)
-            if detailed:
-                viewport = page.locator(".vq-tablewrap:has(.matrix)")
-                viewport.evaluate("el => { el.scrollTop = 300; el.scrollLeft = 270; }")
-                capture("matrix-scrolled")
-                alignment = viewport.evaluate("""el => {
-                    const row = el.querySelector('tbody tr');
-                    return Math.abs(row.querySelector('.sticky').getBoundingClientRect().top -
-                        row.getBoundingClientRect().top);
-                }""")
-                geometry[f"{width}-matrix-scrolled"]["row_header_vertical_offset"] = alignment
-                if not reference:
-                    assert alignment <= 1, {"width": width, "row_header_vertical_offset": alignment}
-                viewport.evaluate("el => { el.scrollTop = 0; el.scrollLeft = 0; }")
-
-            add = page.locator('.vq-toolbar [data-action="add"]')
-            add.press("Enter")
-            expect(modal).to_be_visible()
-            capture("bulk-picker", detailed=detailed)
-            if detailed:
-                page.locator("#bulkText").fill("RC-0998\nНЕ НАЙДЕНО")
-                page.locator('[data-action="check-bulk"]').click()
-                expect(page.locator(".vq-result-header").first).to_be_visible()
-                capture("bulk-results", detailed=True)
-            single = page.locator('[data-tab="single"]')
-            single.click()
-            if not reference:
-                expect(single).to_have_attribute("aria-pressed", "true")
-            expected_employee_id = data["people"][-2]
-            search_record = {
-                "viewport": width,
-                "query": "RC-0998",
-                "expected_employee_id": expected_employee_id,
-            }
-            searches.append(search_record)
-            search_started = perf_counter()
-            try:
-                with page.expect_response(
-                    lambda response: response.request.method == "GET"
-                    and response.url.split("?", 1)[0].endswith("/workwear/api/ui/employees/")
-                    and "q=RC-0998" in response.url,
-                    timeout=5000,
-                ) as search_response:
-                    page.locator("#oneSearch").fill("RC-0998")
-                response = search_response.value
-                payload = response.json()
-                returned_ids = [row.get("id") for row in payload.get("results", [])]
-                search_record.update({
-                    "response_status": response.status,
-                    "response_seconds": round(perf_counter() - search_started, 3),
-                    "result_count": payload.get("count"),
-                    "returned_employee_ids": returned_ids,
-                })
-                assert response.status == 200, search_record
-                assert expected_employee_id in returned_ids, search_record
-                checkboxes = page.locator('#singleResults input[type="checkbox"]')
-                remaining_ms = int((5.0 - (perf_counter() - search_started)) * 1000)
-                assert remaining_ms > 0, search_record
-                expect(checkboxes).to_have_count(1, timeout=remaining_ms)
-                checkbox = checkboxes.first
-                remaining_ms = int((5.0 - (perf_counter() - search_started)) * 1000)
-                assert remaining_ms > 0, search_record
-                expect(checkbox).to_be_visible(timeout=remaining_ms)
-                actual_employee_id = checkbox.get_attribute("data-pick")
-                search_record.update({
-                    "dom_visible": True,
-                    "dom_checkbox_count": checkboxes.count(),
-                    "dom_employee_id": actual_employee_id,
-                    "dom_accessible_name": checkbox.get_attribute("aria-label"),
-                })
-                assert actual_employee_id == str(expected_employee_id), search_record
-                total_elapsed = perf_counter() - search_started
-                search_record["total_seconds"] = round(total_elapsed, 3)
-                assert total_elapsed <= 5.0, search_record
-            except Exception as exc:
-                search_record["total_seconds"] = round(perf_counter() - search_started, 3)
-                search_record["error"] = str(exc)
-                raise
-            capture("employee-picker", detailed=detailed)
-            if detailed:
-                page.locator("[data-pick]").check()
-                expect(page.locator('[data-action="picker-remove"]')).to_be_visible()
-                capture("employee-selection", detailed=True)
-            page.keyboard.press("Escape")
-            expect(add).to_be_focused()
-
-            person = page.locator(f'[data-person="{data["people"][0]}"]').first
-            person.press("Enter")
-            expect(drawer).to_be_visible()
-            history = drawer.locator(f'[data-history="{data["items"][0]["id"]}"]')
-            expect(history).to_contain_text("1 зап.")
-            capture("employee-card", detailed=detailed)
-            if detailed:
-                history.press("Enter")
-                previous = drawer.locator("[data-prior]").first
-                expect(previous).to_be_visible()
-                capture("item-history", detailed=True)
-                previous.click()
-                expect(drawer.get_by_role("link", name="Полная заявка · новая вкладка")).to_be_visible()
-                capture("archive-preview", detailed=True)
-            page.keyboard.press("Escape")
-            expect(person).to_be_focused()
-
-            if detailed:
-                journal = page.locator('[data-action="events"]')
-                journal.press("Enter")
-                expect(modal.locator(".vq-event-list")).to_be_visible()
-                # Кнопка журнала находится в подвале, положение фона задаём для обеих ревизий.
-                page.locator("#main").evaluate("main => { main.scrollTop = main.scrollHeight; }")
-                capture("journal", detailed=True)
-                page.keyboard.press("Escape")
-                expect(journal).to_be_focused()
-
-                page.locator('[data-action="finish"]').press("Enter")
-                expect(modal).to_be_visible()
-                page.locator("#main").evaluate("main => { main.scrollTop = 0; }")
-                capture("finish", detailed=True)
-                page.keyboard.press("Escape")
-    except Exception:
-        page.screenshot(path=destination.parent / f"{destination.name}-failure.png", animations="disabled")
-        raise
-    finally:
-        (destination / "geometry.json").write_text(json.dumps(geometry, ensure_ascii=False, indent=2))
-        (destination / "accessibility.json").write_text(json.dumps(audits, ensure_ascii=False, indent=2))
-        (destination / "javascript-errors.json").write_text(json.dumps(errors, ensure_ascii=False, indent=2))
-        (destination / "employee-search.json").write_text(json.dumps({
-            "checks": searches, "responses": search_responses,
-        }, ensure_ascii=False, indent=2))
-        context.close()
-
-    violations = {name: result["violations"] for name, result in audits.items() if result["violations"]}
-    overflow = {name: result for name, result in geometry.items() if result["document"] > 1 or
-                any(container["overflow"] > 1 for container in result["containers"])}
-    return {"screens": len(geometry), "axe_scans": len(audits), "violations": violations,
-            "overflow": overflow, "javascript_errors": errors}
+    element.evaluate(
+        """(element, name) => {
+        delete element.dataset.veqtaTestTransition;
+        element.addEventListener(name, () => { element.dataset.veqtaTestTransition = name; }, {once: true});
+    }""",
+        event_name,
+    )
+    action()
+    expect(element).to_have_attribute("data-veqta-test-transition", event_name)
 
 
-# Снимки каждого движка сравниваем только с ним же. Допуск по цвету убирает шум сглаживания.
-DIFF_SCRIPT = """async ([first, second]) => {
-    async function load(data) {
-        const image = new Image();
-        image.src = 'data:image/png;base64,' + data;
-        await image.decode();
-        return image;
-    }
-    const [before, after] = await Promise.all([load(first), load(second)]);
-    const canvas = document.createElement('canvas');
-    canvas.width = before.width;
-    canvas.height = before.height;
-    if (before.width !== after.width || before.height !== after.height) {
-        return {before: [before.width, before.height], after: [after.width, after.height], ratio: 1};
-    }
-    const context = canvas.getContext('2d', {willReadFrequently: true});
-    context.drawImage(before, 0, 0);
-    const original = context.getImageData(0, 0, canvas.width, canvas.height);
-    context.drawImage(after, 0, 0);
-    const current = context.getImageData(0, 0, canvas.width, canvas.height);
-    const {width, height} = canvas;
-    const close = (a, i, b, j) => Math.abs(a[i] - b[j]) <= 16 &&
-        Math.abs(a[i + 1] - b[j + 1]) <= 16 && Math.abs(a[i + 2] - b[j + 2]) <= 16;
-    function matchesNearby(a, i, b, x, y) {
-        for (let row = Math.max(0, y - 2); row <= Math.min(height - 1, y + 2); row++) {
-            for (let col = Math.max(0, x - 2); col <= Math.min(width - 1, x + 2); col++) {
-                if (close(a, i, b, (row * width + col) * 4)) return true;
-            }
-        }
-        return false;
-    }
-    const annotated = new ImageData(new Uint8ClampedArray(current.data), width, height);
-    let changed = 0, shifted = 0;
-    for (let i = 0; i < original.data.length; i += 4) {
-        if (!close(original.data, i, current.data, i)) {
-            changed++;
-            const x = (i / 4) % width, y = Math.floor(i / 4 / width);
-            if (matchesNearby(original.data, i, current.data, x, y) &&
-                matchesNearby(current.data, i, original.data, x, y)) shifted++;
-            annotated.data.set([204, 33, 78, 255], i);
-        }
-    }
-    context.putImageData(annotated, 0, 0);
-    return {ratio: (changed - shifted) / (width * height), raw_ratio: changed / (width * height),
-        png: changed ? canvas.toDataURL('image/png').split(',')[1] : null};
-}"""
+def check_focus(page, trigger, target, component):
+    from playwright.sync_api import expect
 
-
-def compare_screens(browser, destination):
-    before = {path.name: path for path in (destination / "before").glob("*.png")}
-    after = {path.name: path for path in (destination / "after").glob("*.png")}
-    assert before and before.keys() == after.keys(), sorted(before.keys() ^ after.keys())
-    diff = destination / "diff"
-    diff.mkdir(exist_ok=True)
-    page = browser.new_page()
-    comparisons = {}
-    try:
-        for name in sorted(before):
-            images = [before[name].read_bytes(), after[name].read_bytes()]
-            if images[0] == images[1]:
-                comparisons[name] = {"ratio": 0}
-                continue
-            result = page.evaluate(DIFF_SCRIPT, [base64.b64encode(image).decode("ascii") for image in images])
-            if png := result.pop("png", None):
-                (diff / name).write_bytes(base64.b64decode(png))
-            comparisons[name] = result
-    finally:
-        page.close()
-    return comparisons
+    overlay = page.locator(target)
+    target_type = f"bs.{component}"
+    trigger.focus()
+    bootstrap_transition(overlay, f"shown.{target_type}", lambda: trigger.press("Enter"))
+    expect(overlay).to_be_visible()
+    expect(page.locator(f".{component}-backdrop")).to_have_count(1)
+    if component == "offcanvas":
+        assert page.locator("#member-filter").evaluate(
+            "element => element.closest('[inert]') !== null"
+        ), "Фоновый фильтр состава остаётся доступным при открытой карточке сотрудника"
+        assert page.locator("header").evaluate("element => element.inert"), "Шапка не изолирована от карточки сотрудника"
+        assert page.locator("#platform-navigation").evaluate("element => element.inert"), "Навигация не изолирована от карточки сотрудника"
+        assert page.locator("#main").evaluate("element => element.inert"), "Основное содержимое не изолировано от карточки сотрудника"
+        assert page.locator("#employee-detail").evaluate("element => !element.inert && element.closest('[inert]') === null"), "Карточка сотрудника сама оказалась внутри inert"
+    if component == "modal":
+        assert page.locator("body").evaluate('body => body.classList.contains("modal-open")')
+    controls = overlay.locator(
+        ":is(a[href],button,input,select,textarea,[tabindex='0']):not(:disabled):not([tabindex='-1']):visible"
+    )
+    for origin, key, destination in (
+        (controls.last, "Tab", controls.first),
+        (controls.first, "Shift+Tab", controls.last),
+    ):
+        origin.focus()
+        page.keyboard.press(key)
+        expect(destination).to_be_focused()
+    bootstrap_transition(overlay, f"hidden.{target_type}", lambda: page.keyboard.press("Escape"))
+    expect(page.locator(f".{component}-backdrop")).to_have_count(0)
+    if component == "offcanvas":
+        assert page.locator("#member-filter").evaluate(
+            "element => element.closest('[inert]') === null"
+        ), "Фоновый фильтр не восстановлен после закрытия карточки сотрудника"
+        assert not page.locator("header").evaluate("element => element.inert"), "Шапка осталась inert после закрытия карточки"
+        assert not page.locator("#platform-navigation").evaluate("element => element.inert"), "Навигация осталась inert после закрытия карточки"
+        assert not page.locator("#main").evaluate("element => element.inert"), "Основное содержимое осталось inert после закрытия карточки"
+    expect(trigger).to_be_focused()
 
 
 def check_touch_controls(browser, server, data, destination):
     from playwright.sync_api import expect
 
-    context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True,
-        locale="ru-RU", reduced_motion="reduce", ignore_https_errors=server.ca_file is not None)
-    page = context.new_page()
     measured = {}
+    context = browser.new_context(
+        viewport={"width": 390, "height": 844},
+        has_touch=True,
+        locale="ru-RU",
+        reduced_motion="reduce",
+        ignore_https_errors=True,
+    )
+    page = context.new_page()
 
-    def check(name, selector, *, input_selector=None):
+    def check(name, selector, *, minimum=44, input_control=False):
         control = page.locator(selector).first
         expect(control).to_be_visible()
-        height = control.evaluate("el => el.getBoundingClientRect().height")
-        assert height >= 44, {name: height}
-        reading = {"height": height}
-        if input_selector:
-            font = page.locator(input_selector).first.evaluate("el => getComputedStyle(el).fontSize")
+        height, font = control.evaluate(
+            "el => [el.getBoundingClientRect().height, getComputedStyle(el).fontSize]"
+        )
+        assert height >= minimum, {name: height}
+        if input_control:
             assert font == "16px", {name: font}
-            reading["font_size"] = font
-        measured[name] = reading
+        measured[name] = {"height": height, "font_size": font}
 
     try:
         page.goto(server.url + "/login/")
         assert page.evaluate("matchMedia('(pointer: coarse)').matches")
-        check("login_input", '[name="username"]', input_selector='[name="username"]')
-        check("login_submit", 'main button[type="submit"]')
-        page.screenshot(path=destination / "touch-login.png", animations="disabled")
+        check("login_input", '[name="username"]', input_control=True)
+        check("login_submit", "main button[type=submit]")
         sign_in(page, server.url, data["username"], data["password"])
-        check("navigation", '.vq-menu-trigger')
-
+        check("navigation_user_menu", "header .dropdown-toggle")
+        navigation_toggle = page.get_by_role("button", name="Открыть навигацию")
+        check("navigation_toggle", 'header [data-bs-target="#platform-navigation"]')
+        navigation = page.locator("#platform-navigation")
+        navigation_toggle.tap()
+        expect(navigation).to_be_visible()
+        page.screenshot(path=destination / "touch-navigation.png", animations="disabled")
+        navigation.get_by_role("link", name="Спецодежда").tap()
+        expect(page).to_have_url(server.url + "/workwear/")
+        expect(navigation).to_be_hidden()
         page.goto(server.url + "/workwear/")
-        check("registry_search", '.vq-registry-tools .vq-field', input_selector='[data-input="registry-search"]')
-        check("registry_select", '[data-filter="status"]', input_selector='[data-filter="status"]')
-        trigger = page.locator('[data-action="toggle-filters"]')
-        trigger.tap()
-        expect(trigger).to_have_attribute("aria-expanded", "true")
-        check("registry_date", '[data-filter="date_from"]', input_selector='[data-filter="date_from"]')
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.screenshot(path=destination / "touch-filters.png", animations="disabled")
-
-        page.goto(server.url + f"/workwear/?request={data['request']}")
-        page.locator('.vq-toolbar [data-action="add"]').tap()
+        check("registry_search", "#registry-q", input_control=True)
+        check("registry_select", "#registry-status", input_control=True)
+        check("registry_date", "#registry-date-from", input_control=True)
+        check("registry_submit", "#workwear-registry button[type=submit]")
+        page.goto(server.url + f"/workwear/requests/{data['request']}/")
+        picker = page.get_by_role("button", name="Добавить сотрудников")
+        picker.tap()
         expect(page.get_by_role("dialog")).to_be_visible()
-        check("bulk_input", "#bulkText", input_selector="#bulkText")
-        page.locator('[data-tab="single"]').tap()
-        check("picker_search", '.vq-picker-input', input_selector='#oneSearch')
-        assert page.locator('.vq-modal-body').evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        check("picker_search", "#directory-q", input_control=True)
+        page.get_by_role("tab", name="По списку").tap()
+        check("bulk_input", "#bulk-lines", input_control=True)
+        assert page.locator("#employee-picker .modal-body").evaluate(
+            "el => el.scrollWidth <= el.clientWidth + 1"
+        )
+        page.get_by_role("tab", name="Поиск").tap()
+        page.locator("#directory-q").fill("RC-0300")
+        page.get_by_role("button", name="Найти").tap()
+        candidate = page.locator("#directory-results [data-candidate]")
+        expect(candidate).to_be_enabled()
+        candidate.tap()
+        expect(page.locator("#picker-selection")).to_have_text("Выбрано: 1")
         page.screenshot(path=destination / "touch-picker.png", animations="disabled")
     finally:
         (destination / "touch.json").write_text(json.dumps(measured, ensure_ascii=False, indent=2))
         context.close()
-    return measured
+
+
+def compare_openings(browser, server, data, reference, server_options):
+    from playwright.sync_api import expect
+
+    def capture(app, old=False):
+        context = browser.new_context(
+            viewport={"width": 1440, "height": 900}, ignore_https_errors=True
+        )
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        data_requests, sql = [], []
+        page.on(
+            "response",
+            lambda response: sql.append(int(response.headers.get("x-veqta-test-sql", 0))),
+        )
+        page.on(
+            "request",
+            lambda request: (
+                data_requests.append(request.url) if "/workwear/api/" in request.url else None
+            ),
+        )
+        sign_in(page, app.url, data["username"], data["password"])
+        capture = {}
+        for case, url, selector in (
+            ("registry", "/workwear/", "tr.registry-row" if old else "#registry-results tbody tr"),
+            (
+                "request",
+                f"/workwear/?request={data['request']}"
+                if old
+                else f"/workwear/requests/{data['request']}/",
+                "tr[data-row]" if old else "tr[data-member-id]",
+            ),
+        ):
+            data_requests.clear()
+            sql.clear()
+            start = perf_counter()
+            response = page.goto(app.url + url)
+            expect(page.locator(selector).first).to_be_visible()
+            capture[case] = {
+                "seconds": round(perf_counter() - start, 3),
+                "api_requests": len(data_requests),
+                "sql": sum(sql),
+                "document_bytes": len(response.body()),
+            }
+        context.close()
+        return capture
+
+    current = capture(server)
+    with live_server(
+        source_root=reference, nginx_executable=(server_options or {}).get("nginx_executable")
+    ) as original:
+        # До перехода использовался единственный маршрут с параметром request.
+        old = not (Path(reference) / "workwear/templates/workwear/detail.html").exists()
+        before = capture(original, old=old)
+    return {"before": before, "after": current}
 
 
 def check_ui(browser, server, data, viewports, artifacts, axe_script, reference, server_options):
+    from playwright.sync_api import expect
+
     target = artifacts / "ui"
-    current = capture_screens(browser, server, data, viewports, target / "after", axe_script)
-    current["touch"] = check_touch_controls(browser, server, data, target)
-    summary = {"current": current}
+    target.mkdir(exist_ok=True)
+    context = browser.new_context(
+        locale="ru-RU",
+        timezone_id="Europe/Moscow",
+        reduced_motion="reduce",
+        ignore_https_errors=True,
+    )
+    page = context.new_page()
+    page.set_default_timeout(10000)
+    js_errors = []
+    page.on("pageerror", lambda error: js_errors.append(str(error)))
+    base = server.url
+    audits, geometry = {}, {}
+    width = 1440
+
+    def capture(name):
+        key = f"{width}-{name}"
+        geometry[key] = page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+        )
+        assert geometry[key] <= 1, {key: geometry[key]}
+        page.screenshot(path=target / f"{key}.png", animations="disabled")
+        if axe_script and width in (1440, 390, 320):
+            audits[key] = axe_report(page, axe_script)
+
+    try:
+        page.goto(base + "/login/")
+        page.locator('[name="username"]').fill(data["username"])
+        page.locator('[name="password"]').fill("Неверный пароль")
+        page.get_by_role("button", name="Войти").click()
+        expect(page.get_by_role("alert")).to_contain_text("Проверьте логин и пароль")
+        capture("login-error")
+        sign_in(page, base, data["username"], data["password"])
+        expect(page.locator(".vq-app-entry svg").first).to_have_attribute("aria-hidden", "true")
+        skip_link = page.locator("a.vq-skip")
+        assert skip_link.evaluate(
+            "el => { const rect = el.getBoundingClientRect(); const css = getComputedStyle(el); return rect.width <= 1 && rect.height <= 1 && css.overflow === 'hidden'; }"
+        )
+        skip_link.focus()
+        expect(skip_link).to_be_visible()
+        sidebar = page.locator("#platform-navigation")
+        expect(sidebar).to_be_visible()
+        expect(sidebar.get_by_role("link", name="Главная")).to_have_attribute("aria-current", "page")
+        expect(sidebar.get_by_role("link", name="Спецодежда")).to_be_visible()
+        menu = page.locator("header .dropdown-toggle").first
+        menu.focus()
+        page.keyboard.press("Tab")
+        page.keyboard.press("Shift+Tab")
+        expect(menu).to_be_focused()
+        assert menu.evaluate(
+            "el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'"
+        )
+        menu.press("Enter")
+        expect(menu).to_have_attribute("aria-expanded", "true")
+        capture("portal-menu")
+        page.keyboard.press("Escape")
+        expect(menu).to_be_focused()
+        expect(menu).to_have_attribute("aria-expanded", "false")
+
+        for width, height in viewports:
+            page.set_viewport_size({"width": width, "height": height})
+            page.goto(base + "/workwear/")
+            expect(page.get_by_role("heading", name="Заявки на спецодежду")).to_be_visible()
+            if width >= 992:
+                expect(sidebar).to_be_visible()
+                service_link = sidebar.get_by_role("link", name="Спецодежда")
+                expect(service_link).to_have_attribute("aria-current", "page")
+                assert round(sidebar.evaluate("el => el.getBoundingClientRect().width")) == 236
+            else:
+                expect(sidebar).to_be_hidden()
+                navigation_toggle = page.get_by_role("button", name="Открыть навигацию")
+                expect(navigation_toggle).to_be_visible()
+                if width == 390:
+                    bootstrap_transition(sidebar, "shown.bs.offcanvas", navigation_toggle.click)
+                    capture("navigation-open")
+                    bootstrap_transition(sidebar, "hidden.bs.offcanvas", lambda: page.keyboard.press("Escape"))
+                    expect(navigation_toggle).to_be_focused()
+            svg = page.get_by_role("link", name="Новая заявка").locator("svg")
+            expect(svg).to_have_attribute("aria-hidden", "true")
+            expect(svg).to_have_attribute("stroke-width", "2")
+            capture("registry")
+            if width in (1440, 390):
+                submit = page.locator("#workwear-registry button[type=submit]")
+                page.locator("#registry-q").fill("999999999")
+                submit.press("Enter")
+                expect(page.locator("#registry-results").get_by_role("status")).to_have_text(
+                    "Найдено: 0"
+                )
+                capture("registry-empty")
+                page.locator("#registry-date-from").fill("2026-03-01")
+                page.locator("#registry-date-to").fill("2026-02-01")
+                submit.press("Enter")
+                expect(page.locator("#registry-results").get_by_role("alert")).to_have_text(
+                    "Начало периода позже окончания"
+                )
+                capture("registry-invalid")
+                page.get_by_role("link", name="Новая заявка").click()
+                expect(page.get_by_role("heading", name="Новая заявка")).to_be_visible()
+                capture("new-request")
+                page.get_by_role("button", name="Создать заявку").press("Enter")
+                organization = page.get_by_label("Организация", exact=True)
+                expect(organization).to_be_focused()
+                assert organization.evaluate("el => el.validity.valueMissing")
+                capture("new-request-validation")
+            page.goto(base + f"/workwear/requests/{data['request']}/")
+            expect(page.locator("#member-rows th[scope=row]")).to_have_count(40)
+            capture("composition")
+            button = page.get_by_role("button", name="Добавить сотрудников")
+            employee = page.locator("[data-member-detail]").first
+            if width == 1440:
+                check_focus(page, button, "#employee-picker", "modal")
+                check_focus(page, employee, "#employee-detail", "offcanvas")
+
+            modal = page.locator("#employee-picker")
+            bootstrap_transition(modal, "shown.bs.modal", button.click)
+            if width == 1440:
+                capture("picker-initial")
+            modal.locator("#directory-q").fill("RC-0001")
+            start = perf_counter()
+            with page.expect_response(lambda response: "/employees/?" in response.url) as found:
+                modal.get_by_role("button", name="Найти").click()
+            assert found.value.ok and 'id="directory-results"' in found.value.text()
+            expect(modal.locator("#directory-results tbody tr")).to_have_count(1)
+            assert perf_counter() - start < 5
+            capture("picker")
+            bootstrap_transition(
+                modal, "hidden.bs.modal", lambda: modal.get_by_role("button", name="Отмена").click()
+            )
+            drawer = page.locator("#employee-detail")
+            bootstrap_transition(drawer, "shown.bs.offcanvas", employee.click)
+            if width == 1440:
+                capture("employee-detail")
+            page.locator("#load-employee-history").click()
+            expect(page.locator("#employee-history")).to_contain_text(
+                f"Заявка № {data['previous_request']}"
+            )
+            if width == 390:
+                assert page.locator("#member-filter").evaluate("element => element.closest('[inert]') !== null")
+            capture("employee-history")
+            bootstrap_transition(
+                drawer,
+                "hidden.bs.offcanvas",
+                lambda: drawer.get_by_role("button", name="Закрыть карточку").click(),
+            )
+            if width == 390:
+                assert page.locator("#member-filter").evaluate("element => element.closest('[inert]') === null")
+
+        check_touch_controls(browser, server, data, target)
+    finally:
+        (target / "accessibility.json").write_text(json.dumps(audits, ensure_ascii=False, indent=2))
+        (target / "geometry.json").write_text(json.dumps(geometry, ensure_ascii=False, indent=2))
+        context.close()
+    assert not js_errors, js_errors
+    violations = {
+        screen: details["violations"] for screen, details in audits.items() if details["violations"]
+    }
+    assert not violations, {
+        screen: [(item["id"], len(item["nodes"])) for item in entries]
+        for screen, entries in violations.items()
+    }
     if reference:
-        with live_server(source_root=reference, nginx_executable=(server_options or {}).get("nginx_executable")) as original:
-            summary["reference"] = capture_screens(browser, original, data, viewports,
-                target / "before", axe_script, reference=True)
-        summary["comparisons"] = compare_screens(browser, target)
-    (target / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
-    assert not current["violations"], current["violations"]
-    assert not current["overflow"], current["overflow"]
-    assert not current["javascript_errors"], current["javascript_errors"]
-    # Большие сдвиги требуют осмотра снимков. Геометрия и фокус проверяются отдельно.
-    regressions = {name: diff for name, diff in summary.get("comparisons", {}).items() if diff["ratio"] > .05}
-    assert not regressions, regressions
-    return {"screens": current["screens"], "axe_scans": current["axe_scans"],
-            "visual_comparisons": len(summary.get("comparisons", {}))}
+        comparison = compare_openings(browser, server, data, reference, server_options)
+        (target / "opening-comparison.json").write_text(
+            json.dumps(comparison, ensure_ascii=False, indent=2)
+        )

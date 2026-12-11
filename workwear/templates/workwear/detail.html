@@ -1,0 +1,152 @@
+{% extends "portal/app_shell.html" %}
+{% load static %}
+{% block title %}Заявка № {{ record.id }} — VEQTA{% endblock %}
+{% block content %}
+<div id="workwear-request"
+     data-request-api="{% url 'workwear:request_detail' record.id %}"
+     data-sync-url="{% url 'workwear:ui_sync' record.id %}"
+     data-reopen-url="{% url 'workwear:reopen' record.id %}"
+     data-repeat-url="{% if can_check_repeats %}{% url 'workwear:ui_repeat_scan' record.id %}{% endif %}"
+     data-current-page="{{ page.number }}"{% if editable %} data-editable{% endif %}>
+    <a class="d-inline-flex align-items-center gap-1 py-1 mb-2" id="registry-back" href="{{ registry_url }}">
+        <span data-vq-icon="back" aria-hidden="true"></span> К реестру
+    </a>
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+        <div>
+            <h1 class="h2">Заявка № {{ record.id }}</h1>
+            <p class="mb-1">{{ record.snapshot_organization_name }} · {% include "workwear/request_status.html" with status=record.status label=status_label only %}</p>
+            <p class="text-body-secondary mb-0">
+            {% if record.historical_date %}
+                Дата заявки {{ record.historical_date|date:"d.m.Y" }} · Импортировано {{ record.created_at|date:"d.m.Y H:i" }}
+            {% else %}
+                Создана {{ record.created_at|date:"d.m.Y H:i" }}{% if record.completed_at %} · Завершена {{ record.completed_at|date:"d.m.Y H:i" }}{% endif %}
+            {% endif %}
+            </p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            {% if perms.workwear.view_workwearevent %}
+            <button type="button" class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#events-modal"
+                    hx-get="{% url 'workwear_page:events' record.id %}" hx-target="#event-results" hx-select="#event-results"
+                    hx-swap="outerHTML" hx-indicator="#event-loading" hx-status:400="swap:outerHTML">История операций</button>
+            {% endif %}
+            {% if record.status == "closed" and perms.workwear.reopen_request %}
+            <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#reopen-modal">Вернуть в работу</button>
+            {% endif %}
+            {% if record.status == "draft" and perms.workwear.delete_request %}
+            <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#delete-modal">Удалить черновик</button>
+            {% endif %}
+        </div>
+    </div>
+
+    <p class="alert alert-danger" role="alert" data-action-error hidden></p>
+    {% if not editable %}
+    <p class="text-body-secondary">Только просмотр</p>
+    {% else %}
+    <noscript><p class="alert alert-warning">Для редактирования состава включите JavaScript.</p></noscript>
+    {% endif %}
+    {% if can_assign and not active_catalog %}
+    <p class="alert alert-warning" role="status">Нет активных позиций спецодежды. Сохранённые назначения доступны в составе заявки.</p>
+    {% endif %}
+
+    <section class="card" aria-labelledby="composition-title">
+        <div class="card-body">
+            <h2 class="h4" id="composition-title">Состав заявки</h2>
+            <p class="text-body-secondary" id="member-total" role="status">Сотрудников: {{ page.paginator.count }}</p>
+            {% if editable %}
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                {% if can_pick %}
+                <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#employee-picker">
+                    <span data-vq-icon="plus" aria-hidden="true"></span> Добавить сотрудников
+                </button>
+                {% endif %}
+                <button type="button" class="btn btn-primary" id="save-draft" disabled>Сохранить</button>
+                <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#finish-modal">Завершить заявку</button>
+            </div>
+            <div class="row g-2 align-items-end mb-3">
+                <div class="col-sm-6">
+                    <label class="form-label" for="member-query">Поиск по составу</label>
+                    <input type="search" class="form-control" id="member-query" maxlength="120">
+                </div>
+                <div class="col-sm-6">
+                    <label class="form-label" for="member-filter">Назначения</label>
+                    <select class="form-select" id="member-filter">
+                        <option value="">Все сотрудники</option>
+                        <option value="empty">Без позиций</option>
+                        <option value="selected">Выбранные</option>
+                        {% if can_check_repeats %}<option value="repeat">С предупреждениями</option>{% endif %}
+                    </select>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-3" id="member-selection">
+                <span id="selection-total" class="text-body-secondary" role="status">Выбрано: 0</span>
+                <button type="button" class="btn btn-outline-secondary" id="select-filtered">Выбрать по фильтру</button>
+                <button type="button" class="btn btn-outline-secondary" id="clear-selection" disabled>Сбросить выбор</button>
+                {% if can_assign %}
+                <button type="button" class="btn btn-outline-primary" id="open-assignment" data-bs-toggle="modal" data-bs-target="#assignment-modal" disabled>Изменить СИЗ</button>
+                {% endif %}
+                <button type="button" class="btn btn-outline-danger" id="open-removal" data-bs-toggle="modal" data-bs-target="#remove-modal" disabled>Исключить</button>
+            </div>
+            {% endif %}
+            {% if can_check_repeats %}
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+                <button type="button" class="btn btn-outline-secondary" id="check-repeats">Проверить повторы</button>
+                <span class="text-body-secondary" id="repeat-status" role="status"></span>
+            </div>
+            {% endif %}
+            <div class="table-responsive" id="member-table" role="region" aria-label="Сотрудники в заявке" tabindex="0"{% if not page.object_list %} hidden{% endif %}>
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            {% if editable %}<th scope="col"><input type="checkbox" class="form-check-input m-1" id="select-page" aria-label="Выбрать сотрудников на странице"{% if not page.object_list %} disabled{% endif %}></th>{% endif %}
+                            <th scope="col">ФИО</th>
+                            <th scope="col">Табельный номер</th>
+                            <th scope="col">Должность</th>
+                            <th scope="col">Назначения</th>
+                        </tr>
+                    </thead>
+                    <tbody id="member-rows">
+                        {% for member in page %}
+                        {% include "workwear/member_row.html" %}
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p id="member-empty" class="text-body-secondary mt-2 mb-0"{% if page.object_list %} hidden{% endif %}>В заявке пока нет сотрудников.</p>
+            <nav class="mt-3 d-flex flex-wrap align-items-center gap-2" aria-label="Страницы состава">
+                {% if editable %}
+                <button class="btn btn-outline-secondary" type="button" id="member-previous"{% if not page.has_previous %} disabled{% endif %}>Предыдущая</button>
+                <button class="btn btn-outline-secondary" type="button" id="member-next"{% if not page.has_next %} disabled{% endif %}>Следующая</button>
+                {% else %}
+                {% if page.has_previous %}<a class="btn btn-outline-secondary" href="?page={{ page.previous_page_number }}{% if registry_query %}&amp;registry={{ registry_query|urlencode:'' }}{% endif %}">Предыдущая</a>{% endif %}
+                {% if page.has_next %}<a class="btn btn-outline-secondary" href="?page={{ page.next_page_number }}{% if registry_query %}&amp;registry={{ registry_query|urlencode:'' }}{% endif %}">Следующая</a>{% endif %}
+                {% endif %}
+                <span class="text-body-secondary" id="member-page" role="status">Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+            </nav>
+        </div>
+    </section>
+    <p class="mt-2 text-body-secondary" id="draft-status" role="status">{% if editable %}Состав сохранён{% endif %}</p>
+
+    {% if editable %}<template id="member-row-template">{% include "workwear/member_row.html" with member=None %}</template>{% endif %}
+    {{ state_script }}
+    <form hidden id="request-csrf">{% csrf_token %}</form>
+
+    <div class="toast-container position-fixed bottom-0 end-0 p-3" aria-live="polite" aria-atomic="true">
+        <div id="request-toast" class="toast" role="status">
+            <div class="d-flex">
+                <div class="toast-body" id="request-toast-message"></div>
+                <button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast" aria-label="Закрыть уведомление"></button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block overlays %}
+{% include "workwear/employee_offcanvas.html" %}
+{% if can_pick %}{% include "workwear/employee_picker.html" %}{% endif %}
+{% include "workwear/request_actions.html" %}
+{% if perms.workwear.view_workwearevent %}{% include "workwear/events_modal.html" %}{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script type="module" src="{% static 'workwear/fragments.js' %}"></script>
+<script type="module" src="{% static 'workwear/request.js' %}"></script>
+{% endblock %}
