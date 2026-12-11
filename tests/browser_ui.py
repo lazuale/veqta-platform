@@ -234,11 +234,11 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
         expect(sidebar.get_by_role("link", name="Спецодежда")).to_be_visible()
         menu = page.locator("header .dropdown-toggle").first
         menu.focus()
-        assert menu.evaluate(
-            "el => { const css = getComputedStyle(el); return css.outlineStyle !== 'none' || css.boxShadow !== 'none'; }"
-        )
         menu.press("Enter")
         expect(menu).to_have_attribute("aria-expanded", "true")
+        assert menu.evaluate(
+            "el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'"
+        )
         capture("portal-menu")
         page.keyboard.press("Escape")
         expect(menu).to_be_focused()
