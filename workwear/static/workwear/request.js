@@ -329,7 +329,6 @@ offcanvas.addEventListener("show.bs.offcanvas", event => {
         event.preventDefault();
         return;
     }
-    setOffcanvasBackgroundInert(true);
     renderEmployee(currentEmployee);
     const history = element("load-employee-history");
     if (history) {
@@ -342,6 +341,10 @@ offcanvas.addEventListener("show.bs.offcanvas", event => {
         htmx.process(history);
     }
     void checkRepeats();
+});
+
+offcanvas.addEventListener("shown.bs.offcanvas", () => {
+    setOffcanvasBackgroundInert(true);
 });
 
 offcanvas.addEventListener("hide.bs.offcanvas", () => {
