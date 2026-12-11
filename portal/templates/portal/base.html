@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="{% static 'portal/theme.css' %}">
     {% block extra_css %}{% endblock %}
 </head>
-<body class="veq-platform {% block body_class %}{% endblock %}">
+<body class="veq-platform bg-body-tertiary {% block body_class %}{% endblock %}>
     <a href="#{% block skip_target %}main{% endblock %}" class="vq-skip visually-hidden-focusable position-fixed top-0 start-0 z-3 bg-white p-3">К содержимому</a>
     {% block body %}{% endblock %}
     <script defer src="{% static 'portal/vendor/bootstrap/5.3.9/bootstrap.bundle.min.js' %}"></script>

@@ -2,7 +2,10 @@
 {% block body %}
 <div class="app-shell vq-shell {% block app_class %}{% endblock %}" {% block app_attributes %}{% endblock %}>
     {% block header %}{% include "portal/components/header.html" %}{% endblock %}
-    <main class="{% block main_class %}container-fluid app-main-content flex-grow-1 px-3 px-xl-4 py-4{% endblock %}" id="main" tabindex="-1">{% block content %}{% endblock %}</main>
+    <div class="d-lg-flex flex-grow-1">
+        {% include "portal/components/navigation.html" %}
+        <main class="{% block main_class %}workspace container-fluid app-main-content flex-grow-1 px-3 px-xl-4 py-4{% endblock %}" id="main" tabindex="-1">{% block content %}{% endblock %}</main>
+    </div>
     {% block overlays %}{% endblock %}
 </div>
 {% endblock %}
