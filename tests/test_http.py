@@ -346,6 +346,13 @@ class HttpTests(TestCase):
             members=[{"employee_id": self.people[0].pk, "item_ids": [self.items[0].pk]}],
             finish=True,
         )
+        historical_date = timezone.localdate() - timedelta(days=120)
+        historical = make_historical_request(
+            employee=self.people[0],
+            item=self.items[0],
+            actor=self.actor,
+            issue_date=historical_date,
+        )
         current = services.create_request(organization_id=org.pk, actor=self.actor)
         path = f"/workwear/requests/{finished.pk}/events/"
         response = self.client.get(path, {"limit": 1})
@@ -365,6 +372,13 @@ class HttpTests(TestCase):
         response = self.client.get(history + f"{self.people[0].pk}/history/")
         self.assertContains(response, self.items[0].name)
         self.assertContains(response, f"Заявка № {finished.pk}")
+        self.assertContains(response, f"Заявка № {historical.pk}")
+        self.assertContains(response, "Историческая")
+        self.assertContains(response, historical_date.strftime("%d.%m.%Y"))
+        self.assertEqual(
+            [row["request_id"] for row in response.context["rows"]],
+            [finished.pk, historical.pk],
+        )
         self.assertEqual(
             self.client.get(history + f"{self.foreign_person.pk}/history/").status_code, 404
         )
@@ -846,6 +860,13 @@ class HttpTests(TestCase):
         history = self.client.get(base + f"employees/{self.people[0].pk}/history/")
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()["results"][0]["request_id"], prior.pk)
+        historical_history = self.client.get(base + f"employees/{self.people[1].pk}/history/")
+        self.assertEqual(historical_history.status_code, 200)
+        historical_row = historical_history.json()["results"][0]
+        self.assertEqual(historical_row["request_id"], historical.pk)
+        self.assertEqual(historical_row["status"], "historical")
+        self.assertEqual(historical_row["historical_date"], historical_date.isoformat())
+        self.assertIsNone(historical_row["completed_at"])
         scan = self.client.post(
             base + "repeat-scan/",
             {
