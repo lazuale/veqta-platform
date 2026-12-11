@@ -49,6 +49,12 @@ def check_focus(page, trigger, target, component):
     bootstrap_transition(overlay, f"shown.{target_type}", lambda: trigger.press("Enter"))
     expect(overlay).to_be_visible()
     expect(page.locator(f".{component}-backdrop")).to_have_count(1)
+    if component == "offcanvas":
+        assert page.locator("#member-filter").evaluate(
+            "element => element.closest('[inert]') !== null"
+        ), "Фоновый фильтр состава остаётся доступным при открытой карточке сотрудника"
+        assert page.locator("header").evaluate("element => element.inert"), "Шапка не изолирована от карточки сотрудника"
+        assert page.locator("#platform-navigation").evaluate("element => element.inert"), "Навигация не изолирована от карточки сотрудника"
     if component == "modal":
         assert page.locator("body").evaluate('body => body.classList.contains("modal-open")')
     controls = overlay.locator(
@@ -63,6 +69,12 @@ def check_focus(page, trigger, target, component):
         expect(destination).to_be_focused()
     bootstrap_transition(overlay, f"hidden.{target_type}", lambda: page.keyboard.press("Escape"))
     expect(page.locator(f".{component}-backdrop")).to_have_count(0)
+    if component == "offcanvas":
+        assert page.locator("#member-filter").evaluate(
+            "element => element.closest('[inert]') === null"
+        ), "Фоновый фильтр не восстановлен после закрытия карточки сотрудника"
+        assert not page.locator("header").evaluate("element => element.inert"), "Шапка осталась inert после закрытия карточки"
+        assert not page.locator("#platform-navigation").evaluate("element => element.inert"), "Навигация осталась inert после закрытия карточки"
     expect(trigger).to_be_focused()
 
 
@@ -330,12 +342,16 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
             expect(page.locator("#employee-history")).to_contain_text(
                 f"Заявка № {data['previous_request']}"
             )
+            if width == 390:
+                assert page.locator("#member-filter").evaluate("element => element.closest('[inert]') !== null")
             capture("employee-history")
             bootstrap_transition(
                 drawer,
                 "hidden.bs.offcanvas",
                 lambda: drawer.get_by_role("button", name="Закрыть карточку").click(),
             )
+            if width == 390:
+                assert page.locator("#member-filter").evaluate("element => element.closest('[inert]') === null")
 
         check_touch_controls(browser, server, data, target)
     finally:

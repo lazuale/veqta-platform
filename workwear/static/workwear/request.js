@@ -307,12 +307,29 @@ function renderEmployee(member) {
 }
 
 const offcanvas = element("employee-detail");
+const hasInteractiveContent = target =>
+    target.matches("a[href],button,input,select,textarea,[tabindex]")
+    || target.querySelector("a[href],button,input,select,textarea,[tabindex]");
+const offcanvasBackground = [
+    document.querySelector(".vq-header"),
+    document.getElementById("platform-navigation"),
+    ...[...root.children].filter(child => child !== offcanvas && hasInteractiveContent(child)),
+].filter(Boolean);
+const previousInertState = new Map(offcanvasBackground.map(target => [target, target.inert]));
+
+function setOffcanvasBackgroundInert(inert) {
+    for (const target of offcanvasBackground) {
+        target.inert = inert ? true : previousInertState.get(target);
+    }
+}
+
 offcanvas.addEventListener("show.bs.offcanvas", event => {
     currentEmployee = members.get(Number(event.relatedTarget?.closest("tr")?.dataset.memberId));
     if (!currentEmployee) {
         event.preventDefault();
         return;
     }
+    setOffcanvasBackgroundInert(true);
     renderEmployee(currentEmployee);
     const history = element("load-employee-history");
     if (history) {
@@ -328,6 +345,7 @@ offcanvas.addEventListener("show.bs.offcanvas", event => {
 });
 
 offcanvas.addEventListener("hide.bs.offcanvas", () => {
+    setOffcanvasBackgroundInert(false);
     const history = element("load-employee-history");
     if (history) htmx.trigger(history, "htmx:abort");
     currentEmployee = null;
