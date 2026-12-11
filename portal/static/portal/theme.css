@@ -130,3 +130,12 @@ html[data-vq-icons] .form-select { --bs-form-select-bg-img: var(--vq-select-chev
 @media (prefers-reduced-motion: reduce) {
   html[data-vq-icons] .dropdown-toggle::after { transition: none; }
 }
+
+/* Сенсорные цели: сохраняем Bootstrap-компоненты, увеличиваем только их минимальный размер на touch-устройствах. */
+@media (pointer: coarse) {
+  .btn,
+  .form-control,
+  .form-select {
+    min-height: 44px;
+  }
+}
