@@ -307,13 +307,10 @@ function renderEmployee(member) {
 }
 
 const offcanvas = element("employee-detail");
-const hasInteractiveContent = target =>
-    target.matches("a[href],button,input,select,textarea,[tabindex]")
-    || target.querySelector("a[href],button,input,select,textarea,[tabindex]");
 const offcanvasBackground = [
     document.querySelector(".vq-header"),
     document.getElementById("platform-navigation"),
-    ...[...root.children].filter(child => child !== offcanvas && hasInteractiveContent(child)),
+    document.getElementById("main"),
 ].filter(Boolean);
 const previousInertState = new Map(offcanvasBackground.map(target => [target, target.inert]));
 

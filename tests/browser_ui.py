@@ -55,6 +55,8 @@ def check_focus(page, trigger, target, component):
         ), "Фоновый фильтр состава остаётся доступным при открытой карточке сотрудника"
         assert page.locator("header").evaluate("element => element.inert"), "Шапка не изолирована от карточки сотрудника"
         assert page.locator("#platform-navigation").evaluate("element => element.inert"), "Навигация не изолирована от карточки сотрудника"
+        assert page.locator("#main").evaluate("element => element.inert"), "Основное содержимое не изолировано от карточки сотрудника"
+        assert page.locator("#employee-detail").evaluate("element => !element.inert && element.closest('[inert]') === null"), "Карточка сотрудника сама оказалась внутри inert"
     if component == "modal":
         assert page.locator("body").evaluate('body => body.classList.contains("modal-open")')
     controls = overlay.locator(
@@ -75,6 +77,7 @@ def check_focus(page, trigger, target, component):
         ), "Фоновый фильтр не восстановлен после закрытия карточки сотрудника"
         assert not page.locator("header").evaluate("element => element.inert"), "Шапка осталась inert после закрытия карточки"
         assert not page.locator("#platform-navigation").evaluate("element => element.inert"), "Навигация осталась inert после закрытия карточки"
+        assert not page.locator("#main").evaluate("element => element.inert"), "Основное содержимое осталось inert после закрытия карточки"
     expect(trigger).to_be_focused()
 
 

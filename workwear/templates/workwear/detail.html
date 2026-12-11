@@ -48,11 +48,6 @@
     <p class="alert alert-warning" role="status">Нет активных позиций спецодежды. Сохранённые назначения доступны в составе заявки.</p>
     {% endif %}
 
-    {% include "workwear/employee_offcanvas.html" %}
-    {% if can_pick %}{% include "workwear/employee_picker.html" %}{% endif %}
-    {% include "workwear/request_actions.html" %}
-    {% if perms.workwear.view_workwearevent %}{% include "workwear/events_modal.html" %}{% endif %}
-
     <section class="card" aria-labelledby="composition-title">
         <div class="card-body">
             <h2 class="h4" id="composition-title">Состав заявки</h2>
@@ -144,6 +139,12 @@
         </div>
     </div>
 </div>
+{% endblock %}
+{% block overlays %}
+{% include "workwear/employee_offcanvas.html" %}
+{% if can_pick %}{% include "workwear/employee_picker.html" %}{% endif %}
+{% include "workwear/request_actions.html" %}
+{% if perms.workwear.view_workwearevent %}{% include "workwear/events_modal.html" %}{% endif %}
 {% endblock %}
 {% block extra_js %}
 <script type="module" src="{% static 'workwear/fragments.js' %}"></script>
