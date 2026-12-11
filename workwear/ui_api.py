@@ -147,7 +147,8 @@ def employee_history(request, request_id, employee_id):
     require_permission(request, "view_workwearevent")
     rows = find_employee_history(request_id, employee_id)
     for row in rows:
-        row["completed_at"] = row["completed_at"].isoformat()
+        row["completed_at"] = row["completed_at"].isoformat() if row["completed_at"] else None
+        row["historical_date"] = row["historical_date"].isoformat() if row["historical_date"] else None
     return respond({"results": rows, "limit": 100})
 
 
