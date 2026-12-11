@@ -8,6 +8,7 @@ from .eligibility import latest_import
 from .employee_lookup import (
     employee_data,
     normalize_name,
+    number_search_terms,
     resolve_many,
 )
 from .filters import query_num, query_organization_id, query_text
@@ -26,6 +27,14 @@ def find_employees(params, *, organization_id=None):
         org = query_organization_id(query_text(params, "organization_id", limit=19))
     q = query_text(params, "q", limit=120)
     normalized_q = normalize_name(q)
+    number_terms = tuple(sorted(number_search_terms(q)))
+    number_contains = Q()
+    number_exact = Q()
+    number_prefix = Q()
+    for number in number_terms:
+        number_contains |= Q(normalized_personnel_number__contains=number)
+        number_exact |= Q(normalized_personnel_number__exact=number)
+        number_prefix |= Q(normalized_personnel_number__startswith=number)
     offset = query_num(params, "offset", default=0, maximum=1_000_000)
     limit = query_num(params, "limit", default=40, maximum=40)
     if limit == 0:
@@ -68,18 +77,15 @@ def find_employees(params, *, organization_id=None):
     qs = (
         Employee.objects.select_related("organization")
         .filter(organization_id=org, last_seen_import_id=latest.pk)
-        .filter(
-            Q(normalized_full_name__contains=normalized_q)
-            | Q(normalized_personnel_number__contains=q.upper())
-        )
+        .filter(Q(normalized_full_name__contains=normalized_q) | number_contains)
         .annotate(_sr_surname=surname, _sr_given=given_name, _sr_patronymic=patronymic)
         .annotate(
             _sr_rank=Case(
-                When(normalized_personnel_number__exact=q.upper(), then=Value(0)),
+                When(number_exact, then=Value(0)),
                 When(_sr_surname__exact=normalized_q, then=Value(0)),
                 When(normalized_full_name__exact=normalized_q, then=Value(0)),
                 When(_sr_surname__startswith=normalized_q, then=Value(1)),
-                When(normalized_personnel_number__startswith=q.upper(), then=Value(1)),
+                When(number_prefix, then=Value(1)),
                 When(normalized_full_name__startswith=normalized_q, then=Value(1)),
                 When(_sr_given__exact=normalized_q, then=Value(2)),
                 When(_sr_given__startswith=normalized_q, then=Value(3)),
