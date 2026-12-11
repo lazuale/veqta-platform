@@ -234,11 +234,14 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
         expect(sidebar.get_by_role("link", name="Спецодежда")).to_be_visible()
         menu = page.locator("header .dropdown-toggle").first
         menu.focus()
-        menu.press("Enter")
-        expect(menu).to_have_attribute("aria-expanded", "true")
+        page.keyboard.press("Tab")
+        page.keyboard.press("Shift+Tab")
+        expect(menu).to_be_focused()
         assert menu.evaluate(
             "el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'"
         )
+        menu.press("Enter")
+        expect(menu).to_have_attribute("aria-expanded", "true")
         capture("portal-menu")
         page.keyboard.press("Escape")
         expect(menu).to_be_focused()

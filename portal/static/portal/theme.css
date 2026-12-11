@@ -60,7 +60,7 @@ body { min-width: 320px; }
   border-color: #6577d1;
   box-shadow: 0 0 0 .25rem var(--bs-focus-ring-color);
 }
-:focus-visible { outline: 2px solid var(--bs-link-color); outline-offset: 3px; }
+.veq-platform :focus-visible { outline: 2px solid var(--bs-link-color); outline-offset: 3px; }
 
 .brand-mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: .5rem; background: var(--bs-primary); color: #fff; font-size: 20px; font-weight: 700; line-height: 1; letter-spacing: -.08em; }
 .brand-name { color: var(--bs-body-color); font-size: 15px; font-weight: 700; letter-spacing: .13em; }
