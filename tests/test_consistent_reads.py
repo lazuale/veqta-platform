@@ -123,6 +123,46 @@ class RequestDetailSnapshotTests(TestCase):
         self.assertContains(response, "В заявке пока нет сотрудников.")
         self.assertEqual(response.context["page"].paginator.count, 0)
 
+    def test_empty_composition_after_removing_all_members(self):
+        actor = make_user()
+        person = make_employees(make_import(employee_count=1), count=1)[0]
+        request = services.create_request(organization_id=person.organization_id, actor=actor)
+        populated = save_draft(
+            request_id=request.pk,
+            actor=actor,
+            expected_version=request.version,
+            members=[{"employee_id": person.pk, "item_ids": []}],
+        )
+        emptied = save_draft(
+            request_id=request.pk,
+            actor=actor,
+            expected_version=populated.version,
+            members=[],
+        )
+        self.client.force_login(actor)
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(
+                f"/workwear/api/requests/{request.pk}/", {"view": "composition"}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"version": emptied.version, "members": [], "snapshots": []},
+        )
+        composition_queries = [
+            query["sql"]
+            for query in captured.captured_queries
+            if '"workwear_request"' in query["sql"]
+        ]
+        self.assertEqual(len(composition_queries), 1)
+
+        missing = self.client.get(
+            "/workwear/api/requests/9223372036854775807/", {"view": "composition"}
+        )
+        self.assertEqual(missing.status_code, 404)
+
     def test_reopening_during_page_read_uses_current_version_and_full_draft(self):
         actor = make_user()
         people = make_employees(make_import(employee_count=42), count=42)
