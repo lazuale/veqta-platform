@@ -39,8 +39,10 @@ def normalize_number(value):
 def number_search_terms(value):
     """Варианты для поиска по той же нормализации, что и массовый подбор."""
     raw = str(value).strip().upper()
-    normalized = normalize_number(value)
     terms = {raw}
+    if not re.search(r"\d", raw):
+        return terms
+    normalized = normalize_number(value)
     if normalized:
         terms.add(normalized)
         match = re.fullmatch(r"([А-ЯA-Z]{2})(\d+)", normalized)
