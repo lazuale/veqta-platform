@@ -291,17 +291,29 @@ def find_employee_history(request_id, employee_id):
     rows = list(
         RequestEmployee.objects.filter(
             employee_id=employee_id,
-            request__status=RequestStatus.CLOSED,
+            request__status__in=(RequestStatus.CLOSED, RequestStatus.HISTORICAL),
         )
         .exclude(request_id=request_id)
         .select_related("request")
         .prefetch_related("assignments")
-        .order_by("-request__completed_at", "-request_id")[:100]
+        .annotate(
+            _history_date=Case(
+                When(
+                    request__status=RequestStatus.HISTORICAL,
+                    then=F("request__historical_date"),
+                ),
+                default=TruncDate("request__completed_at"),
+                output_field=DateField(),
+            )
+        )
+        .order_by("-_history_date", "-request__completed_at", "-request_id")[:100]
     )
     return [
         {
             "request_id": m.request_id,
+            "status": m.request.status,
             "completed_at": m.request.completed_at,
+            "historical_date": m.request.historical_date,
             "snapshot_organization_name": m.snapshot_organization_name,
             "full_name": m.snapshot_full_name,
             "personnel_number": m.snapshot_personnel_number,
