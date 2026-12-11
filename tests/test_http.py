@@ -1039,7 +1039,7 @@ class HttpTests(TestCase):
         org = self.people[0].organization
         req = services.create_request(organization_id=org.pk, actor=self.actor)
         base = "/workwear/api/ui/requests/"
-        today = req.created_at.date().isoformat()
+        today = timezone.localdate(req.created_at).isoformat()
         filtered = self.client.get(
             base,
             {
