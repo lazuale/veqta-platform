@@ -457,7 +457,7 @@ def check_registry(page, base, actor, organization_id, organization_name):
     organization = page.get_by_label("Организация", exact=True)
     status = page.get_by_label("Состояние", exact=True)
     search = page.get_by_role("searchbox")
-    submit = page.get_by_role("button", name="Найти")
+    submit = page.locator("#workwear-registry form").get_by_role("button", name="Показать заявки", exact=True)
 
     def results(matched, shown):
         expect(counter).to_contain_text(f"Найдено: {matched}")
