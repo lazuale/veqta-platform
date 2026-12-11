@@ -36,6 +36,19 @@ def normalize_number(value):
     return re.sub(r"^([А-ЯA-Z]{2})00(?=\d)", r"\1", code)
 
 
+def number_search_terms(value):
+    """Варианты для поиска по той же нормализации, что и массовый подбор."""
+    raw = str(value).strip().upper()
+    normalized = normalize_number(value)
+    terms = {raw}
+    if normalized:
+        terms.add(normalized)
+        match = re.fullmatch(r"([А-ЯA-Z]{2})(\d+)", normalized)
+        if match:
+            terms.add(f"{match.group(1)}00{match.group(2)}")
+    return terms
+
+
 def _lookup(line):
     """Разбираем полное ФИО, фамилию с инициалами или табельный номер."""
     text = str(line).strip()
