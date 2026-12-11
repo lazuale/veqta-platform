@@ -520,7 +520,8 @@ def check_registry(page, base, actor, organization_id, organization_name):
     search.fill("Учебный запрос без совпадений")
     submit.click()
     results(0, 0)
-    expect(page.get_by_text("Заявки по заданным условиям не найдены.")).to_be_visible()
+    expect(page.get_by_role("heading", name="Заявки не найдены", exact=True)).to_be_visible()
+    expect(page.get_by_text("Измените условия поиска или сбросьте фильтры.", exact=True)).to_be_visible()
     page.get_by_role("link", name="Сбросить фильтры").click()
 
     page.get_by_label("С даты").fill("2026-01-01")
