@@ -445,6 +445,22 @@ class HttpTests(TestCase):
             [employee.pk],
         )
 
+    def test_employee_search_accepts_separated_personnel_number(self):
+        employee = self.people[0]
+        employee.personnel_number = "АВ001234"
+        employee.save(update_fields=["personnel_number"])
+        for query in ("АВ 001234", "АВ-001234", "АВ1234"):
+            with self.subTest(query=query):
+                response = self.client.get(
+                    "/workwear/api/ui/employees/",
+                    {"q": query, "organization_id": employee.organization_id},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    [row["id"] for row in response.json()["results"]],
+                    [employee.pk],
+                )
+
     def test_bulk_lookup_accepts_separated_personnel_number(self):
         employee = self.people[0]
         employee.personnel_number = "АВ001234"
