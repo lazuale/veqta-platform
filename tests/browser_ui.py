@@ -228,6 +228,12 @@ def check_ui(browser, server, data, viewports, artifacts, axe_script, reference,
         capture("login-error")
         sign_in(page, base, data["username"], data["password"])
         expect(page.locator(".vq-app-entry svg").first).to_have_attribute("aria-hidden", "true")
+        skip_link = page.locator("a.vq-skip")
+        assert skip_link.evaluate(
+            "el => { const rect = el.getBoundingClientRect(); const css = getComputedStyle(el); return rect.width <= 1 && rect.height <= 1 && css.overflow === 'hidden'; }"
+        )
+        skip_link.focus()
+        expect(skip_link).to_be_visible()
         sidebar = page.locator("#platform-navigation")
         expect(sidebar).to_be_visible()
         expect(sidebar.get_by_role("link", name="Главная")).to_have_attribute("aria-current", "page")
