@@ -24,6 +24,11 @@ python -m pip install --require-hashes -r requirements.lock
 
 ## Документация
 
+- [Организационно-функциональная модель департамента AS-IS](docs/department-process-map.md)
+- [Целевая архитектура и согласованный канон VEQTA](docs/platform-architecture.md)
+- [Операционные сценарии](docs/operational-flow-scenarios.md)
+- [Целевая спецификация рабочего пространства](docs/workspace-ux-specification.md)
+
 - [Локальный запуск и первый вход](docs/getting-started.md)
 - [Архитектура, HTTP API и PostgreSQL](docs/architecture.md)
 - [Обязательный технологический и архитектурный стандарт интерфейса](docs/ui-platform-standard.md)
