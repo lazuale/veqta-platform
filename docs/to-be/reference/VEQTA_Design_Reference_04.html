@@ -951,7 +951,7 @@ function taskDetail(params) {
   const actions = [
     taskPermission("wait",entry) && action(entry.state === "waiting" ? "Повторить запрос / контроль" : "Поставить запрос на контроль","wait",entry.id),
     entry.state === "waiting" && taskPermission("finish",entry) && action("Завершить","finish",entry.id),
-    taskPermission("transfer",entry) && action(entry.operation === "mixed-fix" && entry.dept === "analysis" ? "Передать в табельный учёт" : "Передать","transfer",entry.id),
+    taskPermission("transfer",entry) && action("Передать","transfer",entry.id),
     taskPermission("due",entry) && action("Изменить срок","due",entry.id),
     taskPermission("priority",entry) && action("Изменить приоритет","priority",entry.id),
     taskPermission("comment",entry) && action("Комментарий","comment",entry.id),
@@ -1106,7 +1106,7 @@ function contextFields(prefix, values = {}, work = false) {
   return (work ? selectField("context-operation", "Операция", {"":"Выберите операцию", ...labels, other:"Другая работа"},
       values.operation || "", "required")
     + `<fieldset id="other-work" hidden disabled>${field("title", "Содержание работы", values.title,{required:true})}</fieldset>` : "")
-    + `<div class="row"><div class="col-sm-6">${field(name("object"), "Объект / номер", values.object)}</div>
+    + `<div class="row"><div class="col-sm-6">${field(name("object"), "Реквизит документа (если нужен)", values.object)}</div>
       <div class="col-sm-6">${selectField(name("unit"), "Участок", units, values.unit)}</div></div>
       <details class="mb-3">
         <summary class="text-primary mb-2">Дополнительный контекст</summary>
@@ -1227,7 +1227,7 @@ function registrationFields(mode) {
     + (command.docId
       ? `<p class="small break-value">Основание: ${escapeText(findDocument(command.docId).title)} · редакция ${command.reference.edition}</p><div id="basis-conflict"></div>`
       : attachmentFields(mode === "done" ? "Документ" : "Документальное основание",true))
-    + (mode === "done" && !command.docId ? selectField("registration-doc-role","Назначение документа",{basis:"Основание",result:"Результат"},"basis") : "")
+    + (mode === "done" && !command.docId ? '<fieldset id="registration-doc-role-fields" hidden disabled>'+selectField("registration-doc-role","Назначение документа",{basis:"Основание",result:"Результат"},"basis")+'</fieldset>' : "")
   );
   $("#command-save").textContent = mode === "doc" ? "Зарегистрировать документ"
     : ["department","person"].includes(mode) ? "Зарегистрировать поручение"
@@ -1252,11 +1252,11 @@ function transferFields(entry) {
   const mixed = entry.operation === "mixed-fix" && entry.dept === "analysis";
   const limited = persona === "shiftLead" && !owns(entry);
   const allowDepartment = entry.state === "active" && !limited;
-  if (mixed && !limited) return selectField("transfer-dept","Отдел-получатель",{timesheet:departments.timesheet},"timesheet")
-    + textArea("note","Что выполнено и что необходимо сделать","",true);
-  return selectField("transfer-kind","Кому передать",{person:"Сотруднику",...(allowDepartment ? {department:"Отделу"} : {})},"person")
-    + '<fieldset id="transfer-person">'+selectField("assignee","Новый ответственный",{"":"Выберите сотрудника",...memberChoices(entry.owner,limited ? "analysis" : "")},"","required")+'</fieldset>'
-    + '<fieldset id="transfer-department" hidden disabled>'+selectField("transfer-dept","Отдел-получатель",{"":"Выберите отдел",...departments},"","required")+'</fieldset>'
+  const mode = mixed && allowDepartment ? "department" : "person";
+  return selectField("transfer-kind","Кому передать",{person:"Сотруднику",...(allowDepartment ? {department:"Отделу"} : {})},mode)
+    + '<fieldset id="transfer-person">'+selectField("assignee","Новый ответственный",{"":"Выберите сотрудника",...memberChoices(entry.owner,mixed || limited ? "analysis" : "")},"","required")+'</fieldset>'
+    + '<fieldset id="transfer-department" hidden disabled>'+selectField("transfer-dept","Отдел-получатель",mixed ? {timesheet:departments.timesheet} : {"":"Выберите отдел",...departments},mixed ? "timesheet" : "","required")
+    + (mixed ? '<p class="form-text">Передача в табельный учёт подтверждает, что исправления ПЛ выполнены. Для продолжения работы по ПЛ выберите сотрудника.</p>' : "")+'</fieldset>'
     + textArea("note","Контекст передачи");
 }
 function transferTarget(form,entry) {
@@ -1270,7 +1270,7 @@ function transferError(form,entry) {
   if (target.toDepartment && entry.state !== "active") return "Сначала продолжите работу; действующее ожидание не должно теряться.";
   if (persona === "shiftLead" && !owns(entry) && (target.dept !== "analysis" || target.toDepartment)) return "Передача вне зоны координации недоступна.";
   if (entry.operation === "mixed-fix" && entry.dept === "analysis" && target.cross && (!target.toDepartment || target.dept !== "timesheet")) return "После исправления ПЛ передайте задачу отделу табельного учёта.";
-  if (target.cross && !formValue(form,"note")) return "Укажите содержательный комментарий межотдельской передачи.";
+  if ((target.cross || (target.toDepartment && entry.operation === "mixed-fix")) && !formValue(form,"note")) return "Укажите содержательный комментарий межотдельской передачи.";
   return "";
 }
 function refreshForm() {
@@ -1280,6 +1280,8 @@ function refreshForm() {
   const reason = $("#form-reason");
   if (reason && $("#reason-code")) reason.required = $("#reason-code").value === "other";
   if (reason && !reason.required) reason.setCustomValidity("");
+  const answer = $("#answer-type");
+  if (answer && $("#form-note")) { const note = $("#form-note"); note.required = answer.value === "partial"; if (!note.required) note.setCustomValidity(""); }
   const kind = $("#transfer-kind")?.value;
   if (kind) { showFields("transfer-person",kind === "person"); showFields("transfer-department",kind === "department"); }
   if (command?.key === "transfer") {
@@ -1295,6 +1297,7 @@ function refreshForm() {
   showFields("other-document",category === "other");
   const source = $("#basis-mode")?.value;
   showFields("new-basis",source === "new");
+  showFields("registration-doc-role-fields",source === "new" || source === "existing");
   showFields("existing-basis",source === "existing");
   if (source === "existing" && !$("#document-query")) {
     $("#existing-basis").innerHTML = documentLookup();
@@ -1386,7 +1389,7 @@ function actionFields(entry,key,edition) {
       return transferFields(entry);
     case "answer":
       return selectField("answer-type","Результат ответа",{partial:"Ответ частичный",full:"Можно продолжить исполнение"})
-        + textArea("note","Что получено","",true);
+        + textArea("note","Что получено (при необходимости)");
     case "wait":
       return waitFields(entry);
     case "finish":
@@ -1512,7 +1515,7 @@ function saveTask(form,reference) {
     case "answer":
       if (formValue(form,"answer-type") === "full") {
         Object.assign(entry,{state:"active",check:"",reason:"",reasonCode:"",reasonNote:""});
-        event = "Ответ получен. Исполнение продолжено\n" + note;
+        event = "Ответ получен. Исполнение продолжено" + (note ? "\n" + note : "");
       } else {
         event = "Получен частичный ответ. Контроль сохранён\n" + note;
       }
