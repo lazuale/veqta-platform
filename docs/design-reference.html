@@ -132,28 +132,18 @@
               <div class="text-body-secondary small">Ответ просрочен</div><div class="reference-metric fs-2 fw-semibold text-danger">1</div>
             </div></a></div>
           </div>
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            <a class="btn btn-outline-primary" href="#tasks?state=open">Общая очередь задач</a>
+            <a class="btn btn-outline-secondary" href="#tasks?state=new&amp;owner=unassigned">Свободные задачи · <span id="free-count">1</span></a>
+          </div>
           <div class="row g-3 g-xl-4">
             <div class="col-12 col-xl-8">
               <section class="card shadow-sm">
                 <div class="card-header bg-body d-flex align-items-center justify-content-between gap-2 p-3">
                   <h2 class="h6 mb-0">Требуют внимания</h2>
-                  <a class="small" href="#tasks?owner=mine&amp;state=open">Мои задачи</a>
+                  <a class="small" href="#tasks?state=open">Все незавершённые</a>
                 </div>
-                <div class="list-group list-group-flush rounded-bottom">
-                  <a class="list-group-item list-group-item-action p-3 p-lg-4" href="#task/246">
-                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-                      <div><span class="small text-body-secondary d-block mb-1">№ 0246 · Аналитики</span><span class="fw-semibold">Подготовить сводку по ГСМ</span></div>
-                      <span class="badge rounded-pill bg-primary-subtle text-primary-emphasis">Сегодня до 16:00</span>
-                    </div>
-                  </a>
-                  <a class="list-group-item list-group-item-action p-3 p-lg-4" href="#task/248">
-                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-                      <div><span class="small text-body-secondary d-block mb-1">№ 0248 · Аналитики</span><span class="fw-semibold">Сверить путевые листы за ноябрь</span></div>
-                      <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis">Ожидание</span>
-                    </div>
-                    <span class="d-block small text-body-secondary mt-2">Один из двух запросов просрочен</span>
-                  </a>
-                </div>
+                <div class="list-group list-group-flush rounded-bottom" id="attention-list"></div>
               </section>
             </div>
             <div class="col-12 col-xl-4">
@@ -257,7 +247,10 @@
         <section class="reference-section" data-screen="task" hidden>
           <a class="d-inline-flex align-items-center gap-2 mb-3" href="#tasks"><span data-vq-icon="back" aria-hidden="true"></span> Задачи</a>
           <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="task-detail-meta"></div>
-          <h1 class="reference-title fw-semibold mb-3" id="task-title" tabindex="-1">Задача</h1>
+          <div class="d-flex flex-column flex-sm-row align-items-sm-start justify-content-between gap-3 mb-3">
+            <h1 class="reference-title fw-semibold mb-0" id="task-title" tabindex="-1">Задача</h1>
+            <button type="button" class="btn btn-primary reference-action" id="claim-task" hidden>Взять в работу</button>
+          </div>
           <dl class="d-flex flex-wrap gap-3 gap-sm-4 mb-4">
             <div><dt class="small text-body-secondary">Ответственный</dt><dd class="fw-semibold mb-0" id="task-assignee"></dd></div>
             <div><dt class="small text-body-secondary">Плановый срок задачи</dt><dd class="fw-semibold mb-0" id="task-due"></dd></div>
@@ -300,6 +293,12 @@
                 <div class="card-body">
                   <h2 class="h6">Результат</h2>
                   <p class="mb-0 text-break" id="task-result"></p>
+                  <form id="complete-task-form" class="mt-3" hidden>
+                    <label class="form-label fw-semibold" for="complete-task-result">Результат выполненной работы</label>
+                    <textarea class="form-control mb-2" id="complete-task-result" rows="3" required></textarea>
+                    <p class="form-text mb-3">В референсе показано завершение текстом. В приложении достаточно текста или документа.</p>
+                    <button class="btn btn-primary reference-action" type="submit">Завершить задачу</button>
+                  </form>
                 </div>
               </section>
             </div>
@@ -441,7 +440,7 @@
             <form class="card card-body shadow-sm p-3 p-lg-4" id="new-document-form">
               <div class="mb-3"><label class="form-label fw-semibold" for="new-document-title">Название</label><input class="form-control" id="new-document-title" name="title" maxlength="160" pattern=".*\S.*" required></div>
               <div class="mb-3"><label class="form-label fw-semibold" for="new-document-type">Тип документа</label><select class="form-select" id="new-document-type" name="type"><option>Служебная записка</option><option>Акт</option><option>Рабочий документ</option></select></div>
-              <div class="mb-4"><label class="form-label fw-semibold" for="new-document-file">Файл</label><input class="form-control" type="file" id="new-document-file" name="file" aria-describedby="file-demo-hint"><div class="form-text" id="file-demo-hint">Для примера можно оставить поле пустым. Референс показывает имя файла и хранит изменения до перезагрузки.</div></div>
+              <div class="mb-4"><label class="form-label fw-semibold" for="new-document-file">Файл</label><input class="form-control" type="file" id="new-document-file" name="file" required aria-describedby="file-demo-hint"><div class="form-text" id="file-demo-hint">Референс показывает имя выбранного файла. Содержимое не загружается и не сохраняется.</div></div>
               <div><button class="btn btn-primary reference-action" type="submit">Зарегистрировать документ</button> <a class="btn btn-outline-secondary reference-action" id="cancel-document" href="#documents">Отмена</a></div>
             </form>
           </div></div>

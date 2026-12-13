@@ -70,6 +70,10 @@ const dateFormat = new Intl.DateTimeFormat("ru-RU", {
   day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
 });
 let nextFeedback = "";
+let currentTask = null;
+const claimTask = document.getElementById("claim-task");
+const completeTask = document.getElementById("complete-task-form");
+const resultInput = document.getElementById("complete-task-result");
 
 function setText(id, value) {
   document.getElementById(id).textContent = value;
@@ -192,6 +196,12 @@ function renderDocumentList(params) {
 }
 
 function renderTask(task) {
+  currentTask = task;
+  claimTask.hidden = !isOpen(task) || task.owner === "mine";
+  claimTask.textContent = task.owner === "unassigned" ? "Взять в работу" : "Взять на себя";
+  completeTask.hidden = task.owner !== "mine" || task.state !== "active";
+  completeTask.reset();
+  resultInput.setCustomValidity("");
   const badge = document.createElement("span");
   setTaskState(badge, task.state);
   document.getElementById("task-detail-meta").replaceChildren(
@@ -310,6 +320,11 @@ function render(moveFocus) {
   } else if (screen === "workspace") {
     setText("my-open", tasks.filter(task => task.owner === "mine" && isOpen(task)).length);
     setText("my-waiting", tasks.filter(task => task.owner === "mine" && task.state === "waiting").length);
+    setText("free-count", tasks.filter(task => task.state === "new" && task.owner === "unassigned").length);
+    const attention = tasks.filter(task => task.owner === "mine" && isOpen(task));
+    const links = attention.map(task => drilldownLink("#task/" + task.id, task.title,
+      taskNumber(task) + " · " + states[task.state][0] + " · срок " + dateLabel(task.due)));
+    document.getElementById("attention-list").replaceChildren(...(links.length ? links : [element("p", "p-3 mb-0 text-body-secondary", "Нет незавершённых собственных задач. Откройте общую очередь.")]));
   }
 
   const current = screens.find(section => section.dataset.screen === name)
@@ -370,6 +385,32 @@ document.getElementById("choose-document-form").addEventListener("submit", event
   bootstrap.Modal.getInstance(event.currentTarget.closest(".modal")).hide();
 });
 
+claimTask.addEventListener("click", () => {
+  if (!currentTask || !isOpen(currentTask) || currentTask.owner === "mine") return;
+  const previous = currentTask.owner;
+  currentTask.owner = "mine";
+  currentTask.department = "analysis";
+  if (currentTask.state === "new") currentTask.state = "active";
+  currentTask.history.unshift(["13 дек., 12:00", previous === "unassigned" ? "Мария Лебедева приняла задачу" : "Ответственный изменён: " + people[previous] + " → Мария Лебедева"]);
+  navigate("#task/" + currentTask.id, "Задача принята. Плановый срок сохранён.");
+});
+
+resultInput.addEventListener("input", () => resultInput.setCustomValidity(""));
+completeTask.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!currentTask || currentTask.owner !== "mine" || currentTask.state !== "active") return;
+  const result = resultInput.value.trim();
+  if (!result) {
+    resultInput.setCustomValidity("Укажите фактический результат.");
+    resultInput.reportValidity();
+    return;
+  }
+  currentTask.result = result;
+  currentTask.state = "done";
+  currentTask.history.unshift(["13 дек., 12:00", "Мария Лебедева завершила задачу"]);
+  navigate("#task/" + currentTask.id, "Результат сохранён. Задача завершена.");
+});
+
 newTask.addEventListener("submit", event => {
   event.preventDefault();
   const values = new FormData(newTask);
@@ -405,7 +446,7 @@ document.getElementById("new-document-form").addEventListener("submit", event =>
   const values = new FormData(form);
   const record = {
     id: documents[0].id + 1, title: values.get("title").trim(), type: values.get("type"),
-    versions: [{ file: values.get("file").name || "Демонстрационный файл.pdf", date: "13 дек. 2026" }],
+    versions: [{ file: values.get("file").name, date: "13 дек. 2026" }],
   };
   documents.unshift(record);
   form.reset();
