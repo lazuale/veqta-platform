@@ -1,0 +1,81 @@
+<section id="registry-results" class="card shadow-sm border-0" tabindex="-1" aria-label="Результаты поиска">
+    {% if registry_error %}
+    <div class="card-body">
+        <p class="alert alert-danger mb-0" role="alert">{{ registry_error }}</p>
+    </div>
+    {% else %}
+    <div class="card-header bg-white border-bottom px-3 px-lg-4 py-3">
+        <h2 class="h6 fw-semibold mb-1">Реестр заявок</h2>
+        <p class="small text-body-secondary mb-0" role="status">
+            Найдено: {{ page.count }}{% if page.results %} · показано {{ page.offset|add:1 }}–{{ end }}{% endif %}
+        </p>
+    </div>
+    {% if page.results %}
+    <div class="table-responsive" role="region" aria-label="Реестр заявок" tabindex="0">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th class="small fw-semibold text-body-secondary text-nowrap" scope="col">Заявка</th>
+                    <th class="small fw-semibold text-body-secondary" scope="col">Организация</th>
+                    <th class="small fw-semibold text-body-secondary text-nowrap" scope="col">Дата заявки</th>
+                    <th class="small fw-semibold text-body-secondary text-nowrap" scope="col">Завершена</th>
+                    <th class="small fw-semibold text-body-secondary text-nowrap text-end" scope="col">Сотрудников</th>
+                    <th class="small fw-semibold text-body-secondary text-nowrap" scope="col">Состояние</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in page.results %}
+                <tr>
+                    <th class="fw-semibold text-nowrap" scope="row">
+                        <a class="link-primary text-decoration-none" href="{% url 'workwear_page:detail' row.pk %}{% if registry_query %}?registry={{ registry_query|urlencode:'' }}{% endif %}" aria-label="Открыть заявку {{ row.pk }}">
+                            № {{ row.pk }}
+                            <span data-vq-icon="chevron-right" class="ms-1 text-body-secondary align-middle" aria-hidden="true"></span>
+                        </a>
+                    </th>
+                    <td class="fw-medium">{{ row.snapshot_organization_name }}</td>
+                    <td class="text-nowrap">{% if row.historical_date %}{{ row.historical_date|date:"d.m.Y" }}{% else %}{{ row.created_at|date:"d.m.Y" }}{% endif %}</td>
+                    <td class="text-nowrap">{{ row.completed_at|date:"d.m.Y"|default:"—" }}</td>
+                    <td class="text-end fw-medium">{{ row.members_count }}</td>
+                    <td>{% include "workwear/request_status.html" with status=row.status label=row.get_status_display only %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="card-body py-5 text-center">
+        <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-light text-secondary p-3 mb-3">
+            <span data-vq-icon="shirt" aria-hidden="true"></span>
+        </span>
+        <h3 class="h6 fw-semibold mb-1">{% if page.count %}На этой странице нет заявок{% else %}Заявки не найдены{% endif %}</h3>
+        <p class="small text-body-secondary mb-0">
+            {% if page.count %}Перейдите на предыдущую страницу реестра.{% else %}Измените условия поиска или сбросьте фильтры.{% endif %}
+        </p>
+    </div>
+    {% endif %}
+    {% if page.previous_url or page.next_url %}
+    <div class="card-footer bg-white border-top px-3 px-lg-4 py-3">
+        <nav aria-label="Страницы заявок">
+            <ul class="pagination pagination-sm mb-0 justify-content-end">
+                {% if page.previous_url %}
+                <li class="page-item">
+                    <a id="registry-previous" class="page-link" href="{{ page.previous_url }}" aria-label="Предыдущая страница"
+                       hx-get="{{ page.previous_url }}" hx-select="#registry-results" hx-target="#registry-results"
+                       hx-swap="outerHTML" hx-push-url="true" hx-indicator="#registry-loading"
+                       hx-sync="#workwear-registry:replace">Предыдущая</a>
+                </li>
+                {% endif %}
+                {% if page.next_url %}
+                <li class="page-item">
+                    <a id="registry-next" class="page-link" href="{{ page.next_url }}" aria-label="Следующая страница"
+                       hx-get="{{ page.next_url }}" hx-select="#registry-results" hx-target="#registry-results"
+                       hx-swap="outerHTML" hx-push-url="true" hx-indicator="#registry-loading"
+                       hx-sync="#workwear-registry:replace">Следующая</a>
+                </li>
+                {% endif %}
+            </ul>
+        </nav>
+    </div>
+    {% endif %}
+    {% endif %}
+</section>

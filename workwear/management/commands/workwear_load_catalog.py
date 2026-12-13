@@ -2,10 +2,12 @@
 
 import csv
 from pathlib import Path
-from django.core.management.base import BaseCommand, CommandError
+
 from django.core.exceptions import ValidationError
-from config.database import require_target
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+
+from config.database import require_target
 from workwear.models import WorkwearItem
 
 
@@ -16,8 +18,9 @@ class Command(BaseCommand):
         parser.add_argument("--environment", required=True, choices=["dev", "prod"])
         parser.add_argument("source")
         parser.add_argument("--apply", action="store_true")
-        parser.add_argument("--database-name", required=True,
-                            help="Точное ожидаемое имя базы выбранного контура")
+        parser.add_argument(
+            "--database-name", required=True, help="Точное ожидаемое имя базы выбранного контура"
+        )
         parser.add_argument("--expected-count", type=int, required=True)
 
     def handle(self, *args, **options):
@@ -28,8 +31,12 @@ class Command(BaseCommand):
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
                 reader = csv.DictReader(stream, delimiter=";")
                 expected = {"code", "name", "category", "validity_days", "sort_order", "is_active"}
-                if set(reader.fieldnames or []) != expected or len(reader.fieldnames or []) != len(expected):
-                    raise CommandError("В каталоге должны быть только столбцы: " + ", ".join(sorted(expected)))
+                if set(reader.fieldnames or []) != expected or len(reader.fieldnames or []) != len(
+                    expected
+                ):
+                    raise CommandError(
+                        "В каталоге должны быть только столбцы: " + ", ".join(sorted(expected))
+                    )
                 rows = list(reader)
         except (OSError, UnicodeError, csv.Error) as exc:
             raise CommandError(str(exc)) from exc
@@ -41,9 +48,14 @@ class Command(BaseCommand):
                 raise CommandError(f"Некорректная строка каталога: {idx}")
             if row["is_active"] not in ("1", "0"):
                 raise CommandError(f"is_active должен быть 0 или 1, строка {idx}")
-            item = WorkwearItem(code=row["code"].strip(), name=row["name"].strip(),
-                category=row["category"].strip(), validity_days=row["validity_days"],
-                sort_order=row["sort_order"], is_active=row["is_active"] == "1")
+            item = WorkwearItem(
+                code=row["code"].strip(),
+                name=row["name"].strip(),
+                category=row["category"].strip(),
+                validity_days=row["validity_days"],
+                sort_order=row["sort_order"],
+                is_active=row["is_active"] == "1",
+            )
             try:
                 # Admin и команда используют одинаковые проверки модели.
                 # Повторная загрузка не создаёт позиции с тем же кодом.
@@ -64,8 +76,12 @@ class Command(BaseCommand):
                 old = existing.get(data["code"])
                 if old:
                     if any(getattr(old, key) != value for key, value in data.items()):
-                        raise CommandError(f"Позиция с кодом {data['code']} уже существует с другими данными; изменения отклонены")
+                        raise CommandError(
+                            f"Позиция с кодом {data['code']} уже существует с другими данными; изменения отклонены"
+                        )
                 else:
                     to_create.append(WorkwearItem(**data))
             WorkwearItem.objects.bulk_create(to_create)
-            self.stdout.write(f"APPLIED: создано позиций: {len(to_create)}; без изменений: {len(clean)-len(to_create)}")
+            self.stdout.write(
+                f"APPLIED: создано позиций: {len(to_create)}; без изменений: {len(clean) - len(to_create)}"
+            )

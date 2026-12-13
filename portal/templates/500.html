@@ -1,4 +1,10 @@
 {% extends "portal/app_shell.html" %}
 {% block title %}Не удалось открыть страницу — VEQTA Platform{% endblock %}
-{% block main_class %}flow{% endblock %}
-{% block content %}<section class="vq-error-page"><div class="vq-error-code">500</div><h1>Не удалось открыть страницу</h1><p>Повторите попытку позже. Если ошибка повторяется, сообщите администратору время и адрес страницы.</p><a href="{% url 'home' %}" class="vq-btn primary">К приложениям</a></section>{% endblock %}
+{% block content %}
+<section class="error-panel">
+    <div class="display-6 fw-semibold text-secondary mb-2">500</div>
+    <h1 class="h3 mb-2">Не удалось открыть страницу</h1>
+    <p class="text-secondary mb-4">Повторите попытку позже. Если ошибка повторяется, сообщите администратору время и адрес страницы.</p>
+    <a href="{% url 'home' %}" class="btn btn-primary">К приложениям</a>
+</section>
+{% endblock %}

@@ -1,0 +1,100 @@
+{% extends "portal/app_shell.html" %}
+{% load static %}
+{% block title %}Заявки на спецодежду — VEQTA{% endblock %}
+{% block content %}
+<div id="workwear-registry" class="d-flex flex-column gap-4" data-fragment-scope>
+    <header class="d-flex flex-column flex-md-row justify-content-between align-items-md-end gap-3">
+        <div>
+            <p class="small fw-semibold text-uppercase text-primary mb-2">Управление спецодеждой</p>
+            <h1 class="h2 fw-semibold mb-2">Заявки на спецодежду</h1>
+            <div class="d-flex flex-wrap align-items-center gap-2 small text-body-secondary">
+                {% if latest_import %}
+                <span class="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle">Выгрузка 1С принята</span>
+                <span>Источник от {{ latest_import.source_export_date|date:"d.m.Y" }} · принята {{ latest_import.accepted_at|date:"d.m.Y H:i" }}</span>
+                {% else %}
+                <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle">Нет принятой выгрузки 1С</span>
+                {% endif %}
+            </div>
+        </div>
+        {% if perms.workwear.add_request %}
+        <a class="btn btn-primary d-inline-flex align-items-center flex-shrink-0" href="{% url 'workwear_page:create' %}">
+            <span data-vq-icon="plus" class="me-2" aria-hidden="true"></span>
+            Новая заявка
+        </a>
+        {% endif %}
+    </header>
+
+    <form class="card shadow-sm border-0" method="get" action="{% url 'workwear_page:index' %}"
+          hx-get="{% url 'workwear_page:index' %}" hx-target="#registry-results" hx-select="#registry-results"
+          hx-swap="outerHTML" hx-push-url="true" hx-indicator="#registry-loading" hx-sync="#workwear-registry:replace"
+          hx-status:400="swap:outerHTML push:false">
+        <div class="card-header bg-white border-bottom px-3 px-lg-4 py-3">
+            <h2 class="h6 fw-semibold mb-1">Поиск и фильтры</h2>
+            <p class="small text-body-secondary mb-0">Уточните параметры, чтобы найти нужные заявки.</p>
+        </div>
+        <div class="card-body p-3 p-lg-4">
+            <div class="row g-3">
+                <div class="col-12 col-lg-6 col-xxl-4">
+                    <label class="form-label small fw-semibold text-body-secondary mb-1" for="registry-q">Поиск по заявкам</label>
+                    <input class="form-control" type="search" id="registry-q" name="q" value="{{ filters.q }}"
+                           maxlength="120" placeholder="Номер, ФИО, табельный номер или организация">
+                </div>
+                <div class="col-12 col-sm-6 col-lg-3 col-xxl-3">
+                    <label class="form-label small fw-semibold text-body-secondary mb-1" for="registry-organization">Организация</label>
+                    <select class="form-select" id="registry-organization" name="organization_id">
+                        <option value="">Все организации</option>
+                        {% for organization in organizations %}
+                        <option value="{{ organization.pk }}"{% if filters.organization_id|stringformat:"s" == organization.pk|stringformat:"s" %} selected{% endif %}>{{ organization.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-12 col-sm-6 col-lg-3 col-xxl-2">
+                    <label class="form-label small fw-semibold text-body-secondary mb-1" for="registry-status">Состояние</label>
+                    <select class="form-select" id="registry-status" name="status">
+                        <option value="">Все состояния</option>
+                        {% for value, label in statuses %}
+                        <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-12 col-sm-6 col-lg-3 col-xxl-3">
+                    <label class="form-label small fw-semibold text-body-secondary mb-1" for="registry-date-basis">Дата для отбора</label>
+                    <select class="form-select" id="registry-date-basis" name="date_basis">
+                        <option value="created">Дата заявки</option>
+                        <option value="completed"{% if filters.date_basis == "completed" %} selected{% endif %}>Дата завершения</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-6 col-lg-3 col-xxl-2">
+                    <label class="form-label small fw-semibold text-body-secondary mb-1" for="registry-date-from">С даты</label>
+                    <input class="form-control" type="date" id="registry-date-from" name="date_from" value="{{ filters.date_from }}">
+                </div>
+                <div class="col-6 col-sm-6 col-lg-3 col-xxl-2">
+                    <label class="form-label small fw-semibold text-body-secondary mb-1" for="registry-date-to">По дату</label>
+                    <input class="form-control" type="date" id="registry-date-to" name="date_to" value="{{ filters.date_to }}">
+                </div>
+                <div class="col-12 col-sm-6 col-lg-3 col-xxl-2">
+                    <label class="form-label small fw-semibold text-body-secondary mb-1" for="registry-sort">Порядок</label>
+                    <select class="form-select" id="registry-sort" name="sort">
+                        <option value="newest">Сначала новые</option>
+                        <option value="oldest"{% if filters.sort == "oldest" %} selected{% endif %}>Сначала старые</option>
+                    </select>
+                </div>
+                <div class="col-12 col-lg-12 col-xxl-6 d-flex flex-wrap align-items-end gap-2">
+                    <button type="submit" class="btn btn-primary">Показать заявки</button>
+                    <a class="btn btn-outline-secondary" href="{% url 'workwear_page:index' %}">Сбросить фильтры</a>
+                    <span id="registry-loading" class="htmx-indicator d-inline-flex align-items-center gap-2 small text-body-secondary ms-lg-auto" role="status">
+                        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                        Загрузка заявок…
+                    </span>
+                </div>
+            </div>
+        </div>
+    </form>
+
+    <p data-fragment-error class="alert alert-danger mb-0" role="alert" hidden></p>
+    <div aria-live="polite">
+        {% include "workwear/registry_results.html" %}
+    </div>
+</div>
+{% endblock %}
+{% block extra_js %}<script type="module" src="{% static 'workwear/fragments.js' %}"></script>{% endblock %}

@@ -1,4 +1,5 @@
 from django.urls import path
+
 from . import api, ui_api
 
 app_name = "workwear"
@@ -14,5 +15,9 @@ urlpatterns = [
     path("ui/requests/<int:request_id>/events/", ui_api.events, name="ui_events"),
     path("ui/requests/<int:request_id>/sync/", ui_api.sync_request, name="ui_sync"),
     path("ui/requests/<int:request_id>/repeat-scan/", ui_api.repeat_scan, name="ui_repeat_scan"),
-    path("ui/requests/<int:request_id>/employees/<int:employee_id>/history/", ui_api.employee_history, name="ui_employee_history"),
+    path(
+        "ui/requests/<int:request_id>/employees/<int:employee_id>/history/",
+        ui_api.employee_history,
+        name="ui_employee_history",
+    ),
 ]

@@ -1,4 +1,5 @@
 """Пределы размеров запросов и состава заявки."""
+
 MAX_REQUEST_MEMBERS = 1000
 MAX_ITEMS_PER_MEMBER = 30
 MAX_REPEAT_PAIRS = 1200

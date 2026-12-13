@@ -1,0 +1,127 @@
+{% if can_assign %}
+<div class="modal fade" id="assignment-modal" tabindex="-1" aria-labelledby="assignment-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <form class="modal-content" id="assignment-form">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="assignment-title">Изменить назначения СИЗ</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть назначения"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label" for="assignment-operation">Действие</label>
+                <select class="form-select mb-3" name="operation" id="assignment-operation">
+                    <option value="add">Назначить</option>
+                    <option value="remove">Снять назначение</option>
+                </select>
+                <fieldset>
+                    <legend class="fs-6">Позиции СИЗ</legend>
+                    {% for item in catalog %}
+                    <label class="d-flex align-items-baseline gap-2 py-1">
+                        <input type="checkbox" class="form-check-input flex-shrink-0" name="items" value="{{ item.id }}"{% if not item.is_active %} data-inactive{% endif %}>
+                        <span>{{ item.name }} · {{ item.category }}{% if not item.is_active %} · отключена{% endif %}</span>
+                    </label>
+                    {% endfor %}
+                </fieldset>
+                <p class="text-body-secondary mt-3" id="assignment-summary" role="status"></p>
+                <p class="alert alert-danger" role="alert" data-action-error hidden></p>
+                <div id="assignment-preview" aria-live="polite"></div>
+                <template id="assignment-warning-template"><li></li></template>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="submit" class="btn btn-outline-primary" id="preview-assignment">Предпросмотр</button>
+                <button type="button" class="btn btn-primary" id="apply-assignment" disabled>Применить к черновику</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% if editable %}
+<div class="modal fade" id="remove-modal" tabindex="-1" aria-labelledby="remove-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="remove-title">Исключить выбранных сотрудников?</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body"><p class="mb-0">Сотрудники и их назначения будут исключены при сохранении заявки.</p></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="button" class="btn btn-danger" id="remove-people">Исключить из черновика</button>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="finish-modal" tabindex="-1" aria-labelledby="finish-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" id="finish-form">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="finish-title">Завершить заявку?</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body">
+                <p id="finish-summary"></p>
+                <p>После завершения состав и назначения доступны для просмотра.</p>
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="finish-confirmation" required>
+                    <label class="form-check-label" for="finish-confirmation">Подтверждаю завершение заявки</label>
+                </div>
+                <p class="alert alert-danger mt-2" role="alert" data-action-error hidden></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="submit" class="btn btn-primary">Завершить</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% if record.status == "closed" and perms.workwear.reopen_request %}
+<div class="modal fade" id="reopen-modal" tabindex="-1" aria-labelledby="reopen-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" id="reopen-form">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="reopen-title">Вернуть заявку в работу?</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body">
+                <p>Состав сохранится таким, каким был после завершения.</p>
+                <label for="reopen-reason" class="form-label">Причина возврата</label>
+                <textarea class="form-control mb-2" id="reopen-reason" name="reason" rows="3" maxlength="500"></textarea>
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="reopen-confirmation" required>
+                    <label class="form-check-label" for="reopen-confirmation">Подтверждаю возврат заявки</label>
+                </div>
+                <p class="alert alert-danger mt-2" role="alert" data-action-error hidden></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="submit" class="btn btn-primary">Вернуть в работу</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% if record.status == "draft" and perms.workwear.delete_request %}
+<div class="modal fade" id="delete-modal" tabindex="-1" aria-labelledby="delete-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" id="delete-form">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="delete-title">Удалить черновик?</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body">
+                <p>Черновик и его состав будут удалены. Запись об удалении сохранится в журнале.</p>
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="delete-confirmation" required>
+                    <label class="form-check-label" for="delete-confirmation">Подтверждаю удаление черновика</label>
+                </div>
+                <p class="alert alert-danger mt-2" role="alert" data-action-error hidden></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="submit" class="btn btn-danger">Удалить черновик</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}

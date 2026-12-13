@@ -1,12 +1,13 @@
 """Читаем Employees.csv, Positions.csv и Units.csv без обращения к БД. Проверяем GUID, ссылки и повторяющиеся строки."""
+
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
 import hashlib
 import io
-from pathlib import Path
 import tarfile
+from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 
@@ -15,7 +16,13 @@ class ImportRejected(ValueError):
 
 
 EMPLOYEES_FIELDS = (
-    "extId", "tabNumber", "name", "positionExtId", "unitExtId", "orgExtId", "orgName",
+    "extId",
+    "tabNumber",
+    "name",
+    "positionExtId",
+    "unitExtId",
+    "orgExtId",
+    "orgName",
 )
 POSITIONS_FIELDS = ("extId", "name")
 UNITS_FIELDS = ("extId", "name", "orgExtId", "orgName")
@@ -62,7 +69,9 @@ def _sources(source):
             result[name] = candidate.read_bytes()
         return result
     if not p.is_file() or not p.name.endswith((".tar.gz", ".tgz")):
-        raise ImportRejected("Ожидается каталог или архив .tar.gz с файлами Employees.csv, Positions.csv и Units.csv")
+        raise ImportRejected(
+            "Ожидается каталог или архив .tar.gz с файлами Employees.csv, Positions.csv и Units.csv"
+        )
     result = {}
     with tarfile.open(p, "r:gz") as archive:
         for item in archive.getmembers():
@@ -88,7 +97,9 @@ def _rows(data, name, required):
     try:
         fieldnames = reader.fieldnames
         if fieldnames is None or len(fieldnames) != len(set(fieldnames)):
-            raise ImportRejected(f"{name}: отсутствуют заголовки CSV или есть повторяющиеся столбцы")
+            raise ImportRejected(
+                f"{name}: отсутствуют заголовки CSV или есть повторяющиеся столбцы"
+            )
         missing = set(required) - set(fieldnames)
         if missing:
             raise ImportRejected(f"{name}: отсутствуют обязательные столбцы: {sorted(missing)}")
@@ -103,6 +114,7 @@ def _rows(data, name, required):
 @dataclass(frozen=True)
 class Person:
     """GUID остаётся постоянным ключом сотрудника."""
+
     guid: UUID
     personnel_number: str
     full_name: str
@@ -125,9 +137,12 @@ def parse(path):
     data = _sources(path)
     hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in data.items()}
     anomalies = {
-        "duplicate_employee_rows": 0, "partial_employee_merges": 0,
-        "duplicate_position_rows": 0, "duplicate_unit_rows": 0,
-        "employees_without_position": 0, "employees_without_unit": 0,
+        "duplicate_employee_rows": 0,
+        "partial_employee_merges": 0,
+        "duplicate_position_rows": 0,
+        "duplicate_unit_rows": 0,
+        "employees_without_position": 0,
+        "employees_without_unit": 0,
         "unit_without_organization": 0,
     }
 
@@ -136,10 +151,14 @@ def parse(path):
         uid = _guid(row["extId"], f"Positions.csv:{line}")
         label = _clean(row["name"])
         if not label or len(label) > 255:
-            raise ImportRejected(f"Positions.csv:{line}: не указана должность или её название слишком длинное")
+            raise ImportRejected(
+                f"Positions.csv:{line}: не указана должность или её название слишком длинное"
+            )
         if uid in positions:
             if positions[uid] != label:
-                raise ImportRejected(f"Positions.csv:{line}: разные названия должности для GUID {uid}")
+                raise ImportRejected(
+                    f"Positions.csv:{line}: разные названия должности для GUID {uid}"
+                )
             anomalies["duplicate_position_rows"] += 1
         positions[uid] = label
     if not positions:
@@ -153,12 +172,16 @@ def parse(path):
         _register_organization(organization_names, org, _clean(row["orgName"]), f"Units.csv:{line}")
         name = _clean(row["name"])
         if not name or len(name) > 255:
-            raise ImportRejected(f"Units.csv:{line}: не указано подразделение или его название слишком длинное")
+            raise ImportRejected(
+                f"Units.csv:{line}: не указано подразделение или его название слишком длинное"
+            )
         # Один GUID подразделения может встречаться в разных юрлицах.
         key = (uid, org)
         if key in units:
             if units[key] != name:
-                raise ImportRejected(f"Units.csv:{line}: разные названия подразделения для GUID и организации {key}")
+                raise ImportRejected(
+                    f"Units.csv:{line}: разные названия подразделения для GUID и организации {key}"
+                )
             anomalies["duplicate_unit_rows"] += 1
         units[key] = name
     if not units:
@@ -182,7 +205,9 @@ def parse(path):
         for key in fields:
             oldval, newval = old[key], values[key]
             if oldval and newval and oldval != newval:
-                raise ImportRejected(f"Employees.csv:{line}: разные значения поля {key} для GUID {uid}")
+                raise ImportRejected(
+                    f"Employees.csv:{line}: разные значения поля {key} для GUID {uid}"
+                )
             merged[key] = oldval or newval
         if merged != old:
             anomalies["partial_employee_merges"] += 1
@@ -192,21 +217,26 @@ def parse(path):
 
     people = []
     for uid, row in employees.items():
-        number, full_name, org_name = (
-            row["tabNumber"], row["name"], row["orgName"])
+        number, full_name, org_name = (row["tabNumber"], row["name"], row["orgName"])
         org_id = row["orgExtId"]
         if not (full_name and org_id and org_name):
             raise ImportRejected(f"Employees.csv: не указаны ФИО или организация для GUID {uid}")
         if len(number) > 64 or len(full_name) > 255 or len(org_name) > 255:
-            raise ImportRejected(f"Employees.csv: значение поля сотрудника слишком длинное для GUID {uid}")
+            raise ImportRejected(
+                f"Employees.csv: значение поля сотрудника слишком длинное для GUID {uid}"
+            )
         if not number:
             raise ImportRejected(f"Employees.csv: не указан табельный номер для GUID {uid}")
-        _register_organization(organization_names, org_id.casefold(), org_name, f"Employees.csv:{uid}")
+        _register_organization(
+            organization_names, org_id.casefold(), org_name, f"Employees.csv:{uid}"
+        )
         position, department = "", ""
         if row["positionExtId"]:
             pkey = _guid(row["positionExtId"], f"Employees.csv:{uid}:positionExtId")
             if pkey not in positions:
-                raise ImportRejected(f"Employees.csv: не найдена должность positionExtId для GUID {uid}")
+                raise ImportRejected(
+                    f"Employees.csv: не найдена должность positionExtId для GUID {uid}"
+                )
             position = positions[pkey]
         else:
             anomalies["employees_without_position"] += 1
@@ -218,9 +248,13 @@ def parse(path):
                 # Неизвестный GUID означает нарушенную ссылку.
                 matches = [k for k in units if k[0] == ukey[0]]
                 if not matches:
-                    raise ImportRejected(f"Employees.csv: не найдено подразделение (unitExtId, orgExtId) для GUID {uid}")
+                    raise ImportRejected(
+                        f"Employees.csv: не найдено подразделение (unitExtId, orgExtId) для GUID {uid}"
+                    )
                 if any(k[1] for k in matches):
-                    raise ImportRejected(f"Employees.csv: организация подразделения не совпадает с организацией сотрудника GUID {uid}")
+                    raise ImportRejected(
+                        f"Employees.csv: организация подразделения не совпадает с организацией сотрудника GUID {uid}"
+                    )
                 anomalies["unit_without_organization"] += 1
             else:
                 department = units[ukey]
@@ -229,7 +263,8 @@ def parse(path):
         people.append(Person(uid, number, full_name, position, department, org_id.casefold()))
     return ParsedBatch(
         people=tuple(sorted(people, key=lambda x: x.guid.hex)),
-        sha256=hashes, source_row_count=employee_rows,
+        sha256=hashes,
+        source_row_count=employee_rows,
         anomalies=anomalies,
         organizations=organization_names,
     )

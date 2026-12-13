@@ -1,0 +1,36 @@
+<aside class="offcanvas offcanvas-end" tabindex="-1" id="employee-detail" aria-labelledby="employee-title">
+    <div class="offcanvas-header">
+        <h2 class="offcanvas-title h5" id="employee-title">Сотрудник</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Закрыть карточку"></button>
+    </div>
+    <div class="offcanvas-body">
+        <dl>
+            <dt>Табельный номер</dt><dd id="employee-number"></dd>
+            <dt>Организация</dt><dd id="employee-organization"></dd>
+            <dt>Должность</dt><dd id="employee-position"></dd>
+            <dt>Подразделение</dt><dd id="employee-department"></dd>
+        </dl>
+        <h3 class="h6">Назначенные СИЗ</h3>
+        <ul class="list-group list-group-flush mb-3" id="employee-assignments"></ul>
+        <template id="employee-assignment-template">
+            <li class="list-group-item px-0">
+                <b data-item-name></b>
+                <p class="text-body-secondary mb-0 small" data-item-label></p>
+                <p class="text-body-secondary mb-0 small" data-item-warning hidden></p>
+            </li>
+        </template>
+        {% if can_assign %}
+        <button type="button" class="btn btn-outline-primary" id="employee-edit-assignments">Изменить СИЗ сотрудника</button>
+        {% endif %}
+        {% if perms.workwear.view_workwearevent %}
+        <section class="mt-3" data-fragment-scope>
+            <h3 class="h6">История выдач</h3>
+            <button type="button" class="btn btn-outline-secondary mb-2" id="load-employee-history"
+                    data-history-url="{% url 'workwear_page:employee_history' record.id 0 %}">Показать историю</button>
+            <p class="htmx-indicator" id="employee-history-loading" role="status">Загрузка истории…</p>
+            <p class="alert alert-danger" role="alert" data-fragment-error hidden></p>
+            <div id="employee-history" aria-live="polite"></div>
+        </section>
+        {% endif %}
+    </div>
+</aside>

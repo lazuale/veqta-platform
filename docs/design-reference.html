@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="ru" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VEQTA · Рабочее пространство</title>
+  <link rel="stylesheet" href="../portal/static/portal/vendor/bootstrap/5.3.9/bootstrap.min.css">
+  <link rel="stylesheet" href="../portal/static/portal/theme.css">
+  <style>
+    .reference-title { font-size: clamp(1.65rem, 3vw, 2.25rem); letter-spacing: -.025em; }
+    .reference-title:focus { outline: none; }
+    .reference-page { max-width: 1280px; }
+    .reference-metric { font-variant-numeric: tabular-nums; letter-spacing: -.035em; }
+    .reference-table { min-width: 44rem; }
+    .reference-table th, .reference-table td { padding: .8rem 1rem; }
+    .reference-table thead th { background: var(--bs-tertiary-bg); }
+    .reference-table a { text-underline-offset: .15em; }
+    .reference-nav .nav-link { padding-block: .65rem; }
+    #main :focus-visible { scroll-margin-block: 5rem 1rem; }
+    @media (max-width: 575.98px) {
+      .reference-action { width: 100%; }
+      .reference-action + .reference-action { margin-top: .5rem; }
+    }
+  </style>
+  <script defer src="../portal/static/portal/vendor/bootstrap/5.3.9/bootstrap.bundle.min.js"></script>
+  <script type="module" src="design-reference.js"></script>
+</head>
+<body class="veq-platform bg-body-tertiary">
+  <a class="visually-hidden-focusable position-fixed top-0 start-0 bg-body p-2 z-3" href="#main">К содержимому</a>
+  <header class="navbar vq-header sticky-top border-bottom bg-body py-0">
+    <div class="container-fluid px-2 px-sm-3 px-lg-4 flex-nowrap gap-1 gap-sm-2">
+      <div class="d-flex align-items-center gap-2 gap-sm-3">
+        <a class="navbar-brand d-flex align-items-center gap-2 me-0" href="#workspace">
+          <span class="brand-mark" aria-hidden="true">V</span>
+          <span class="brand-name">VEQTA</span>
+        </a>
+        <span class="small text-body-secondary border-start ps-3 d-none d-lg-inline">Департамент</span>
+      </div>
+      <div class="d-flex align-items-center gap-1 gap-sm-2">
+        <button class="btn btn-outline-secondary btn-sm d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#reference-navigation" aria-controls="reference-navigation">Разделы</button>
+        <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="offcanvas" data-bs-target="#notifications" aria-controls="notifications">
+          <span class="d-none d-md-inline">Уведомления</span><span class="visually-hidden d-md-none">Уведомления</span>
+          <span class="badge rounded-pill bg-primary-subtle text-primary-emphasis">1</span>
+        </button>
+        <div class="dropdown">
+          <button class="btn btn-sm d-inline-flex align-items-center gap-2 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+            <span class="avatar" aria-hidden="true">МЛ</span><span class="visually-hidden">Меню сотрудника</span>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><span class="dropdown-item-text fw-semibold">Мария Лебедева</span></li>
+            <li><a class="dropdown-item" href="#workspace">Моя работа</a></li>
+            <li><a class="dropdown-item" href="#overview">Сводка руководителя</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <aside class="offcanvas offcanvas-end" tabindex="-1" id="notifications" aria-labelledby="notifications-title">
+    <div class="offcanvas-header border-bottom">
+      <h2 class="offcanvas-title h5" id="notifications-title">Уведомления</h2>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Закрыть уведомления"></button>
+    </div>
+    <div class="offcanvas-body">
+      <a class="list-group-item list-group-item-action border rounded p-3" href="#task/248?focus=requests">
+        <span class="d-block fw-semibold">Истёк срок ответа</span>
+        <span class="d-block text-body-secondary small">Задача № 0248 · Участок Северный</span>
+        <span class="d-block text-body-secondary small mt-1">11 дек., 17:00</span>
+      </a>
+    </div>
+  </aside>
+
+  <div class="modal fade" id="choose-document" tabindex="-1" aria-labelledby="choose-document-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+      <form class="modal-content" id="choose-document-form">
+        <div class="modal-header">
+          <h2 class="modal-title h5" id="choose-document-title">Документ-основание</h2>
+          <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Закрыть выбор"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label fw-semibold" for="document-option">Редакция документа</label>
+          <select class="form-select" id="document-option" name="document" required></select>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Отмена</button>
+          <button class="btn btn-primary" type="submit">Выбрать документ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="d-flex">
+    <aside class="vq-sidebar offcanvas-lg offcanvas-start border-end bg-body" tabindex="-1" id="reference-navigation" aria-labelledby="reference-navigation-title">
+      <div class="offcanvas-header border-bottom">
+        <h2 class="offcanvas-title h5" id="reference-navigation-title">Навигация</h2>
+        <button class="btn-close" type="button" data-bs-dismiss="offcanvas" data-bs-target="#reference-navigation" aria-label="Закрыть навигацию"></button>
+      </div>
+      <div class="offcanvas-body d-flex flex-column p-3 gap-3">
+        <nav class="reference-nav nav nav-pills flex-column gap-1" aria-label="Разделы VEQTA">
+          <a class="nav-link" data-section="workspace" href="#workspace">Моя работа</a>
+          <a class="nav-link" data-section="tasks" href="#tasks">Задачи</a>
+          <a class="nav-link" data-section="documents" href="#documents">Документы</a>
+          <a class="nav-link" data-section="overview" href="#overview">Сводка руководителя</a>
+        </nav>
+        <div class="border-top pt-3">
+          <p class="text-body-secondary small mb-2">Демонстрационные данные</p>
+          <a class="link-secondary small" href="#states">Состояния интерфейса</a>
+        </div>
+      </div>
+    </aside>
+
+    <main class="workspace flex-grow-1" id="main" tabindex="-1">
+      <div class="app-main-content reference-page px-3 px-md-4 px-xl-5 py-4 py-lg-5">
+        <div role="status"><p id="demo-feedback" class="alert alert-success mb-4" hidden></p></div>
+
+        <section class="reference-section" data-screen="workspace">
+          <div class="d-flex flex-column flex-sm-row align-items-sm-start justify-content-between gap-3 mb-4">
+            <div>
+              <p class="small text-body-secondary mb-1">13 декабря 2026</p>
+              <h1 class="reference-title fw-semibold mb-0" tabindex="-1">Моя работа</h1>
+            </div>
+            <a class="btn btn-primary reference-action" href="#task-new"><span data-vq-icon="plus" aria-hidden="true"></span> Новая задача</a>
+          </div>
+          <div class="row row-cols-1 row-cols-sm-3 g-3 mb-4">
+            <div class="col"><a class="card h-100 text-decoration-none text-body shadow-sm" href="#tasks?owner=mine&amp;state=open"><div class="card-body">
+              <div class="text-body-secondary small">Незавершённые</div><div class="reference-metric fs-2 fw-semibold" id="my-open">2</div>
+            </div></a></div>
+            <div class="col"><a class="card h-100 text-decoration-none text-body shadow-sm" href="#tasks?owner=mine&amp;state=waiting"><div class="card-body">
+              <div class="text-body-secondary small">В ожидании</div><div class="reference-metric fs-2 fw-semibold" id="my-waiting">1</div>
+            </div></a></div>
+            <div class="col"><a class="card h-100 text-decoration-none text-body shadow-sm" href="#task/248?focus=requests"><div class="card-body">
+              <div class="text-body-secondary small">Ответ просрочен</div><div class="reference-metric fs-2 fw-semibold text-danger">1</div>
+            </div></a></div>
+          </div>
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            <a class="btn btn-outline-primary" href="#tasks?state=open">Общая очередь задач</a>
+            <a class="btn btn-outline-secondary" href="#tasks?state=new&amp;owner=unassigned">Свободные задачи · <span id="free-count">1</span></a>
+          </div>
+          <div class="row g-3 g-xl-4">
+            <div class="col-12 col-xl-8">
+              <section class="card shadow-sm">
+                <div class="card-header bg-body d-flex align-items-center justify-content-between gap-2 p-3">
+                  <h2 class="h6 mb-0">Требуют внимания</h2>
+                  <a class="small" href="#tasks?state=open">Все незавершённые</a>
+                </div>
+                <div class="list-group list-group-flush rounded-bottom" id="attention-list"></div>
+              </section>
+            </div>
+            <div class="col-12 col-xl-4">
+              <section class="card shadow-sm mb-3">
+                <div class="card-body">
+                  <h2 class="h6 mb-3">Ожидаемые ответы</h2>
+                  <a class="fw-semibold d-inline-block" href="#task/248?focus=requests">Участок Северный</a>
+                  <p class="text-body-secondary small mt-1 mb-0">Подтвердить исправления · срок 11 дек., 17:00</p>
+                </div>
+              </section>
+              <section class="card shadow-sm">
+                <div class="card-body">
+                  <h2 class="h6 mb-3">Недавнее основание</h2>
+                  <a class="fw-semibold d-inline-block" href="#document/116?version=1">СЗ-1207 об исправлении ПЛ</a>
+                  <p class="text-body-secondary small mt-1 mb-0">Редакция 1 · 2 связанные задачи</p>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="reference-section" data-screen="overview" hidden>
+          <p class="small text-body-secondary mb-1">На 13 декабря 2026, 12:00</p>
+          <h1 class="reference-title fw-semibold mb-4" tabindex="-1">Сводка руководителя</h1>
+          <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-5 g-3 mb-4" id="overview-metrics"></div>
+          <div class="row g-3 g-xl-4">
+            <div class="col-12 col-xl-7">
+              <section class="card shadow-sm">
+                <div class="card-header bg-body p-3"><h2 class="h6 mb-0">Незавершённые по отделам</h2></div>
+                <div class="list-group list-group-flush rounded-bottom" id="department-summary"></div>
+              </section>
+            </div>
+            <div class="col-12 col-xl-5">
+              <section class="card shadow-sm">
+                <div class="card-header bg-body p-3"><h2 class="h6 mb-0">Без ответа в срок</h2></div>
+                <div class="card-body">
+                  <p class="small text-danger mb-1">Срок ответа 11 дек., 17:00</p>
+                  <a class="fw-semibold" href="#task/248?focus=requests">Участок Северный · подтвердить исправления</a>
+                  <p class="small text-body-secondary mt-2 mb-0">Мария Лебедева · задача № 0248</p>
+                </div>
+              </section>
+            </div>
+          </div>
+          <section class="card shadow-sm mt-4">
+            <div class="card-header bg-body p-3"><h2 class="h6 mb-0">Длительность открытой работы</h2></div>
+            <div class="card-body">
+              <dl class="row mb-0">
+                <dt class="col-md-6"><a href="#task/248">Задача № 0248</a></dt>
+                <dd class="col-md-6 mb-0">2 дня 3 часа с начала · 1 день 18 часов в ожидании</dd>
+              </dl>
+            </div>
+          </section>
+        </section>
+
+        <section class="reference-section" data-screen="tasks" hidden>
+          <div class="d-flex flex-column flex-sm-row align-items-sm-start justify-content-between gap-3 mb-4">
+            <h1 class="reference-title fw-semibold mb-0" tabindex="-1">Задачи</h1>
+            <a class="btn btn-primary reference-action" href="#task-new"><span data-vq-icon="plus" aria-hidden="true"></span> Новая задача</a>
+          </div>
+          <form id="task-filters" class="card card-body shadow-sm mb-3">
+            <div class="row align-items-end g-3">
+              <div class="col-12 col-lg"><label class="form-label" for="task-query">Поиск по номеру или теме</label><input class="form-control" type="search" id="task-query" name="q"></div>
+              <div class="col-sm-6 col-lg"><label class="form-label" for="task-status">Состояние</label>
+                <select class="form-select" id="task-status" name="state">
+                  <option value="">Все задачи</option><option value="open">Незавершённые</option><option value="new">Новые</option>
+                  <option value="active">В работе</option><option value="waiting">Ожидание</option>
+                  <option value="overdue">Просроченные</option><option value="done">Завершённые</option><option value="cancelled">Отменённые</option>
+                </select>
+              </div>
+              <div class="col-sm-6 col-lg"><label class="form-label" for="task-owner">Ответственный</label>
+                <select class="form-select" id="task-owner" name="owner">
+                  <option value="">Все сотрудники</option><option value="mine">Мария Лебедева</option>
+                  <option value="oleg">Олег Смирнов</option><option value="irina">Ирина Новикова</option><option value="unassigned">Без ответственного</option>
+                </select>
+              </div>
+              <div class="col-sm-6 col-lg"><label class="form-label" for="task-department">Отдел</label>
+                <select class="form-select" id="task-department" name="department">
+                  <option value="">Все отделы</option><option value="analysis">Аналитики</option>
+                  <option value="dispatch">Диспетчеры</option><option value="accounting">Учёт ГСМ</option>
+                </select>
+              </div>
+              <div class="col-12 col-lg-auto d-flex flex-wrap gap-2">
+                <button class="btn btn-primary" type="submit">Применить</button>
+                <a class="btn btn-outline-secondary" href="#tasks">Сбросить</a>
+              </div>
+            </div>
+          </form>
+          <div class="card shadow-sm">
+            <p class="px-3 py-2 mb-0 small text-body-secondary border-bottom" id="task-count" role="status"></p>
+            <div class="table-responsive rounded-bottom" id="task-results" tabindex="0" role="region" aria-label="Результаты поиска задач">
+              <table class="table table-hover align-middle reference-table mb-0">
+                <caption class="visually-hidden">Задачи и плановые сроки</caption>
+                <thead><tr><th scope="col">Задача</th><th scope="col">Состояние</th><th scope="col">Ответственный</th><th scope="col">Плановый срок</th></tr></thead>
+                <tbody id="task-rows"></tbody>
+              </table>
+            </div>
+            <p class="px-3 py-4 mb-0" id="task-empty" hidden>По выбранным условиям задач нет. <a href="#tasks">Очистить фильтры</a></p>
+          </div>
+        </section>
+
+        <section class="reference-section" data-screen="task" hidden>
+          <a class="d-inline-flex align-items-center gap-2 mb-3" href="#tasks"><span data-vq-icon="back" aria-hidden="true"></span> Задачи</a>
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="task-detail-meta"></div>
+          <div class="d-flex flex-column flex-sm-row align-items-sm-start justify-content-between gap-3 mb-3">
+            <h1 class="reference-title fw-semibold mb-0" id="task-title" tabindex="-1">Задача</h1>
+            <button type="button" class="btn btn-primary reference-action" id="claim-task" hidden>Взять в работу</button>
+          </div>
+          <dl class="d-flex flex-wrap gap-3 gap-sm-4 mb-4">
+            <div><dt class="small text-body-secondary">Ответственный</dt><dd class="fw-semibold mb-0" id="task-assignee"></dd></div>
+            <div><dt class="small text-body-secondary">Плановый срок задачи</dt><dd class="fw-semibold mb-0" id="task-due"></dd></div>
+          </dl>
+          <div class="row g-3 g-xl-4">
+            <div class="col-12 col-xl-8">
+              <article class="card shadow-sm mb-3">
+                <div class="card-body p-3 p-lg-4">
+                  <h2 class="h6">Исходный запрос</h2>
+                  <p id="task-source" class="mb-0 text-break text-body-secondary"></p>
+                  <p id="task-note" class="mt-2 mb-0 text-break" hidden></p>
+                  <div class="border-top mt-3 pt-3" id="task-document" hidden>
+                    <h2 class="h6">Основание</h2>
+                    <a class="fw-semibold text-break" id="task-document-link" href="#document/116?version=1"></a>
+                  </div>
+                </div>
+              </article>
+              <section class="card shadow-sm mb-3" id="requests" tabindex="-1" aria-labelledby="requests-title">
+                <div class="card-header bg-body p-3"><h2 class="h6 mb-0" id="requests-title">Исходящие запросы</h2></div>
+                <ul class="list-group list-group-flush rounded-bottom" id="outgoing-list">
+                  <li class="list-group-item p-3 p-lg-4">
+                    <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                      <div><div class="fw-semibold">Подтвердить исправления путевых листов</div><div class="small text-body-secondary mt-1">Участок Северный</div></div>
+                      <span class="badge rounded-pill bg-danger-subtle text-danger-emphasis">Ответ просрочен</span>
+                    </div>
+                    <p class="small text-body-secondary mb-0 mt-2">Отправлен 10 дек., 16:00 · срок ответа 11 дек., 17:00</p>
+                    <p class="small mb-0 mt-1">Повторное обращение 12 дек., 10:15</p>
+                  </li>
+                  <li class="list-group-item p-3 p-lg-4">
+                    <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                      <div><div class="fw-semibold">Предоставить исправленный реестр</div><div class="small text-body-secondary mt-1">Участок Восточный</div></div>
+                      <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis">Ожидается ответ</span>
+                    </div>
+                    <p class="small text-body-secondary mb-0 mt-2">Отправлен 12 дек., 09:00 · срок ответа 14 дек., 09:00</p>
+                  </li>
+                </ul>
+                <p class="p-3 mb-0 text-body-secondary" id="no-outgoing" hidden>По задаче исходящих запросов нет.</p>
+              </section>
+              <section class="card shadow-sm" id="result-section">
+                <div class="card-body">
+                  <h2 class="h6">Результат</h2>
+                  <p class="mb-0 text-break" id="task-result"></p>
+                  <form id="complete-task-form" class="mt-3" hidden>
+                    <label class="form-label fw-semibold" for="complete-task-result">Результат выполненной работы</label>
+                    <textarea class="form-control mb-2" id="complete-task-result" rows="3" required></textarea>
+                    <p class="form-text mb-3">В референсе показано завершение текстом. В приложении достаточно текста или документа.</p>
+                    <button class="btn btn-primary reference-action" type="submit">Завершить задачу</button>
+                  </form>
+                </div>
+              </section>
+            </div>
+            <div class="col-12 col-xl-4">
+              <section class="card shadow-sm mb-3">
+                <div class="card-body p-3 p-lg-4">
+                  <h2 class="h6 mb-3">Участники</h2>
+                  <p class="mb-0" id="task-participants"></p>
+                </div>
+              </section>
+              <section class="card shadow-sm">
+                <div class="card-body p-3 p-lg-4">
+                  <h2 class="h6">История</h2>
+                  <ul class="list-unstyled mb-0" id="task-history"></ul>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="reference-section" data-screen="task-new" hidden>
+          <a class="d-inline-flex align-items-center gap-2 mb-3" href="#tasks"><span data-vq-icon="back" aria-hidden="true"></span> Задачи</a>
+          <h1 class="reference-title fw-semibold mb-4" tabindex="-1">Новая задача</h1>
+          <div class="row g-3">
+            <div class="col-xl-8">
+              <form id="new-task-form" class="card card-body shadow-sm p-3 p-lg-4">
+                <div class="mb-3">
+                  <label class="form-label fw-semibold" for="new-task-title">Тема задачи</label>
+                  <input class="form-control" id="new-task-title" name="title" maxlength="160" required>
+                  <div class="invalid-feedback" id="invalid-title">Введите тему задачи.</div>
+                </div>
+                <div class="row g-3 mb-3">
+                  <div class="col-md-6">
+                    <label class="form-label fw-semibold" for="new-task-source">Источник</label>
+                    <select class="form-select" id="new-task-source" name="source"><option>Общая почта</option><option>Служебная записка</option><option>Поручение</option><option>Инициативная работа</option></select>
+                  </div>
+                  <div class="col-md-6">
+                    <label class="form-label fw-semibold" for="new-task-due">Плановый срок</label>
+                    <input class="form-control" type="datetime-local" id="new-task-due" name="due" value="2026-12-14T12:00" required aria-describedby="new-task-due-hint">
+                    <div id="new-task-due-hint" class="form-text">Московское время · пример срока по умолчанию</div>
+                  </div>
+                </div>
+                <div class="mb-4">
+                  <label class="form-label fw-semibold" for="new-task-origin">Реквизиты обращения</label>
+                  <textarea class="form-control" id="new-task-origin" name="origin" rows="3" maxlength="700" aria-describedby="new-task-origin-hint"></textarea>
+                  <div id="new-task-origin-hint" class="form-text">Отправитель, дата и тема письма или реквизиты поручения.</div>
+                </div>
+                <div class="border-top pt-3 mb-4">
+                  <span class="fw-semibold d-block mb-2">Документ-основание</span>
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#choose-document">Выбрать документ</button>
+                    <a class="small" href="#document-new?for-task">Зарегистрировать документ</a>
+                    <button class="btn btn-link btn-sm" type="button" id="clear-document" hidden>Убрать связь</button>
+                  </div>
+                  <p class="small text-body-secondary mt-2 mb-0" id="selected-document" role="status">Документ не выбран.</p>
+                  <input type="hidden" name="document" id="new-task-document">
+                </div>
+                <div>
+                  <button class="btn btn-primary reference-action" type="submit">Зарегистрировать и взять в работу</button>
+                  <a class="btn btn-outline-secondary reference-action" href="#tasks">Отмена</a>
+                </div>
+              </form>
+            </div>
+            <div class="col-xl-4">
+              <section class="card shadow-sm">
+                <div class="card-body">
+                  <h2 class="h6 mb-3">После регистрации</h2>
+                  <dl class="mb-0">
+                    <dt class="small text-body-secondary">Ответственный</dt><dd class="mb-3">Мария Лебедева</dd>
+                    <dt class="small text-body-secondary">Состояние</dt><dd class="mb-0"><span class="badge rounded-pill bg-primary-subtle text-primary-emphasis">В работе</span></dd>
+                  </dl>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="reference-section" data-screen="documents" hidden>
+          <div class="d-flex flex-column flex-sm-row align-items-sm-start justify-content-between gap-3 mb-4">
+            <h1 class="reference-title fw-semibold mb-0" tabindex="-1">Документы</h1>
+            <a class="btn btn-primary reference-action" href="#document-new"><span data-vq-icon="plus" aria-hidden="true"></span> Зарегистрировать документ</a>
+          </div>
+          <form id="document-filters" class="card card-body shadow-sm mb-3">
+            <div class="row align-items-end g-3">
+              <div class="col-md-8 col-lg-6"><label class="form-label" for="document-query">Поиск по названию или номеру</label><input class="form-control" type="search" id="document-query" name="q"></div>
+              <div class="col-12 col-md-auto d-flex flex-wrap gap-2">
+                <button class="btn btn-primary" type="submit">Найти</button>
+                <a class="btn btn-outline-secondary" href="#documents">Сбросить</a>
+              </div>
+            </div>
+          </form>
+          <div class="card shadow-sm">
+            <p class="px-3 py-2 mb-0 small text-body-secondary border-bottom" id="document-count" role="status"></p>
+            <div class="table-responsive rounded-bottom" id="document-results" tabindex="0" role="region" aria-label="Результаты поиска документов">
+              <table class="table table-hover align-middle reference-table mb-0">
+                <caption class="visually-hidden">Документы и опубликованные редакции</caption>
+                <thead><tr><th scope="col">Документ</th><th scope="col">Тип</th><th scope="col">Редакция</th><th scope="col">Регистрация</th></tr></thead>
+                <tbody id="document-rows"></tbody>
+              </table>
+            </div>
+            <p class="px-3 py-4 mb-0" id="document-empty" hidden>Документы не найдены. <a href="#documents">Очистить поиск</a></p>
+          </div>
+        </section>
+
+        <section class="reference-section" data-screen="document" hidden>
+          <a class="d-inline-flex align-items-center gap-2 mb-3" href="#documents"><span data-vq-icon="back" aria-hidden="true"></span> Документы</a>
+          <p class="small text-body-secondary mb-1" id="document-meta"></p>
+          <h1 class="reference-title fw-semibold mb-4" id="document-title" tabindex="-1">Документ</h1>
+          <div class="row g-3 g-xl-4">
+            <div class="col-12 col-xl-7">
+              <section class="card shadow-sm">
+                <div class="card-header bg-body p-3 d-flex align-items-center justify-content-between gap-2">
+                  <h2 class="h6 mb-0">Редакции</h2>
+                  <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#version-details" aria-controls="version-details" aria-expanded="false">Реквизиты файла</button>
+                </div>
+                <div class="list-group list-group-flush" id="document-versions"></div>
+                <div class="collapse border-top" id="version-details">
+                  <dl class="row p-3 mb-0">
+                    <dt class="col-md-5 small text-body-secondary">Имя исходного файла</dt><dd class="col-md-7 text-break" id="version-file"></dd>
+                    <dt class="col-md-5 small text-body-secondary">Дата регистрации</dt><dd class="col-md-7 mb-0" id="version-date"></dd>
+                  </dl>
+                </div>
+              </section>
+            </div>
+            <div class="col-12 col-xl-5">
+              <section class="card shadow-sm">
+                <div class="card-header bg-body p-3"><h2 class="h6 mb-0">Связанные задачи</h2></div>
+                <div class="list-group list-group-flush rounded-bottom" id="document-tasks"></div>
+                <p class="card-body mb-0 text-body-secondary" id="no-linked-tasks" hidden>С этим документом пока не связаны задачи.</p>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="reference-section" data-screen="document-new" hidden>
+          <a class="d-inline-flex align-items-center gap-2 mb-3" href="#documents"><span data-vq-icon="back" aria-hidden="true"></span> Документы</a>
+          <h1 class="reference-title fw-semibold mb-4" tabindex="-1">Регистрация документа</h1>
+          <div class="row"><div class="col-xl-8">
+            <form class="card card-body shadow-sm p-3 p-lg-4" id="new-document-form">
+              <div class="mb-3"><label class="form-label fw-semibold" for="new-document-title">Название</label><input class="form-control" id="new-document-title" name="title" maxlength="160" pattern=".*\S.*" required></div>
+              <div class="mb-3"><label class="form-label fw-semibold" for="new-document-type">Тип документа</label><select class="form-select" id="new-document-type" name="type"><option>Служебная записка</option><option>Акт</option><option>Рабочий документ</option></select></div>
+              <div class="mb-4"><label class="form-label fw-semibold" for="new-document-file">Файл</label><input class="form-control" type="file" id="new-document-file" name="file" required aria-describedby="file-demo-hint"><div class="form-text" id="file-demo-hint">Референс показывает имя выбранного файла. Содержимое не загружается и не сохраняется.</div></div>
+              <div><button class="btn btn-primary reference-action" type="submit">Зарегистрировать документ</button> <a class="btn btn-outline-secondary reference-action" id="cancel-document" href="#documents">Отмена</a></div>
+            </form>
+          </div></div>
+        </section>
+
+        <section class="reference-section" data-screen="states" hidden>
+          <h1 class="reference-title fw-semibold mb-4" tabindex="-1">Состояния интерфейса</h1>
+          <div class="row row-cols-1 row-cols-md-2 g-3">
+            <div class="col"><section class="card shadow-sm h-100"><div class="card-body">
+              <h2 class="h6">Пустая выдача</h2>
+              <p class="mb-3 text-body-secondary">По выбранным условиям задач нет.</p>
+              <a href="#tasks?state=cancelled">Проверить фильтр</a>
+            </div></section></div>
+            <div class="col"><section class="card shadow-sm h-100"><div class="card-body">
+              <h2 class="h6">Загрузка</h2>
+              <div role="status" class="d-flex align-items-center gap-2"><span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span> Загружаем карточку…</div>
+            </div></section></div>
+            <div class="col"><section class="card shadow-sm h-100"><div class="card-body">
+              <h2 class="h6">Доступ закрыт</h2>
+              <p class="alert alert-warning mb-3">У вас нет доступа к этому документу.</p>
+              <a href="#documents">Вернуться к документам</a>
+            </div></section></div>
+            <div class="col"><section class="card shadow-sm h-100"><div class="card-body">
+              <h2 class="h6">Ошибка сохранения</h2>
+              <p class="alert alert-danger mb-3">Хранилище недоступно. Проверьте соединение и повторите сохранение.</p>
+              <a href="#document-new">Открыть форму документа</a>
+            </div></section></div>
+          </div>
+        </section>
+
+        <section class="reference-section" data-screen="missing" hidden>
+          <h1 class="reference-title fw-semibold mb-3" tabindex="-1">Запись недоступна</h1>
+          <a href="#workspace">Вернуться в рабочее пространство</a>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <template id="task-row-template">
+    <tr>
+      <th scope="row"><small data-number class="d-block text-body-secondary fw-normal"></small><a class="text-break"></a></th>
+      <td><span class="badge rounded-pill"></span></td><td data-person></td><td data-due class="text-nowrap"></td>
+    </tr>
+  </template>
+  <template id="document-row-template">
+    <tr>
+      <th scope="row"><small data-number class="d-block text-body-secondary fw-normal"></small><a class="text-break"></a></th>
+      <td data-type></td><td data-version></td><td data-date class="text-nowrap"></td>
+    </tr>
+  </template>
+  <template id="metric-template">
+    <div class="col"><a class="card h-100 text-decoration-none text-body shadow-sm"><div class="card-body">
+      <div class="text-body-secondary small" data-label></div><div class="reference-metric fs-2 fw-semibold" data-value></div>
+    </div></a></div>
+  </template>
+</body>
+</html>

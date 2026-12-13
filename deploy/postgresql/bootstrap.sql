@@ -34,4 +34,8 @@ COMMIT;
 \endif
 
 CREATE DATABASE :"database" OWNER :"migrator_role" TEMPLATE template0 ENCODING 'UTF8';
-\ir access.sql
+\if :{?defer_access}
+  -- ACL и права по умолчанию будут применены после восстановления архивных объектов.
+\else
+  \ir access.sql
+\endif

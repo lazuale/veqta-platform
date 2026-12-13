@@ -1,4 +1,5 @@
 """Проверяем права, обновление и восстановление в одноразовых кластерах."""
+
 import os
 import subprocess
 import sys
@@ -12,9 +13,13 @@ def connect(contour, *, migration=False, database_contour=None, port=None):
     role = f"svc_platform_{contour}" + ("_migrator" if migration else "")
     credential = "RESTORED" if port else contour.upper()
     return psycopg.connect(
-        host="127.0.0.1", port=port or os.environ["DB_PORT"], sslmode="disable",
-        dbname=f"veqta_{database_contour or contour}", user=role,
-        password=os.environ[f"VEQTA_TEST_{credential}_{kind.upper()}"], connect_timeout=5,
+        host="127.0.0.1",
+        port=port or os.environ["DB_PORT"],
+        sslmode="disable",
+        dbname=f"veqta_{database_contour or contour}",
+        user=role,
+        password=os.environ[f"VEQTA_TEST_{credential}_{kind.upper()}"],
+        connect_timeout=5,
         autocommit=True,
     )
 
@@ -36,7 +41,9 @@ def check_isolation():
                 CREATE FUNCTION public.veqta_acl_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1'
             """)
             try:
-                assert runtime.execute("INSERT INTO public.veqta_acl_probe (n) VALUES (7) RETURNING id").fetchone() == (1,)
+                assert runtime.execute(
+                    "INSERT INTO public.veqta_acl_probe (n) VALUES (7) RETURNING id"
+                ).fetchone() == (1,)
                 assert runtime.execute("SELECT n FROM public.veqta_acl_probe").fetchone() == (7,)
                 assert runtime.execute("UPDATE public.veqta_acl_probe SET n=8").rowcount == 1
                 assert runtime.execute("DELETE FROM public.veqta_acl_probe").rowcount == 1
@@ -51,7 +58,9 @@ def check_isolation():
                         continue
                     raise AssertionError(f"Превышены права по умолчанию: {statement}")
             finally:
-                owner.execute("DROP TABLE public.veqta_acl_probe; DROP FUNCTION public.veqta_acl_probe()")
+                owner.execute(
+                    "DROP TABLE public.veqta_acl_probe; DROP FUNCTION public.veqta_acl_probe()"
+                )
     print("DEV/PROD: изоляция CONNECT обеих ролей и фактические права новых объектов подтверждены")
 
 
@@ -127,21 +136,46 @@ def inventory(conn):
             state["workwear_request_without_historical_date"] = conn.execute(
                 legacy_columns.format(sql.Identifier(name))
             ).fetchall()
+        if name == "workwear_employee":
+            search_columns = sql.SQL("""
+                SELECT count(*), md5(string_agg(value, ',' ORDER BY value))
+                FROM (
+                    SELECT (
+                        to_jsonb(row) - 'normalized_full_name' - 'normalized_personnel_number'
+                    )::text AS value
+                    FROM public.{} AS row
+                ) AS table_rows
+            """)
+            state["workwear_employee_without_search_columns"] = conn.execute(
+                search_columns.format(sql.Identifier(name))
+            ).fetchall()
     return state
 
 
 def migrator(contour, *arguments, **changes):
-    environment = os.environ | dict(
-        DB_USER=f"svc_platform_{contour}_migrator", DB_PASSWORD=os.environ[f"VEQTA_TEST_{contour.upper()}_MIGRATOR"],
-        DJANGO_SETTINGS_MODULE="config.migration",
-    ) | changes
+    environment = (
+        os.environ
+        | dict(
+            DB_USER=f"svc_platform_{contour}_migrator",
+            DB_PASSWORD=os.environ[f"VEQTA_TEST_{contour.upper()}_MIGRATOR"],
+            DJANGO_SETTINGS_MODULE="config.migration",
+        )
+        | changes
+    )
     return subprocess.run(
-        [sys.executable, *arguments], env=environment, capture_output=True, text=True, check=False, timeout=45,
+        [sys.executable, *arguments],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
     )
 
 
 def workwear_migrations(conn):
-    return conn.execute("SELECT name FROM public.django_migrations WHERE app = 'workwear' ORDER BY name").fetchall()
+    return conn.execute(
+        "SELECT name FROM public.django_migrations WHERE app = 'workwear' ORDER BY name"
+    ).fetchall()
 
 
 def object_ids(conn):
@@ -174,8 +208,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     """Проверяем только ожидаемые изменения новых миграций и сохранность остального."""
     previous_ids, current_ids = set(before_ids), set(after_ids)
     removed_ids, added_ids = previous_ids - current_ids, current_ids - previous_ids
-    assert len(removed_ids) == 2, "Миграция пересоздала неожиданные объекты PostgreSQL"
-    assert len(added_ids) == 5, "Миграция добавила неожиданные объекты PostgreSQL"
+    assert len(removed_ids) == 3, "Миграция пересоздала неожиданные объекты PostgreSQL"
+    # Миграции до 0007 добавляют пять объектов; 0008 заменяет B-tree и добавляет два GIN.
+    assert len(added_ids) == 8, "Миграция добавила неожиданные объекты PostgreSQL"
 
     for label in ("база", "схема"):
         assert after[label] == before[label], f"Неожиданно изменились: {label}"
@@ -195,7 +230,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
         assert current[:6] == previous[:6], f"Изменились свойства ограничения {key}"
         assert "historical" in current[6], f"Ограничение {key} не учитывает историческое состояние"
         if key[1] == "ww_req_completion_ck":
-            assert "historical_date" in current[6], "Ограничение состояния не проверяет исходную дату"
+            assert "historical_date" in current[6], (
+                "Ограничение состояния не проверяет исходную дату"
+            )
     if contour == "dev":
         # В DEV миграция 0002 впервые закрепляет права по умолчанию.
         assert after["права по умолчанию"] != before["права по умолчанию"]
@@ -213,12 +250,28 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
 
     previous_relations = {row[0]: row for row in before["таблицы, последовательности, индексы"]}
     current_relations = {row[0]: row for row in after["таблицы, последовательности, индексы"]}
-    assert previous_relations.keys() == current_relations.keys(), "Изменился состав таблиц, последовательностей или индексов"
-    acl_relations = {"django_migrations", "django_migrations_id_seq", "workwear_employeeimport", "workwear_employee"}
+    added_relations = current_relations.keys() - previous_relations.keys()
+    removed_relations = previous_relations.keys() - current_relations.keys()
+    assert added_relations == {
+        "ww_emp_name_trgm_idx",
+        "ww_emp_number_trgm_idx",
+        "ww_emp_number_exact_idx",
+    }, f"Неожиданно изменился состав индексов: {added_relations}"
+    assert removed_relations == {"ww_emp_org_number_idx"}, (
+        f"Неожиданно удалены индексы: {removed_relations}"
+    )
+    acl_relations = {
+        "django_migrations",
+        "django_migrations_id_seq",
+        "workwear_employeeimport",
+        "workwear_employee",
+    }
     if contour == "dev":
         # Миграция 0002 также ограничивает журнал событий и права последовательностей.
         acl_relations.add("workwear_workwearevent")
     for name, previous in previous_relations.items():
+        if name in removed_relations:
+            continue
         current = current_relations[name]
         if name in acl_relations or (contour == "dev" and previous[1] == "S"):
             assert previous[:3] == current[:3] and previous[4:] == current[4:], (
@@ -229,13 +282,23 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
 
         if previous[1] == "r" and name != "django_migrations":
             if name == "workwear_request":
-                assert after["workwear_request_without_historical_date"] == before[
-                    "workwear_request_without_historical_date"
-                ], "Миграция изменила существующие данные заявок"
+                assert (
+                    after["workwear_request_without_historical_date"]
+                    == before["workwear_request_without_historical_date"]
+                ), "Миграция изменила существующие данные заявок"
             else:
-                assert after[name] == before[name], f"Миграция изменила данные public.{name}"
+                data_key = (
+                    "workwear_employee_without_search_columns"
+                    if name == "workwear_employee"
+                    else name
+                )
+                assert after[data_key] == before[data_key], (
+                    f"Миграция изменила исходные данные public.{name}"
+                )
         elif previous[1] == "S" and name != "django_migrations_id_seq":
-            assert after[name] == before[name], f"Миграция изменила состояние последовательности public.{name}"
+            assert after[name] == before[name], (
+                f"Миграция изменила состояние последовательности public.{name}"
+            )
 
     previous_functions = {row[0]: row[1:] for row in before["функции"]}
     current_functions = {row[0]: row[1:] for row in after["функции"]}
@@ -250,11 +313,15 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
             assert current[2] != previous[2], f"Сообщения функции public.{name} не переведены"
         else:
             assert current[2] == previous[2], f"Неожиданно изменилась функция public.{name}"
-    assert "История принятых выгрузок неизменяема" in current_functions["ww_reject_import_change"][2]
+    assert (
+        "История принятых выгрузок неизменяема" in current_functions["ww_reject_import_change"][2]
+    )
 
     previous_triggers = set(before["триггеры"])
     current_triggers = set(after["триггеры"])
-    assert previous_triggers <= current_triggers, "Миграция изменила или удалила существующий триггер"
+    assert previous_triggers <= current_triggers, (
+        "Миграция изменила или удалила существующий триггер"
+    )
     added_triggers = {(row[0], row[1]) for row in current_triggers - previous_triggers}
     assert added_triggers == {
         ("workwear_employeeimport", "ww_import_no_update_delete"),
@@ -274,9 +341,13 @@ def check_column_drift(owner):
         ALTER TABLE public.workwear_workwearevent DISABLE TRIGGER ww_event_no_truncate;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO svc_platform_prod;
     """)
-    with psycopg.connect(dbname="postgres", user="postgres", connect_timeout=5, autocommit=True) as administrator:
+    with psycopg.connect(
+        dbname="postgres", user="postgres", connect_timeout=5, autocommit=True
+    ) as administrator:
         administrator.execute("GRANT svc_platform_dev TO svc_platform_prod WITH INHERIT TRUE")
-        administrator.execute("ALTER ROLE svc_platform_prod IN DATABASE veqta_prod SET session_replication_role = replica")
+        administrator.execute(
+            "ALTER ROLE svc_platform_prod IN DATABASE veqta_prod SET session_replication_role = replica"
+        )
         try:
             before = inventory(owner)
             audit = migrator("prod", "-m", "scripts.database_access")
@@ -298,12 +369,16 @@ def check_column_drift(owner):
             assert before == inventory(owner)
         finally:
             administrator.execute("REVOKE svc_platform_dev FROM svc_platform_prod")
-            administrator.execute("ALTER ROLE svc_platform_prod IN DATABASE veqta_prod RESET session_replication_role")
+            administrator.execute(
+                "ALTER ROLE svc_platform_prod IN DATABASE veqta_prod RESET session_replication_role"
+            )
     owner.execute("""
         ALTER TABLE public.workwear_workwearevent ENABLE TRIGGER ww_event_no_truncate;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON SEQUENCES FROM svc_platform_prod;
     """)
-    print("Проверка только для чтения выявляет изменения ACL столбцов, прав по умолчанию, членства, изоляции и триггеров")
+    print(
+        "Проверка только для чтения выявляет изменения ACL столбцов, прав по умолчанию, членства, изоляции и триггеров"
+    )
 
 
 def check_foreign_key_drift():
@@ -337,33 +412,40 @@ def check_foreign_key_drift():
     print("Проверка схемы выявляет отсутствующий и непроверенный составные FK Workwear")
 
 
-
 def check_employee_delete_drift(contour, owner):
     """Проверяем, что аудит замечает повторную выдачу DELETE кадровому справочнику."""
     runtime_role = f"svc_platform_{contour}"
-    owner.execute(sql.SQL(
-        "GRANT DELETE ON TABLE public.workwear_employee TO {}"
-    ).format(sql.Identifier(runtime_role)))
+    owner.execute(
+        sql.SQL("GRANT DELETE ON TABLE public.workwear_employee TO {}").format(
+            sql.Identifier(runtime_role)
+        )
+    )
     try:
         audit = migrator(contour, "-m", "scripts.database_access")
         assert audit.returncode != 0, audit.stdout
         assert "неверные ACL: public.workwear_employee" in audit.stderr, audit.stderr
     finally:
-        owner.execute(sql.SQL(
-            "REVOKE DELETE ON TABLE public.workwear_employee FROM {}"
-        ).format(sql.Identifier(runtime_role)))
+        owner.execute(
+            sql.SQL("REVOKE DELETE ON TABLE public.workwear_employee FROM {}").format(
+                sql.Identifier(runtime_role)
+            )
+        )
     audit = migrator(contour, "-m", "scripts.database_access")
     assert audit.returncode == 0, audit.stdout + audit.stderr
 
 
 def check_workwear_catalog_drift(contour, owner):
     """Проверяем отсутствующие и посторонние ограничения, индексы и объекты."""
+
     def check_missing_constraint(table, name, messages):
-        definition, = owner.execute("""
+        (definition,) = owner.execute(
+            """
             SELECT pg_get_constraintdef(oid)
             FROM pg_constraint
             WHERE conrelid = %s::regclass AND conname = %s
-        """, [f"public.{table}", name]).fetchone()
+        """,
+            [f"public.{table}", name],
+        ).fetchone()
         relation = sql.Identifier("public", table)
         constraint = sql.Identifier(name)
         owner.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(relation, constraint))
@@ -373,27 +455,39 @@ def check_workwear_catalog_drift(contour, owner):
             for message in messages:
                 assert message in audit.stderr, audit.stderr
         finally:
-            owner.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
-                relation, constraint, sql.SQL(definition),
-            ))
+            owner.execute(
+                sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
+                    relation,
+                    constraint,
+                    sql.SQL(definition),
+                )
+            )
 
-    check_missing_constraint("workwear_employee", "ww_employee_required_ck", (
-        "нет обязательного ограничения CHECK: public.workwear_employee.ww_employee_required_ck",
-    ))
-    check_missing_constraint("workwear_requestemployee", "ww_member_request_emp_uniq", (
-        "нет обязательного ограничения: public.workwear_requestemployee.ww_member_request_emp_uniq",
-        "нет уникального индекса: public.workwear_requestemployee(request_id, employee_id)",
-    ))
-    fk_name, = owner.execute("""
+    check_missing_constraint(
+        "workwear_employee",
+        "ww_employee_required_ck",
+        ("нет обязательного ограничения CHECK: public.workwear_employee.ww_employee_required_ck",),
+    )
+    check_missing_constraint(
+        "workwear_requestemployee",
+        "ww_member_request_emp_uniq",
+        (
+            "нет обязательного ограничения: public.workwear_requestemployee.ww_member_request_emp_uniq",
+            "нет уникального индекса: public.workwear_requestemployee(request_id, employee_id)",
+        ),
+    )
+    (fk_name,) = owner.execute("""
         SELECT conname
         FROM pg_constraint
         WHERE conrelid = 'public.workwear_employee'::regclass
           AND contype = 'f'
           AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (organization_id)%'
     """).fetchone()
-    check_missing_constraint("workwear_employee", fk_name, (
-        "нет обязательного внешнего ключа: public.workwear_employee(organization_id)",
-    ))
+    check_missing_constraint(
+        "workwear_employee",
+        fk_name,
+        ("нет обязательного внешнего ключа: public.workwear_employee(organization_id)",),
+    )
 
     owner.execute("""
         ALTER TABLE public.workwear_employee
@@ -444,12 +538,18 @@ def check_upgrade(contour):
 
         with owner.transaction():
             owner.execute("LOCK TABLE public.django_migrations IN SHARE MODE")
-            failed = migrator(contour, "manage.py", "migrate", "--noinput", PGOPTIONS="-c lock_timeout=2000")
+            failed = migrator(
+                contour, "manage.py", "migrate", "--noinput", PGOPTIONS="-c lock_timeout=2000"
+            )
             assert failed.returncode != 0 and "lock timeout" in failed.stderr, failed.stderr
             assert workwear_migrations(owner) == initial_history
             assert before == inventory(owner)
 
-        for arguments in (("manage.py", "migrate", "--noinput"), (*audit_args, "--protect-migrations"), audit_args):
+        for arguments in (
+            ("manage.py", "migrate", "--noinput"),
+            (*audit_args, "--protect-migrations"),
+            audit_args,
+        ):
             result = migrator(contour, *arguments)
             assert result.returncode == 0, result.stdout + result.stderr
         expected_history = [
@@ -460,6 +560,7 @@ def check_upgrade(contour):
             ("0005_russian_guard_messages",),
             ("0006_employee_delete_protection",),
             ("0007_historical_requests",),
+            ("0008_employee_search_trigram",),
         ]
         assert workwear_migrations(owner) == expected_history
         after = inventory(owner)
@@ -471,13 +572,20 @@ def check_upgrade(contour):
         check_workwear_catalog_drift(contour, owner)
         assert after == inventory(owner), "Проверка отклонений не восстановила исходную схему"
 
-        for arguments in (("manage.py", "migrate", "--noinput"), (*audit_args, "--protect-migrations"), audit_args):
+        for arguments in (
+            ("manage.py", "migrate", "--noinput"),
+            (*audit_args, "--protect-migrations"),
+            audit_args,
+        ):
             result = migrator(contour, *arguments)
             assert result.returncode == 0, result.stdout + result.stderr
         assert after == inventory(owner)
 
     with connect(contour) as runtime:
-        assert runtime.execute("SELECT count(*) FROM public.workwear_workwearevent").fetchone() == before["workwear_workwearevent"][0][:1]
+        assert (
+            runtime.execute("SELECT count(*) FROM public.workwear_workwearevent").fetchone()
+            == before["workwear_workwearevent"][0][:1]
+        )
         assert runtime.execute("""
             SELECT has_table_privilege(current_user, 'public.workwear_employee', 'SELECT'),
                    has_table_privilege(current_user, 'public.workwear_employee', 'INSERT'),
@@ -502,29 +610,61 @@ def check_upgrade(contour):
             except psycopg.errors.InsufficientPrivilege:
                 continue
             raise AssertionError(f"Прикладной роли разрешена операция: {statement}")
-    print(f"{contour.upper()}: обновление с {initial_history[-1][0]}, откат и повторный запуск подтверждены")
+    print(
+        f"{contour.upper()}: обновление с {initial_history[-1][0]}, откат и повторный запуск подтверждены"
+    )
 
 
 def check_recovery(restore_port):
-    with connect("prod", migration=True) as original, connect("prod", migration=True, port=restore_port) as restored:
+    with (
+        connect("prod", migration=True) as original,
+        connect("prod", migration=True, port=restore_port) as restored,
+    ):
         source_state = inventory(original)
         restored_state = inventory(restored)
-        changed = {label for label in source_state.keys() | restored_state.keys()
-                   if source_state.get(label) != restored_state.get(label)}
-        assert not changed, changed
+        changed = {
+            label
+            for label in source_state.keys() | restored_state.keys()
+            if source_state.get(label) != restored_state.get(label)
+        }
+        if changed:
+            label = "таблицы, последовательности, индексы"
+            source_relations = {row[0]: row for row in source_state.get(label, ())}
+            restored_relations = {row[0]: row for row in restored_state.get(label, ())}
+            relation_changes = {
+                name: {
+                    "source": source_relations.get(name),
+                    "restored": restored_relations.get(name),
+                }
+                for name in sorted(source_relations.keys() | restored_relations.keys())
+                if source_relations.get(name) != restored_relations.get(name)
+            }
+            raise AssertionError(
+                {
+                    "changed": sorted(changed),
+                    "relation_changes": relation_changes,
+                }
+            )
         assert source_state["workwear_request"][0][0] > 0
         assert source_state["workwear_workwearevent"][0][0] > 0
         assert restored.execute("""
             SELECT count(*) FROM pg_roles WHERE rolname LIKE 'veqta%%'
         """).fetchone() == (0,)
     with connect("prod", port=restore_port) as runtime:
-        assert runtime.execute("SELECT count(*) FROM public.workwear_request").fetchone() == source_state["workwear_request"][0][:1]
+        assert (
+            runtime.execute("SELECT count(*) FROM public.workwear_request").fetchone()
+            == source_state["workwear_request"][0][:1]
+        )
         assert runtime.autocommit
         for statement, message in (
-            ("SELECT id FROM public.django_migrations",
-             "После восстановления доступен журнал миграций"),
-            ("DELETE FROM public.workwear_employee WHERE false",
-             "Runtime может удалять сотрудников после восстановления"),
+            (
+                "SELECT id FROM public.django_migrations",
+                "После восстановления доступен журнал миграций",
+            ),
+            (
+                "DELETE FROM public.workwear_employee WHERE false",
+                "Runtime может удалять сотрудников после восстановления",
+            ),
         ):
             try:
                 runtime.execute(statement)
@@ -535,7 +675,9 @@ def check_recovery(restore_port):
             "SELECT count(*) FROM public.workwear_employee"
         ).fetchone()[0]
         assert restored_employee_count == source_state["workwear_employee"][0][0]
-    print("pg_restore: данные, владельцы, индексы, ограничения, триггеры, ACL и права по умолчанию совпадают")
+    print(
+        "pg_restore: данные, владельцы, индексы, ограничения, триггеры, ACL и права по умолчанию совпадают"
+    )
 
     smoke = """
 from django.contrib.auth import get_user_model
@@ -550,18 +692,34 @@ assert Request.objects.filter(status="closed").exists()
 assert WorkwearEvent.objects.exists()
 """
     names = (
-        "PATH", "HOME", "LANG", "LD_LIBRARY_PATH", "PYTHONPATH",
-        "VEQTA_ENV", "DB_NAME", "DB_HOST", "DB_SSLMODE", "DJANGO_SECRET_KEY",
-        "DJANGO_ALLOWED_HOSTS", "DJANGO_DEBUG", "DJANGO_TRUST_PROXY", "DJANGO_SECURE_COOKIES",
+        "PATH",
+        "HOME",
+        "LANG",
+        "LD_LIBRARY_PATH",
+        "PYTHONPATH",
+        "VEQTA_ENV",
+        "DB_NAME",
+        "DB_HOST",
+        "DB_SSLMODE",
+        "DJANGO_SECRET_KEY",
+        "DJANGO_ALLOWED_HOSTS",
+        "DJANGO_DEBUG",
+        "DJANGO_TRUST_PROXY",
+        "DJANGO_SECURE_COOKIES",
         "DJANGO_CSRF_TRUSTED_ORIGINS",
     )
     environment = {name: os.environ[name] for name in names if name in os.environ}
     environment.update(
-        DB_PORT=restore_port, DB_USER="svc_platform_prod",
-        DB_PASSWORD=os.environ["VEQTA_TEST_RESTORED_RUNTIME"], DJANGO_SETTINGS_MODULE="config.settings",
+        DB_PORT=restore_port,
+        DB_USER="svc_platform_prod",
+        DB_PASSWORD=os.environ["VEQTA_TEST_RESTORED_RUNTIME"],
+        DJANGO_SETTINGS_MODULE="config.settings",
     )
     subprocess.run(
-        [sys.executable, "manage.py", "shell", "-c", smoke], env=environment, check=True, timeout=30,
+        [sys.executable, "manage.py", "shell", "-c", smoke],
+        env=environment,
+        check=True,
+        timeout=30,
     )
     print("Восстановленная PROD: Admin, Workwear и история доступны под Runtime")
 

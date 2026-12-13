@@ -1,13 +1,10 @@
 """Поиск сотрудников по ФИО и табельному номеру без изменения данных."""
+
 import re
 
-from django.db.models import CharField, F, Func, Q, Value
+from django.db.models import F, Q
 
 from .models import Employee
-
-
-_SEARCH_TRANSLATION_FROM = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯABCDEFGHIJKLMNOPQRSTUVWXYZё–—"
-_SEARCH_TRANSLATION_TO = "абвгдеежзийклмнопрстуфхцчшщъыьэюяabcdefghijklmnopqrstuvwxyzе--"
 
 
 def employee_data(employee, latest_id=None):
@@ -25,8 +22,13 @@ def employee_data(employee, latest_id=None):
 
 def normalize_name(value):
     """Для поиска приравниваем «ё» к «е» и тире к дефису."""
-    return (re.sub(r"\s+", " ", str(value).strip()).casefold()
-            .replace("ё", "е").replace("–", "-").replace("—", "-"))
+    return (
+        re.sub(r"\s+", " ", str(value).strip())
+        .casefold()
+        .replace("ё", "е")
+        .replace("–", "-")
+        .replace("—", "-")
+    )
 
 
 def normalize_number(value):
@@ -34,14 +36,31 @@ def normalize_number(value):
     return re.sub(r"^([А-ЯA-Z]{2})00(?=\d)", r"\1", code)
 
 
+def number_search_terms(value):
+    """Варианты для поиска по той же нормализации, что и массовый подбор."""
+    raw = str(value).strip().upper()
+    terms = {raw}
+    if not re.search(r"\d", raw):
+        return terms
+    normalized = normalize_number(value)
+    if normalized:
+        terms.add(normalized)
+        match = re.fullmatch(r"([А-ЯA-Z]{2})(\d+)", normalized)
+        if match:
+            terms.add(f"{match.group(1)}00{match.group(2)}")
+    return terms
+
+
 def _lookup(line):
     """Разбираем полное ФИО, фамилию с инициалами или табельный номер."""
     text = str(line).strip()
     number = normalize_number(text)
     digits = re.sub(r"\D", "", number)
+    separated_number = re.fullmatch(r"(?:[A-ZА-Я]{2}\d+|\d{2}[A-ZА-Я]{2}\d+)", number)
     is_number = bool(digits) and (
         not re.search(r"\s", text)
         or not re.search(r"[A-Za-zА-Яа-яЁё]", text)
+        or separated_number is not None
     )
     if is_number:
         return {
@@ -75,51 +94,37 @@ def _candidate_condition(lookups):
     condition = None
     for item in lookups:
         if item["is_number"]:
-            term = (
-                Q(personnel_number__iexact=item["text"])
-                | Q(personnel_number__iexact=item["number"])
-            )
             digits = item["digits"]
             has_prefix = bool(re.search(r"[A-ZА-Я]", item["number"]))
             if len(digits) >= 4 or has_prefix:
-                term |= Q(personnel_number__icontains=digits)
-            if (
-                item["number"].isascii()
-                and item["number"].isdecimal()
-                and len(item["number"]) == 4
-            ):
-                term |= Q(personnel_number__endswith=item["number"])
+                term = Q(normalized_personnel_number__contains=digits)
+            else:
+                term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
+                    normalized_personnel_number__exact=item["number"]
+                )
         else:
-            term = (
-                Q(personnel_number__iexact=item["text"])
-                | Q(personnel_number__iexact=item["number"])
+            term = Q(normalized_personnel_number__exact=item["text"].upper()) | Q(
+                normalized_personnel_number__exact=item["number"]
             )
             surname = item["surname"]
             if len(surname) >= 2:
-                term |= Q(_normalized_full_name__contains=surname)
+                term |= Q(normalized_full_name__contains=surname)
         condition = term if condition is None else condition | term
     return condition if condition is not None else Q(pk__in=[])
 
 
 def _candidate_rows(
-    lookups, *, organization_id=None, latest_id=None,
-    exclude_latest_id=None, exclude_organization_id=None,
+    lookups,
+    *,
+    organization_id=None,
+    latest_id=None,
+    exclude_latest_id=None,
+    exclude_organization_id=None,
 ):
     """Читаем только найденных SQL-кандидатов, без перебора кадрового справочника."""
     if not lookups:
         return []
-    queryset = Employee.objects.order_by()
-    if any(not item["is_number"] for item in lookups):
-        queryset = queryset.annotate(
-            _normalized_full_name=Func(
-                F("full_name"),
-                Value(_SEARCH_TRANSLATION_FROM),
-                Value(_SEARCH_TRANSLATION_TO),
-                function="translate",
-                output_field=CharField(),
-            )
-        )
-    queryset = queryset.filter(_candidate_condition(lookups))
+    queryset = Employee.objects.order_by().filter(_candidate_condition(lookups))
     if organization_id is not None:
         queryset = queryset.filter(organization_id=organization_id)
     if exclude_organization_id is not None:
@@ -128,33 +133,33 @@ def _candidate_rows(
         queryset = queryset.filter(last_seen_import_id=latest_id)
     if exclude_latest_id is not None:
         queryset = queryset.exclude(last_seen_import_id=exclude_latest_id)
-    return list(queryset.values(
-        "id", "full_name", "personnel_number", "organization_id",
-        "last_seen_import_id", "position_name", "department_name",
-        organization_name=F("organization__name"),
-    ).iterator(chunk_size=2000))
+    return list(
+        queryset.values(
+            "id",
+            "full_name",
+            "personnel_number",
+            "organization_id",
+            "last_seen_import_id",
+            "position_name",
+            "department_name",
+            organization_name=F("organization__name"),
+        ).iterator(chunk_size=2000)
+    )
 
 
 def _matching_candidates(rows, item):
     if item["is_number"]:
         number = item["number"]
-        exact = [
-            row for row in rows
-            if normalize_number(row["personnel_number"]) == number
-        ]
+        exact = [row for row in rows if normalize_number(row["personnel_number"]) == number]
         if exact:
             return exact
         if number.isascii() and number.isdecimal() and len(number) == 4:
             return [
-                row for row in rows
-                if normalize_number(row["personnel_number"]).endswith(number)
+                row for row in rows if normalize_number(row["personnel_number"]).endswith(number)
             ]
         return []
 
-    exact = [
-        row for row in rows
-        if normalize_name(row["full_name"]) == item["name"]
-    ]
+    exact = [row for row in rows if normalize_name(row["full_name"]) == item["name"]]
     if exact:
         return exact
 
@@ -169,16 +174,12 @@ def _matching_candidates(rows, item):
         if len(parts) < len(item["name_parts"]) + 1:
             continue
         if all(
-            parts[index + 1].startswith(value)
-            for index, value in enumerate(item["name_parts"])
+            parts[index + 1].startswith(value) for index, value in enumerate(item["name_parts"])
         ):
             matches.append(row)
     if matches:
         return matches
-    return [
-        row for row in rows
-        if normalize_number(row["personnel_number"]) == item["number"]
-    ]
+    return [row for row in rows if normalize_number(row["personnel_number"]) == item["number"]]
 
 
 def resolve_many(*, lines, organization_id, latest, already):
@@ -196,12 +197,11 @@ def resolve_many(*, lines, organization_id, latest, already):
 
     lookups = [_lookup(line) for line in lines]
     current_rows = _candidate_rows(
-        lookups, organization_id=organization_id, latest_id=latest.pk,
+        lookups,
+        organization_id=organization_id,
+        latest_id=latest.pk,
     )
-    current_matches = [
-        _matching_candidates(current_rows, item)
-        for item in lookups
-    ]
+    current_matches = [_matching_candidates(current_rows, item) for item in lookups]
 
     states = [None] * len(lookups)
     used_ids = set()
@@ -214,8 +214,10 @@ def resolve_many(*, lines, organization_id, latest, already):
         elif len(candidates) == 1:
             employee_id = candidates[0]["id"]
             states[index] = (
-                "included" if employee_id in already
-                else "duplicate" if employee_id in used_ids
+                "included"
+                if employee_id in already
+                else "duplicate"
+                if employee_id in used_ids
                 else "matched"
             )
             used_ids.add(employee_id)
@@ -235,10 +237,7 @@ def resolve_many(*, lines, organization_id, latest, already):
             for index in unresolved_indices
         }
 
-    foreign_indices = [
-        index for index in unresolved_indices
-        if not previous_matches.get(index)
-    ]
+    foreign_indices = [index for index in unresolved_indices if not previous_matches.get(index)]
     foreign_matches = {}
     if foreign_indices:
         foreign_lookups = [lookups[index] for index in foreign_indices]
@@ -247,8 +246,7 @@ def resolve_many(*, lines, organization_id, latest, already):
             exclude_organization_id=organization_id,
         )
         foreign_matches = {
-            index: _matching_candidates(foreign_rows, lookups[index])
-            for index in foreign_indices
+            index: _matching_candidates(foreign_rows, lookups[index]) for index in foreign_indices
         }
 
     for index in unresolved_indices:
@@ -261,12 +259,16 @@ def resolve_many(*, lines, organization_id, latest, already):
 
     candidate_order = {}
     if ambiguous_ids:
-        ordered_ids = Employee.objects.filter(pk__in=ambiguous_ids).order_by(
-            "full_name", "pk",
-        ).values_list("pk", flat=True)
+        ordered_ids = (
+            Employee.objects.filter(pk__in=ambiguous_ids)
+            .order_by(
+                "full_name",
+                "pk",
+            )
+            .values_list("pk", flat=True)
+        )
         candidate_order = {
-            employee_id: position
-            for position, employee_id in enumerate(ordered_ids)
+            employee_id: position for position, employee_id in enumerate(ordered_ids)
         }
 
     results = []
@@ -279,10 +281,12 @@ def resolve_many(*, lines, organization_id, latest, already):
             del data["last_seen_import_id"]
             data["is_current"] = True
             selected.append(data)
-        results.append({
-            "input": item["text"],
-            "status": state,
-            "candidates": selected,
-            "candidate_count": len(candidates),
-        })
+        results.append(
+            {
+                "input": item["text"],
+                "status": state,
+                "candidates": selected,
+                "candidate_count": len(candidates),
+            }
+        )
     return results

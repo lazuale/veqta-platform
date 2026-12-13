@@ -1,42 +1,61 @@
 """Проверяем формат справочников и атомарность импорта."""
+
 import csv
-from dataclasses import replace
 import json
-from io import StringIO
-from datetime import timedelta
-from pathlib import Path
 import tarfile
 import tempfile
+from dataclasses import replace
+from datetime import timedelta
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
+
 from django.core.exceptions import ValidationError
-from django.db import connection
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from workwear.importers.directories_1c import parse, ImportRejected
+
 from workwear.importers.acceptance import accept, review
+from workwear.importers.directories_1c import ImportRejected, parse
 from workwear.models import Employee, EmployeeImport, Organization
+
 from .factories import (
-    can_acquire_roster_lock, install_test_trigger, make_employees, make_import,
+    can_acquire_roster_lock,
+    install_test_trigger,
+    make_employees,
+    make_import,
 )
 
 
-def make_sources(directory, *, people=None,
-                 organization_id="00000000-0000-0000-0000-000000000123",
-                 organization_name="Тестовая организация источника"):
+def make_sources(
+    directory,
+    *,
+    people=None,
+    organization_id="00000000-0000-0000-0000-000000000123",
+    organization_name="Тестовая организация источника",
+):
     position, unit, organization = str(uuid4()), str(uuid4()), organization_id
     people = people or [(str(uuid4()), "TEST-00001", "Тестовый сотрудник 00001")]
     records = {
         "Positions.csv": [["extId", "name"], [position, "Тестовая должность"]],
-        "Units.csv": [["extId", "name", "orgExtId", "orgName"], [unit, "Тестовое подразделение", organization, organization_name]],
-        "Employees.csv": [["extId", "tabNumber", "name", "positionExtId", "unitExtId", "orgExtId", "orgName"]]+
-            [[uid, number, name, position, unit, organization, organization_name] for uid, number, name in people],
+        "Units.csv": [
+            ["extId", "name", "orgExtId", "orgName"],
+            [unit, "Тестовое подразделение", organization, organization_name],
+        ],
+        "Employees.csv": [
+            ["extId", "tabNumber", "name", "positionExtId", "unitExtId", "orgExtId", "orgName"]
+        ]
+        + [
+            [uid, number, name, position, unit, organization, organization_name]
+            for uid, number, name in people
+        ],
     }
     for name, rows in records.items():
-        with (Path(directory)/name).open("w", encoding="utf-8", newline="") as stream:
+        with (Path(directory) / name).open("w", encoding="utf-8", newline="") as stream:
             csv.writer(stream, delimiter=";").writerows(rows)
     return people
 
@@ -51,9 +70,13 @@ class ImportTests(TestCase):
 
     def publish(self, batch=None, **kwargs):
         batch = batch or parse(self.path)
-        return accept(batch, source_export_date=kwargs.pop("source_export_date", self.date),
-                      expected_employee_count=len(batch.people),
-                      expected_previous_import_id=kwargs.pop("previous", 0), **kwargs)
+        return accept(
+            batch,
+            source_export_date=kwargs.pop("source_export_date", self.date),
+            expected_employee_count=len(batch.people),
+            expected_previous_import_id=kwargs.pop("previous", 0),
+            **kwargs,
+        )
 
     def test_parse_and_accept(self):
         batch = parse(self.path)
@@ -78,7 +101,8 @@ class ImportTests(TestCase):
             result = self.publish(batch)
         self.assertEqual(result.created, 501)
         lock_queries = [
-            query["sql"] for query in captured
+            query["sql"]
+            for query in captured
             if 'FROM "workwear_employee"' in query["sql"] and "FOR UPDATE" in query["sql"]
         ]
         self.assertEqual(len(lock_queries), 2)
@@ -90,15 +114,15 @@ class ImportTests(TestCase):
         self.assertEqual(checked.missing_current_count, 1)
         self.assertEqual(checked.missing_current_guids, (people[-1][0],))
         employee_queries = [
-            query["sql"] for query in captured
-            if 'FROM "workwear_employee"' in query["sql"]
+            query["sql"] for query in captured if 'FROM "workwear_employee"' in query["sql"]
         ]
         self.assertEqual(len(employee_queries), 1)
         self.assertNotIn(" IN (", employee_queries[0])
 
     def test_repeat_import_updates_only_changed_fields(self):
-        people = [(str(uuid4()), f"TEST-{index:05d}", f"Тестовый сотрудник {index}")
-                  for index in range(3)]
+        people = [
+            (str(uuid4()), f"TEST-{index:05d}", f"Тестовый сотрудник {index}") for index in range(3)
+        ]
         make_sources(self.path, people=people)
         first = self.publish()
         original = dict(Employee.objects.values_list("employee_guid", "pk"))
@@ -110,17 +134,20 @@ class ImportTests(TestCase):
         self.assertEqual(dict(Employee.objects.values_list("employee_guid", "pk")), original)
         self.assertEqual(Employee.objects.filter(last_seen_import_id=result.import_id).count(), 3)
         self.assertTrue(Employee.objects.filter(full_name="Исправленное имя").exists())
-        updates = [query["sql"] for query in captured
-                   if query["sql"].startswith('UPDATE "workwear_employee"')]
+        updates = [
+            query["sql"]
+            for query in captured
+            if query["sql"].startswith('UPDATE "workwear_employee"')
+        ]
         self.assertEqual(len(updates), 2)
         self.assertEqual(sum('"full_name"' in query for query in updates), 1)
         self.assertTrue(all('"last_seen_import_id"' in query for query in updates))
 
     def test_tar_and_directory_have_same_hashes(self):
-        target = self.path/"source.tar.gz"
+        target = self.path / "source.tar.gz"
         with tarfile.open(target, "w:gz") as archive:
             for name in ("Employees.csv", "Positions.csv", "Units.csv"):
-                archive.add(self.path/name, arcname=name)
+                archive.add(self.path / name, arcname=name)
         self.assertEqual(parse(target), parse(self.path))
 
     @patch("workwear.importers.directories_1c.MAX_ROWS", 1)
@@ -138,14 +165,22 @@ class ImportTests(TestCase):
     def test_replay_with_changed_date_rejected(self):
         self.publish()
         with self.assertRaises(ValidationError):
-            self.publish(source_export_date=self.date+timedelta(days=1))
+            self.publish(source_export_date=self.date + timedelta(days=1))
 
     def test_cli_requires_strict_calendar_day(self):
         with patch("workwear.management.commands.workwear_import_1c.require_target"):
             for value in ("2026-11-18T00:00:00+03:00", "18.11.2026", "20261118", "2026-02-30"):
-                with self.subTest(value=value), self.assertRaisesRegex(CommandError, r"Дата выгрузки|Некорректная дата"):
-                    call_command("workwear_import_1c", str(self.path),
-                        environment="dev", database_name="veqta_dev", source_export_date=value)
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex(CommandError, r"Дата выгрузки|Некорректная дата"),
+                ):
+                    call_command(
+                        "workwear_import_1c",
+                        str(self.path),
+                        environment="dev",
+                        database_name="veqta_dev",
+                        source_export_date=value,
+                    )
         self.assertEqual(EmployeeImport.objects.count(), 0)
 
     def test_service_rejects_timestamp_instead_of_date(self):
@@ -155,8 +190,7 @@ class ImportTests(TestCase):
 
     def test_new_corrected_snapshot_in_same_day(self):
         first = self.publish()
-        make_sources(self.path, people=[(
-            self.people[0][0], "TEST-CHANGED", self.people[0][2])])
+        make_sources(self.path, people=[(self.people[0][0], "TEST-CHANGED", self.people[0][2])])
         result = self.publish(previous=first.import_id)
         self.assertEqual(result.updated, 1)
         self.assertFalse(result.already_accepted)
@@ -182,11 +216,9 @@ class ImportTests(TestCase):
 
     def test_older_calendar_day_rejected(self):
         first = self.publish()
-        make_sources(self.path, people=[(
-            self.people[0][0], "TEST-CHANGED", self.people[0][2])])
+        make_sources(self.path, people=[(self.people[0][0], "TEST-CHANGED", self.people[0][2])])
         with self.assertRaises(ValidationError):
-            self.publish(source_export_date=self.date-timedelta(days=1),
-                         previous=first.import_id)
+            self.publish(source_export_date=self.date - timedelta(days=1), previous=first.import_id)
 
     def test_publication_requires_count_and_previous(self):
         batch = parse(self.path)
@@ -196,8 +228,10 @@ class ImportTests(TestCase):
 
     def test_correction_keeps_guid_identity(self):
         first = self.publish()
-        make_sources(self.path, people=[(self.people[0][0], "TEST-UPDATED", "Тестовый сотрудник обновлён")])
-        self.publish(source_export_date=self.date+timedelta(days=1), previous=first.import_id)
+        make_sources(
+            self.path, people=[(self.people[0][0], "TEST-UPDATED", "Тестовый сотрудник обновлён")]
+        )
+        self.publish(source_export_date=self.date + timedelta(days=1), previous=first.import_id)
         self.assertEqual(Employee.objects.count(), 1)
         self.assertEqual(Employee.objects.get().personnel_number, "TEST-UPDATED")
 
@@ -206,27 +240,36 @@ class ImportTests(TestCase):
         make_sources(self.path)
         batch = parse(self.path)
         with self.assertRaises(ValidationError):
-            self.publish(batch, source_export_date=self.date+timedelta(days=1), previous=first.import_id)
+            self.publish(
+                batch, source_export_date=self.date + timedelta(days=1), previous=first.import_id
+            )
         checked = review(batch)
-        result = self.publish(batch, source_export_date=self.date+timedelta(days=1), previous=first.import_id,
-                              confirmed_missing_sha256=checked.missing_current_sha256)
+        result = self.publish(
+            batch,
+            source_export_date=self.date + timedelta(days=1),
+            previous=first.import_id,
+            confirmed_missing_sha256=checked.missing_current_sha256,
+        )
         self.assertEqual(result.historical_preserved, 1)
         self.assertEqual(Employee.objects.count(), 2)
 
     def test_invalid_uuid_and_orphan_rejected_before_writes(self):
-        path = self.path/"Employees.csv"
+        path = self.path / "Employees.csv"
         path.write_text(path.read_text().replace(self.people[0][0], "invalid-guid"))
         with self.assertRaisesRegex(ImportRejected, "неверный UUID"):
             parse(self.path)
         self.assertEqual(EmployeeImport.objects.count(), 0)
 
     def test_conflicting_duplicate_rejected(self):
-        make_sources(self.path, people=[self.people[0], (self.people[0][0], "TEST-CONFLICT", self.people[0][2])])
+        make_sources(
+            self.path,
+            people=[self.people[0], (self.people[0][0], "TEST-CONFLICT", self.people[0][2])],
+        )
         with self.assertRaises(ImportRejected):
             parse(self.path)
 
     def test_unsafe_archive_rejected(self):
-        target = self.path/"source.tar.gz"
+        target = self.path / "source.tar.gz"
         with tarfile.open(target, "w:gz") as archive:
             item = tarfile.TarInfo("Employees.csv")
             item.type = tarfile.SYMTYPE
@@ -253,12 +296,15 @@ class ImportTests(TestCase):
         path.write_bytes(path.read_bytes()[:30])
         with patch("workwear.management.commands.workwear_import_1c.require_target"):
             with self.assertRaisesRegex(CommandError, "Архив оборван"):
-                call_command("workwear_import_1c", str(path), environment="dev", database_name="veqta_dev")
+                call_command(
+                    "workwear_import_1c", str(path), environment="dev", database_name="veqta_dev"
+                )
         self.assertFalse(EmployeeImport.objects.exists())
 
     def test_command_dry_run_apply_and_input_guards(self):
-        options = dict(environment="dev", database_name="veqta_dev",
-                       source_export_date=self.date.isoformat())
+        options = dict(
+            environment="dev", database_name="veqta_dev", source_export_date=self.date.isoformat()
+        )
         archive = self.path / "sources.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             for name in ("Employees.csv", "Positions.csv", "Units.csv"):
@@ -276,9 +322,15 @@ class ImportTests(TestCase):
             with self.assertRaises(CommandError):
                 call_command("workwear_import_1c", str(self.path / "missing-source"), **options)
             output = StringIO()
-            call_command("workwear_import_1c", str(archive), apply=True,
-                         expected_employee_count=1, expected_previous_import_id=0,
-                         stdout=output, **options)
+            call_command(
+                "workwear_import_1c",
+                str(archive),
+                apply=True,
+                expected_employee_count=1,
+                expected_previous_import_id=0,
+                stdout=output,
+                **options,
+            )
             applied = json.loads(output.getvalue())
             self.assertEqual(applied["mode"], "APPLY")
             self.assertEqual(applied["acceptance"]["created"], 1)
@@ -298,8 +350,10 @@ class ImportTests(TestCase):
     def test_parser_rejects_bad_organization_and_duplicate_position(self):
         source = self.path / "Units.csv"
         original = source.read_text()
-        for changed in (original.replace("Тестовое подразделение", ""),
-                        original.replace("00000000-0000-0000-0000-000000000123", "bad id")):
+        for changed in (
+            original.replace("Тестовое подразделение", ""),
+            original.replace("00000000-0000-0000-0000-000000000123", "bad id"),
+        ):
             with self.subTest(changed=changed[:20]):
                 source.write_text(changed)
                 with self.assertRaises(ImportRejected):
@@ -307,7 +361,12 @@ class ImportTests(TestCase):
         source.write_text(original)
         positions = self.path / "Positions.csv"
         with positions.open("a", encoding="utf-8") as target:
-            target.write(positions.read_text().splitlines()[1].replace("Тестовая должность", "Другая должность") + "\n")
+            target.write(
+                positions.read_text()
+                .splitlines()[1]
+                .replace("Тестовая должность", "Другая должность")
+                + "\n"
+            )
         with self.assertRaisesRegex(ImportRejected, "разные названия должности"):
             parse(self.path)
 
@@ -316,10 +375,14 @@ class ImportTests(TestCase):
         with source.open(encoding="utf-8", newline="") as stream:
             original = list(csv.reader(stream, delimiter=";"))
         for field, value in (
-            ("name", ""), ("tabNumber", ""),
-            ("orgExtId", ""), ("orgName", ""),
-            ("positionExtId", str(uuid4())), ("unitExtId", str(uuid4())),
-            ("orgExtId", str(uuid4())), ("tabNumber", "N" * 65),
+            ("name", ""),
+            ("tabNumber", ""),
+            ("orgExtId", ""),
+            ("orgName", ""),
+            ("positionExtId", str(uuid4())),
+            ("unitExtId", str(uuid4())),
+            ("orgExtId", str(uuid4())),
+            ("tabNumber", "N" * 65),
         ):
             with self.subTest(field=field, value=value[:20]):
                 rows = [row.copy() for row in original]
@@ -347,16 +410,22 @@ class ImportTests(TestCase):
             csv.writer(stream, delimiter=";").writerows([rows[0], first, second])
         batch = parse(self.path)
         self.assertEqual(len(batch.people), 1)
-        for key in ("duplicate_position_rows", "duplicate_unit_rows",
-                    "duplicate_employee_rows", "partial_employee_merges"):
+        for key in (
+            "duplicate_position_rows",
+            "duplicate_unit_rows",
+            "duplicate_employee_rows",
+            "partial_employee_merges",
+        ):
             self.assertEqual(batch.anomalies[key], 1)
 
     def test_conflicting_organization_and_unit_name_rejected(self):
         source = self.path / "Units.csv"
         original = source.read_text(encoding="utf-8")
         with self.subTest("организация"):
-            source.write_text(original.replace("Тестовая организация источника",
-                                               "Несовпадающая организация"), encoding="utf-8")
+            source.write_text(
+                original.replace("Тестовая организация источника", "Несовпадающая организация"),
+                encoding="utf-8",
+            )
             with self.assertRaises(ImportRejected):
                 parse(self.path)
         source.write_text(original, encoding="utf-8")
@@ -411,13 +480,13 @@ class ImportTests(TestCase):
         with self.assertRaises(ImportRejected):
             parse(self.path)
         source.write_text(original, encoding="utf-8")
+
     def test_accept_rejects_malformed_batch_and_stale_approval(self):
         batch = parse(self.path)
         for malformed in (
             replace(batch, people=()),
             replace(batch, people=batch.people * 2),
-            replace(batch, people=(replace(batch.people[0],
-                    organization_external_id="unknown"),)),
+            replace(batch, people=(replace(batch.people[0], organization_external_id="unknown"),)),
         ):
             with self.subTest(malformed=malformed.people), self.assertRaises(ValidationError):
                 self.publish(malformed)
@@ -428,8 +497,7 @@ class ImportTests(TestCase):
         self.assertEqual(EmployeeImport.objects.count(), 0)
 
         first = self.publish(batch)
-        make_sources(self.path, people=[(
-            self.people[0][0], "TEST-UPDATED", self.people[0][2])])
+        make_sources(self.path, people=[(self.people[0][0], "TEST-UPDATED", self.people[0][2])])
         latest = self.publish(previous=first.import_id)
         with self.assertRaisesRegex(ValidationError, "Старая выгрузка"):
             self.publish(batch, previous=latest.import_id)
@@ -441,12 +509,17 @@ class ImportTests(TestCase):
             for name in ("Employees.csv", "Positions.csv", "Units.csv"):
                 tar.add(self.path / name, arcname=name)
         arguments = {
-            "environment": "dev", "database_name": "veqta_dev",
-            "source_export_date": self.date.isoformat(), "apply": True,
-            "expected_employee_count": 2, "expected_previous_import_id": 0,
+            "environment": "dev",
+            "database_name": "veqta_dev",
+            "source_export_date": self.date.isoformat(),
+            "apply": True,
+            "expected_employee_count": 2,
+            "expected_previous_import_id": 0,
         }
         with patch("workwear.management.commands.workwear_import_1c.require_target"):
-            with self.assertRaisesRegex(CommandError, "Не подтверждено точное количество сотрудников"):
+            with self.assertRaisesRegex(
+                CommandError, "Не подтверждено точное количество сотрудников"
+            ):
                 call_command("workwear_import_1c", str(archive), **arguments)
             self.assertEqual(EmployeeImport.objects.count(), 0)
 
@@ -458,7 +531,9 @@ class ImportTests(TestCase):
                 "END;",
             )
             arguments["expected_employee_count"] = 1
-            with self.assertRaisesRegex(CommandError, "Публикация полностью отменена ограничением БД"):
+            with self.assertRaisesRegex(
+                CommandError, "Публикация полностью отменена ограничением БД"
+            ):
                 call_command("workwear_import_1c", str(archive), **arguments)
 
         self.assertEqual(EmployeeImport.objects.count(), 0)
@@ -468,8 +543,9 @@ class ImportTests(TestCase):
     def test_parser_rejects_oversized_organization_name_and_missing_position(self):
         source = self.path / "Units.csv"
         original = source.read_text(encoding="utf-8")
-        source.write_text(original.replace("Тестовая организация источника",
-                                           "Я" * 256), encoding="utf-8")
+        source.write_text(
+            original.replace("Тестовая организация источника", "Я" * 256), encoding="utf-8"
+        )
         with self.assertRaises(ImportRejected):
             parse(self.path)
         source.write_text(original, encoding="utf-8")
@@ -537,4 +613,6 @@ class ImportTests(TestCase):
     def test_commands_refuse_wrong_environment_before_parsing_sources(self):
         for command in ("workwear_import_1c", "workwear_load_catalog"):
             with self.subTest(command=command), self.assertRaises(CommandError):
-                call_command(command, "missing-source", environment="prod", database_name="veqta_dev")
+                call_command(
+                    command, "missing-source", environment="prod", database_name="veqta_dev"
+                )

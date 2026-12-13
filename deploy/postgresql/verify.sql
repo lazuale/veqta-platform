@@ -87,7 +87,40 @@ WHERE ((datname = %(other_database)s AND pg_roles.oid IN (runtime, migrator))
     AND has_database_privilege(pg_roles.oid, pg_database.oid, 'CONNECT, CREATE, TEMPORARY')
 UNION ALL
 SELECT 'лишняя схема: ' || nspname
-FROM pg_namespace WHERE left(nspname, 3) <> 'pg_' AND nspname NOT IN ('public', 'information_schema')
+FROM pg_namespace
+WHERE left(nspname, 3) <> 'pg_'
+    AND nspname NOT IN ('public', 'information_schema', 'veqta_extensions')
+UNION ALL
+SELECT 'нет закрытой схемы расширений: veqta_extensions'
+FROM target
+WHERE NOT EXISTS (
+    SELECT FROM pg_namespace
+    WHERE nspname = 'veqta_extensions' AND nspowner = migrator
+)
+UNION ALL
+SELECT 'недопустимые права схемы расширений: veqta_extensions'
+FROM pg_namespace AS extension_schema, target
+WHERE extension_schema.nspname = 'veqta_extensions'
+    AND (
+        has_schema_privilege(runtime, extension_schema.oid, 'USAGE')
+        OR has_schema_privilege(runtime, extension_schema.oid, 'CREATE')
+        OR EXISTS (
+            SELECT FROM aclexplode(
+                coalesce(extension_schema.nspacl, acldefault('n', extension_schema.nspowner))
+            )
+            WHERE grantee = 0
+        )
+    )
+UNION ALL
+SELECT 'pg_trgm не установлено в закрытой схеме расширений'
+FROM target
+WHERE NOT EXISTS (
+    SELECT FROM pg_extension AS extension
+    JOIN pg_namespace AS extension_schema ON extension_schema.oid = extension.extnamespace
+    WHERE extension.extname = 'pg_trgm'
+        AND extension.extowner = migrator
+        AND extension_schema.nspname = 'veqta_extensions'
+)
 UNION ALL
 SELECT 'нет обязательного объекта public.' || name
 FROM required_objects, target

@@ -1,4 +1,5 @@
 """Предупреждаем о повторной выдаче, но не запрещаем её."""
+
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -9,7 +10,7 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from .limits import MAX_REPEAT_PAIRS
-from .models import RequestAssignment, RequestStatus, WorkwearItem
+from .models import Employee, Request, RequestAssignment, RequestStatus, WorkwearItem
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,16 @@ class RepeatWarning:
     elapsed_days: int
     validity_days: int
     remaining_days: int
+
+
+def scan_request_repeats(request_id, *, pairs, as_of_date):
+    """Проверяем назначения сотрудников организации заявки."""
+    organization_id = Request.objects.values_list("organization_id", flat=True).get(pk=request_id)
+    employee_ids = {employee_id for employee_id, _ in pairs}
+    count = Employee.objects.filter(pk__in=employee_ids, organization_id=organization_id).count()
+    if count != len(employee_ids):
+        raise ValidationError("Недопустимая организация сотрудника")
+    return scan_repeats(pairs=pairs, as_of_date=as_of_date, exclude_request_id=request_id)
 
 
 def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
@@ -39,7 +50,9 @@ def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
         raise ValidationError("Некорректные пары для проверки повторов")
 
     items = {item for _, item in wanted}
-    known_items = set(WorkwearItem.objects.filter(pk__in=items).order_by().values_list("pk", flat=True))
+    known_items = set(
+        WorkwearItem.objects.filter(pk__in=items).order_by().values_list("pk", flat=True)
+    )
     if known_items != items:
         raise ValidationError("Неизвестная позиция спецодежды")
 
@@ -57,7 +70,8 @@ def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
     history = RequestAssignment.objects.filter(
         pair_filter,
         request_employee__request__status__in=(
-            RequestStatus.CLOSED, RequestStatus.HISTORICAL,
+            RequestStatus.CLOSED,
+            RequestStatus.HISTORICAL,
         ),
     ).annotate(
         _request_date=Case(
@@ -74,14 +88,26 @@ def scan_repeats(*, pairs, as_of_date=None, exclude_request_id=None):
     # Будущая дата не должна скрывать более раннее назначение.
     history = history.filter(_request_date__lte=reference)
     # DISTINCT ON оставляет последнее назначение для каждой пары.
-    history = history.order_by(
-        "request_employee__employee_id", "item_id", "-_request_date", "-pk",
-    ).distinct("request_employee__employee_id", "item_id").values_list(
-        "request_employee__employee_id", "item_id",
-        "request_employee__request_id", "_request_date", "snapshot_validity_days",
+    history = (
+        history.order_by(
+            "request_employee__employee_id",
+            "item_id",
+            "-_request_date",
+            "-pk",
+        )
+        .distinct("request_employee__employee_id", "item_id")
+        .values_list(
+            "request_employee__employee_id",
+            "item_id",
+            "request_employee__request_id",
+            "_request_date",
+            "snapshot_validity_days",
+        )
     )
     warnings = {}
-    for employee_id, item_id, request_id, request_date, validity in history.iterator(chunk_size=1000):
+    for employee_id, item_id, request_id, request_date, validity in history.iterator(
+        chunk_size=1000
+    ):
         key = (employee_id, item_id)
         elapsed = (reference - request_date).days
         if elapsed < validity:

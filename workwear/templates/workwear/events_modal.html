@@ -1,0 +1,15 @@
+<div class="modal fade" id="events-modal" tabindex="-1" aria-labelledby="events-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content" data-fragment-scope>
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="events-title">История операций</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть историю"></button>
+            </div>
+            <div class="modal-body">
+                <p id="event-loading" class="htmx-indicator" role="status">Загрузка истории…</p>
+                <p class="alert alert-danger" role="alert" data-fragment-error hidden></p>
+                <div id="event-results" tabindex="-1"></div>
+            </div>
+        </div>
+    </div>
+</div>
