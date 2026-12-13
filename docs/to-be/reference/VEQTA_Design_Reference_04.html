@@ -446,7 +446,10 @@ const subjects = {
   logistics:"Перевозки", mstroi:"МСтрой"
 };
 const operations = {
-  "waybill-fix": {label:"Исправить путевой лист", subject:"waybill", activity:"Корректировка", unit:"ПЛ"},
+  "waybill-fix": {label:"Исправить путевой лист", subject:"waybill", activity:"Корректировка", unit:"ПЛ", result:"Исправления внесены в 1С."},
+  "mixed-fix": {label:"Корректировка ПЛ и табеля", subject:"time,waybill", activity:"Корректировка", result:"Путевые листы исправлены в 1С, актуальные данные использованы для корректировки табеля."},
+  "time-fix": {label:"Корректировка табеля", subject:"time", activity:"Корректировка", result:"Изменения внесены в табель."},
+  "error-report": {label:"Разослать отчёт об ошибках", subject:"waybill", activity:"Подготовка", result:"Отчёт направлен."},
   "waybill-check": {label:"Проверить путевой лист", subject:"waybill", activity:"Проверка", unit:"ПЛ"},
   "fuel-check": {label:"Сверить заправки", subject:"fuel", activity:"Сверка"},
   "time-check": {label:"Сверить табель", subject:"time", activity:"Сверка"},
@@ -454,28 +457,33 @@ const operations = {
   "transport-check": {label:"Сверить данные перевозки", subject:"logistics", activity:"Сверка"},
   "mstroi-check": {label:"Проверить сведения в МСтрой", subject:"mstroi", activity:"Проверка"}
 };
+const waitReasons = {memo:"Ожидается служебная записка",fix:"Ожидается исправление в 1С",info:"Ожидается предоставление сведений",approval:"Ожидается согласование",other:"Другая причина"};
+const resultFor = operation => operations[operation]?.result || (operations[operation]?.activity === "Сверка" ? "Сверка выполнена." : operations[operation]?.activity === "Проверка" ? "Проверка выполнена." : "");
+const subjectKeys = value => String(value || "").split(",").filter(key => Object.hasOwn(subjects,key));
+const subjectText = value => subjectKeys(value).map(key => subjects[key]).join(" · ");
+const sameSubject = (left,right) => subjectKeys(left).some(key => subjectKeys(right).includes(key));
 const documentTypes = {
   memo:"Служебная записка", reply:"Ответ участка", export:"Выгрузка", act:"Акт сверки", other:"Другой документ"
 };
 const organizations = {"":"Не указана", "Организация А":"Организация А", "Организация Б":"Организация Б"};
 const units = {"":"Не указан", "Северный":"Северный", "Южный":"Южный"};
 const factsLabels = {subject:"Предмет", object:"Объект", organization:"Организация", unit:"Участок",
-  period:"Период данных", initiator:"Инициатор", participant:"В отношении кого выполняется работа"};
+  period:"Период данных", initiator:"Инициатор"};
 const periodFormat = new Intl.DateTimeFormat("ru-RU", {month:"long",year:"numeric",timeZone:"UTC"});
 const periodText = value => /^\d{4}-\d{2}$/.test(value || "") ? periodFormat.format(new Date(value + "-01T00:00:00Z")) : value;
-const factValue = (key, value) => key === "subject" ? subjects[value] : key === "period" ? periodText(value) : value;
+const factValue = (key, value) => key === "subject" ? subjectText(value) : key === "period" ? periodText(value) : value;
 const factPairs = values => Object.entries(factsLabels)
   .filter(([key]) => values?.[key]).map(([key,label]) => [label, escapeText(factValue(key, values[key]))]);
 const contextText = values => Object.keys(factsLabels).map(key => factValue(key, values?.[key])).filter(Boolean).join(" · ");
 const contextConflicts = (left, right) => ["subject","object","organization","unit","period"]
-  .filter(key => left?.[key] && right?.[key] && left[key] !== right[key]);
+  .filter(key => left?.[key] && right?.[key] && (key === "subject" ? !sameSubject(left[key],right[key]) : left[key] !== right[key]));
 const contextMatch = (record, facts) => {
   const relevant = ["object","organization","unit","subject"].filter(key => facts?.[key]);
-  return relevant.length > 0 && relevant.every(key => facts[key] === record.facts?.[key]);
+  return relevant.length > 0 && relevant.every(key => key === "subject" ? sameSubject(facts[key],record.facts?.[key]) : facts[key] === record.facts?.[key]);
 };
 function displayName(label, values, showSubject = false) {
   const object = values.object && (values.subject === "waybill" ? "ПЛ " : "") + values.object;
-  return [label, showSubject && subjects[values.subject], object, values.organization, values.unit,
+  return [label, showSubject && subjectText(values.subject), object, values.organization, values.unit,
     periodText(values.period)].filter(Boolean).join(" · ");
 }
 function exampleStoredFile(document, edition, slot, file) {
@@ -510,7 +518,7 @@ const dated = value => value ? dateFormat.format(new Date(value.slice(0, 10) + "
 
 const task = (id, title, state, owner, extra = {}) => ({
   id, title, state, owner, dept: people[owner]?.dept ?? "analysis", priority: false,
-  due: "", check: "", reason: "", result: "", source: "", context: "", facts: {}, operation: "", docs: [], relatedFrom: "", rev: 1,
+  due: "", dueBy: "", check: "", reason: "", reasonCode:"", reasonNote:"", result: "", source: "", context: "", facts: {}, operation: "", docs: [], relatedFrom: "", rev: 1,
   timeline: [{text: "Работа зарегистрирована", actor: owner || "lead", time: "2026-12-11T09:00"}],
   ...extra
 });
@@ -524,6 +532,7 @@ const notification = (text, id) => ({text, id, read: false});
 
 function resetData(dataset) {
   const documents = [
+    documentRecord("Д-0108", "Служебная записка на корректировку ПЛ и табеля", "in", ["Служебная записка.pdf"], {category:"memo",facts:{subject:"time,waybill",unit:"Северный"},date:"2026-12-11"}),
     documentRecord("Д-0107", "Служебная записка по исправлению путевых листов", "in",
       ["Служебная записка.pdf", "Перечень путевых листов.xlsx"],
       {number: "СЗ-34", category:"memo", facts:{subject:"waybill",object:"000284",unit:"Северный"}, date: "2026-12-11"}),
@@ -537,6 +546,7 @@ function resetData(dataset) {
       ["Реестр.pdf"], {context: "Регулярная рассылка"})
   ];
   const tasks = [
+    task("З-0218","Корректировка ПЛ и табеля · Северный","active","day",{operation:"mixed-fix",source:"Служебная записка",facts:{subject:"time,waybill",unit:"Северный"},docs:[{id:"Д-0108",edition:1,role:"basis"}]}),
     task("З-0217", "Уточнить расхождение в путевых листах", "waiting", "day",
       {source: "Запрос с участка", facts:{subject:"waybill",object:"000284",unit:"Северный"}, operation:"waybill-fix", reason: "Ждём служебную записку от участка Северный", check: "2026-12-12T10:30", priority: true}),
     task("З-0216", "Сверить заправки по реестру участка", "active", "day",
@@ -607,7 +617,7 @@ const detailKey = (view,id) => view + ":" + id;
 const canEdit = () => persona !== "reader";
 const canManage = () => persona === "lead" || persona === "deputy";
 const canSeeManagement = () => canManage() || persona === "shiftLead";
-const canAssign = () => persona === "lead";
+const canAssign = () => canManage() || persona === "shiftLead";
 const canArchive = () => persona === "lead";
 const access = (record, history = false) => Boolean(record
   && (!record.restricted || ["lead","timesheet"].includes(persona))
@@ -621,13 +631,22 @@ const shiftRoles = new Set(["day","night","shiftLead"]);
 const canTake = entry => canEdit() && (ready(entry)
   || (openState(entry) && entry.owner !== persona && shiftRoles.has(entry.owner) && shiftRoles.has(persona)));
 const owns = entry => canEdit() && entry.owner === persona;
+const coordinates = entry => canManage() || (persona === "shiftLead" && entry.dept === "analysis");
+const managementDeadline = entry => ["lead","deputy"].includes(entry.dueBy || (entry.due && entry.assignedBy));
+const mixedReady = entry => entry.operation !== "mixed-fix" || (entry.dept === "timesheet" && entry.timeline.some(event => event.plCorrected));
+const memoTask = id => findDocument(id)?.category === "memo" ? data.tasks.find(row => row.docs.some(ref => ref.id === id && (ref.role || "basis") === "basis")) : null;
 function taskPermission(key, entry) {
   if (!entry || !canEdit()) return false;
   if (key === "take") return canTake(entry);
-  if (key === "reopen") return owns(entry) && entry.state === "done";
+  if (key === "reopen") return entry.state === "done" && (canManage() || owns(entry));
   if (key === "follow") return entry.state === "done" || owns(entry);
-  if (!owns(entry) || !openState(entry) || entry.state === "new") return false;
-  if (key === "finish") return entry.state === "active";
+  if (!openState(entry)) return false;
+  if (key === "transfer") return entry.state !== "new" && (owns(entry) || coordinates(entry));
+  if (key === "priority") return owns(entry) || coordinates(entry);
+  if (key === "due") return canManage() || (owns(entry) && !managementDeadline(entry));
+  if (key === "cancel") return canManage() || owns(entry);
+  if (!owns(entry) || entry.state === "new") return false;
+  if (key === "finish") return mixedReady(entry) && ["active","waiting"].includes(entry.state);
   if (key === "answer") return entry.state === "waiting";
   return true;
 }
@@ -640,7 +659,7 @@ const path = values => "#" + new URLSearchParams(Object.entries(values).filter((
 const to = values => { location.hash = path(values); };
 const scopes = {
   flow: "Общий поток", mine: "Моя работа", person: "Поручения сотруднику", department: "Поручения отделу",
-  waiting: "В ожидании", check: "Контроль наступил", overdue: "Просрочено", priority: "В приоритете"
+  waiting: "В ожидании", check: "Требует внимания", overdue: "Просрочено", priority: "В приоритете", age:"По возрасту"
 };
 const currentNotices = () => data.notifications[persona] || [];
 function notify(recipient, text, id) {
@@ -684,14 +703,14 @@ function contains(query, ...values) {
   return normalize(query).trim().split(/\s+/).every(word => text.includes(word));
 }
 const options = (values, selected = "") => Object.entries(values).map(([key, text]) =>
-  `<option value="${escapeText(key)}"${key === selected ? " selected" : ""}>${escapeText(text)}</option>`
+  `<option value="${escapeText(key)}"${(Array.isArray(selected) ? selected.includes(key) : key === selected) ? " selected" : ""}>${escapeText(text)}</option>`
 ).join("");
 
 function taskMatches(entry, params) {
   const predicates = {
     mine: own, person: row => row.source === "Поручение сотруднику",
     department: row => row.state === "new", waiting: row => row.state === "waiting",
-    check: checkDue, overdue, priority: row => row.priority && openState(row)
+    check: checkDue, overdue, priority: row => row.priority && openState(row), age:openState
   };
   const selectScope = Object.hasOwn(predicates, params.scope) ? predicates[params.scope] : undefined;
   return (!selectScope || selectScope(entry))
@@ -702,6 +721,7 @@ function taskMatches(entry, params) {
     && (!params.priority || entry.priority)
     && (!params.control || checkDue(entry))
     && (!params.operation || entry.operation === params.operation)
+    && (!params.subject || subjectKeys(entry.facts.subject).includes(params.subject))
     && contains(params.q, entry.title, entry.id, entry.source, entry.context, contextText(entry.facts), operations[entry.operation]?.activity, roleName(entry.owner), departments[entry.dept]);
 }
 function deadline(entry) {
@@ -735,14 +755,15 @@ function summary(entries,personal,base = {}) {
   const personalScope = {person:persona};
   const cards = personal ? [
     ["mine","Моя работа",own,{}],
-    ["check","Мой контроль наступил",row => own(row) && checkDue(row),personalScope],
+    ["check","Требует внимания",row => own(row) && checkDue(row),personalScope],
     ["overdue","Мои просроченные",row => own(row) && overdue(row),personalScope],
-    ...(people[persona].dept ? [["department","Поручения моему отделу",ready,{dept:people[persona].dept}]] : [])
+    ...(people[persona].dept ? [["department","К принятию моим отделом",ready,{dept:people[persona].dept}]] : [])
   ] : [
     ["flow","Активная работа",openState,{active:"1"}],
     ["check","Контроль наступил",checkDue,{}],
     ["overdue","Просрочено",overdue,{}],
-    ["department","К принятию",row => row.state === "new",{}]
+    ["department","К принятию",row => row.state === "new",{}],
+    ["priority","Приоритетные",row => row.priority && openState(row),{}]
   ];
   return `<div class="summary mb-4">${cards.map(([scope,label,test,filters]) => `<a class="panel"
     href="${path({view:"tasks",scope,...base,...filters})}">
@@ -811,16 +832,18 @@ function searchBox(params, placeholder) {
 }
 function taskRegistry(params) {
   const entries = data.tasks.filter(entry => taskMatches(entry, params) && (!params.active || openState(entry)));
+  if (params.scope === "age") entries.sort((a,b) => a.timeline[0].time.localeCompare(b.timeline[0].time));
   const page = pageNumber(params, entries.length);
   const [scope, label] = Object.hasOwn(scopes, params.scope) ? [params.scope, scopes[params.scope]] : ["flow", scopes.flow];
   const activeFilters = [["state", "Состояние"], ["dept", "Отдел"], ["person", "Ответственный"], ["due", "Наличие срока"],
-    ["priority", "Приоритет"], ["control", "Контроль"], ["active", "Активная работа"], ["operation","Операция"]].filter(([key]) => params[key]);
+    ["priority", "Приоритет"], ["control", "Контроль"], ["active", "Активная работа"], ["operation","Операция"], ["subject","Предмет"]].filter(([key]) => params[key]);
   $("#filter-fields").innerHTML = `<form id="extra-filters">
     ${selectField("dept", "Отдел", {"": "Все", ...departments}, params.dept)}
     ${selectField("person", "Ответственный", {"": "Все", ...Object.fromEntries(Object.entries(people).filter(([id]) => id !== "reader").map(([id, person]) => [id, person.name]))}, params.person)}
     ${selectField("due", "Конечный срок", {"": "Любой", yes: "Со сроком", no: "Без срока"}, params.due)}
     ${selectField("priority", "Приоритет", {"": "Любой", yes: "В приоритете"}, params.priority)}
     ${selectField("control", "Контроль", {"": "Любой", yes: "Наступил"}, params.control)}
+    ${selectField("subject","Предмет",{"":"Все",...subjects},params.subject)}
     ${selectField("operation","Операция",{"":"Все",...Object.fromEntries(Object.entries(operations).map(([id,item]) => [id,item.label]))},params.operation)}
     <button class="btn btn-primary" type="submit">Применить фильтры</button></form>`;
   return heading("Задачи", label, canEdit() ? primary("Зарегистрировать", "register", "", "plus") : "")
@@ -923,15 +946,16 @@ function taskDetail(params) {
   let primaryAction = "";
   if (canTake(entry)) primaryAction = primary(entry.state === "new" ? "Принять в работу" : "Продолжить работу","take",entry.id);
   if (taskPermission("answer",entry)) primaryAction = primary("Зафиксировать ответ","answer",entry.id);
-  if (taskPermission("finish",entry)) primaryAction = primary("Завершить","finish",entry.id);
+  if (taskPermission("finish",entry) && entry.state !== "waiting") primaryAction = primary("Завершить","finish",entry.id);
   if (taskPermission("reopen",entry)) primaryAction = primary("Открыть повторно","reopen",entry.id);
   const actions = [
-    editable && action("Поставить запрос на контроль","wait",entry.id),
-    editable && action("Передать","transfer",entry.id),
-    editable && action("Изменить срок","due",entry.id),
-    editable && action("Изменить приоритет","priority",entry.id),
-    editable && action("Комментарий","comment",entry.id),
-    editable && action("Отменить задачу","cancel",entry.id,"btn-outline-danger"),
+    taskPermission("wait",entry) && action(entry.state === "waiting" ? "Повторить запрос / контроль" : "Поставить запрос на контроль","wait",entry.id),
+    entry.state === "waiting" && taskPermission("finish",entry) && action("Завершить","finish",entry.id),
+    taskPermission("transfer",entry) && action(entry.operation === "mixed-fix" && entry.dept === "analysis" ? "Передать в табельный учёт" : "Передать","transfer",entry.id),
+    taskPermission("due",entry) && action("Изменить срок","due",entry.id),
+    taskPermission("priority",entry) && action("Изменить приоритет","priority",entry.id),
+    taskPermission("comment",entry) && action("Комментарий","comment",entry.id),
+    taskPermission("cancel",entry) && action("Отменить задачу","cancel",entry.id,"btn-outline-danger"),
     taskPermission("follow",entry) && action("Начать связанную работу","register-follow",entry.id)
   ].filter(Boolean).join(" ");
   const related = [findTask(entry.relatedFrom),...data.tasks.filter(row => row.relatedFrom === entry.id)].filter(Boolean);
@@ -952,8 +976,10 @@ function taskDetail(params) {
       <div class="col-lg-4">
         ${panel("Сведения о работе",facts([
           ["Состояние",badge(...status[entry.state])],
-          ["Ответственный",escapeText(roleName(entry.owner) || departments[entry.dept] || "—")],
-          ...(entry.completedBy ? [["Последний исполнитель",escapeText(roleName(entry.completedBy))]] : []),
+          ["Ответственный",escapeText(roleName(entry.owner) || "Не назначен")],
+          ["Текущий отдел",escapeText(departments[entry.dept] || "—")],
+          ["Зарегистрирована",timeText(entry.timeline[0].time)],
+          ...(entry.completedBy ? [["Последний исполнитель",escapeText(roleName(entry.completedBy))],["Фактическое завершение",entry.completedAt ? timeText(entry.completedAt) : "Не указано"]] : []),
           ["Срок исполнения",entry.due ? timeText(entry.due) : "Без срока"],
           ...(operations[entry.operation] ? [["Вид деятельности",operations[entry.operation].activity]] : []),
           ...factPairs(entry.facts),
@@ -995,7 +1021,7 @@ function documentDetail(params) {
         ${panel("Связанные работы", related.length ? `<ul class="list-group list-group-flush">
           ${related.map(entry => `<li class="list-group-item px-0">${recordLink("task", entry)}</li>`).join("")}</ul>`
           : '<p class="mb-0 text-body-secondary">Связанных работ нет.</p>',
-          editable ? action("Создать задачу", "register-linked", record.id, "btn-outline-secondary", "", revision.number) : "")}
+          editable && !memoTask(record.id) ? action("Создать задачу", "register-linked", record.id, "btn-outline-secondary", "", revision.number) : "")}
         <div id="history-panel" tabindex="-1">${panel("История изменений",timeline(record.timeline,params))}</div>
       </div>
       <div class="col-lg-4">${panel("Реквизиты", facts([
@@ -1024,7 +1050,8 @@ function management() {
         ${byPerson.map(([key, person]) => `<li class="list-group-item px-0 d-flex justify-content-between gap-3">
           <a class="break-value" href="${path({view:"tasks", person:key, active:"1", ...base})}">${escapeText(person.name)}</a>
           <span>${entries.filter(entry => entry.owner === key).length}</span></li>`).join("")}</ul>` : empty("Активных назначений пока нет."))}
-      ${panel("Непринятые поручения", taskRows(entries.filter(entry => entry.state === "new").slice(0, 5)))}</div>
+      ${panel("Непринятые поручения и передачи", taskRows(entries.filter(entry => entry.state === "new").slice(0, 5)))}
+      ${panel("Дольше всего открыты",taskRows(entries.slice().sort((a,b) => a.timeline[0].time.localeCompare(b.timeline[0].time)).slice(0,5)), `<a class="small" href="${path({view:"tasks",scope:"age",...base})}">Все по возрасту</a>`)}</div>
       <div class="col-lg-4">${controlPanel(scope,base)}</div></div>`;
 }
 function workwear(params) {
@@ -1085,14 +1112,14 @@ function contextFields(prefix, values = {}, work = false) {
         <summary class="text-primary mb-2">Дополнительный контекст</summary>
         <div class="row"><div class="col-sm-6">${selectField(name("organization"), "Организация", organizations, values.organization)}</div>
           <div class="col-sm-6">${field(name("period"), "Период данных", values.period,{type:"month"})}</div></div>
-        <fieldset id="${name("subject-group")}">${selectField(name("subject"), "Предмет", {"":"Не указан", ...subjects}, values.subject)}</fieldset>
+        <fieldset id="${name("subject-group")}">${selectField(name("subject"), "Предметы (если применимо)", subjects, subjectKeys(values.subject), "multiple")}</fieldset>
         <div class="row"><div class="col-sm-6">${field(name("initiator"), "Инициатор обращения", values.initiator)}</div>
-          ${work ? `<div class="col-sm-6">${field(name("participant"), "В отношении кого выполняется работа", values.participant)}</div>` : ""}
         </div>
       </details>`;
 }
 function readFacts(form, prefix) {
   const facts = Object.fromEntries(Object.keys(factsLabels).map(key => [key,formValue(form,prefix+"-"+key)]));
+  facts.subject = form.getAll(prefix+"-subject").filter(key => Object.hasOwn(subjects,key)).sort().join(",");
   const op = operations[formValue(form,"context-operation")];
   if (prefix === "context" && op) facts.subject = op.subject;
   return facts;
@@ -1188,29 +1215,82 @@ function refreshTitles() {
   if (docContext) docContext.textContent = "Контекст работы: " + (contextText(inheritedFacts(form)) || "пока не указан");
 }
 function registrationFields(mode) {
+  command.proposedResult = "";
   $("#mode-fields").innerHTML = mode === "doc" ? documentFields({}, {standalone:true}) : (
     contextFields("context", command.defaults, true)
     + '<output class="d-block fw-semibold mb-3 break-value" id="work-title-preview" aria-live="polite"></output>'
     + inputDate("due-at","Конечный срок")
-    + (mode === "out" ? textArea("reason","Что и у кого запросили","",true) + inputDate("check-at","Следующий контроль","",true) : "")
-    + (mode === "department" ? selectField("department","Отдел",departments) : "")
+    + (mode === "out" ? waitFields() : "")
+    + (mode === "done" ? textArea("result","Фактический результат") + field("completed-at","Фактическое время результата (если известно)","",{type:"datetime-local"}) : "")
+    + (mode === "department" ? selectField("department","Отдел",persona === "shiftLead" ? {analysis:departments.analysis} : departments) : "")
     + (mode === "person" ? selectField("assignee","Исполнитель",{"":"Выберите сотрудника",...memberChoices()}, "", "required") : "")
     + (command.docId
       ? `<p class="small break-value">Основание: ${escapeText(findDocument(command.docId).title)} · редакция ${command.reference.edition}</p><div id="basis-conflict"></div>`
-      : attachmentFields("Документальное основание",true))
+      : attachmentFields(mode === "done" ? "Документ" : "Документальное основание",true))
+    + (mode === "done" && !command.docId ? selectField("registration-doc-role","Назначение документа",{basis:"Основание",result:"Результат"},"basis") : "")
   );
   $("#command-save").textContent = mode === "doc" ? "Зарегистрировать документ"
     : ["department","person"].includes(mode) ? "Зарегистрировать поручение"
-      : mode === "out" ? "Поставить на контроль" : "Зарегистрировать и принять";
+      : mode === "out" ? "Поставить на контроль" : mode === "done" ? "Зарегистрировать выполненную" : "Зарегистрировать и принять";
   refreshForm();
 }
-function memberChoices(skip = "") {
-  return Object.fromEntries(Object.entries(people).filter(([id]) => !["reader","stress",skip].includes(id)).map(([id,person]) => [id,person.name]));
+function memberChoices(skip = "", department = persona === "shiftLead" ? "analysis" : "") {
+  return Object.fromEntries(Object.entries(people).filter(([id,person]) =>
+    !["reader","stress",skip].includes(id) && (!department || person.dept === department)).map(([id,person]) => [id,person.name]));
+}
+function waitFields(entry = {}) {
+  const code = entry.reasonCode || (entry.reason ? "other" : "memo");
+  return selectField("reason-code","Причина ожидания",waitReasons,code,"required")
+    + textArea("reason","Уточнение (если необходимо)",entry.reasonCode ? entry.reasonNote : entry.reason)
+    + inputDate("check-at","Следующий контроль",entry.check,true);
+}
+function waitingValues(form) {
+  const reasonCode = formValue(form,"reason-code"), reasonNote = formValue(form,"reason");
+  return {reasonCode,reasonNote,reason:[waitReasons[reasonCode],reasonNote].filter(Boolean).join(" · "),check:formValue(form,"check-at")};
+}
+function transferFields(entry) {
+  const mixed = entry.operation === "mixed-fix" && entry.dept === "analysis";
+  const limited = persona === "shiftLead" && !owns(entry);
+  const allowDepartment = entry.state === "active" && !limited;
+  if (mixed && !limited) return selectField("transfer-dept","Отдел-получатель",{timesheet:departments.timesheet},"timesheet")
+    + textArea("note","Что выполнено и что необходимо сделать","",true);
+  return selectField("transfer-kind","Кому передать",{person:"Сотруднику",...(allowDepartment ? {department:"Отделу"} : {})},"person")
+    + '<fieldset id="transfer-person">'+selectField("assignee","Новый ответственный",{"":"Выберите сотрудника",...memberChoices(entry.owner,limited ? "analysis" : "")},"","required")+'</fieldset>'
+    + '<fieldset id="transfer-department" hidden disabled>'+selectField("transfer-dept","Отдел-получатель",{"":"Выберите отдел",...departments},"","required")+'</fieldset>'
+    + textArea("note","Контекст передачи");
+}
+function transferTarget(form,entry) {
+  const dept = formValue(form,"transfer-dept");
+  const owner = dept ? "" : formValue(form,"assignee");
+  return {owner,dept:dept || people[owner]?.dept || "",toDepartment:Boolean(dept),cross:entry.dept !== (dept || people[owner]?.dept || "")};
+}
+function transferError(form,entry) {
+  const target = transferTarget(form,entry);
+  if (!target.owner && !target.toDepartment || target.toDepartment && !Object.hasOwn(departments,target.dept) || target.owner && !Object.hasOwn(memberChoices(entry.owner,""),target.owner)) return "Выберите получателя.";
+  if (target.toDepartment && entry.state !== "active") return "Сначала продолжите работу; действующее ожидание не должно теряться.";
+  if (persona === "shiftLead" && !owns(entry) && (target.dept !== "analysis" || target.toDepartment)) return "Передача вне зоны координации недоступна.";
+  if (entry.operation === "mixed-fix" && entry.dept === "analysis" && target.cross && (!target.toDepartment || target.dept !== "timesheet")) return "После исправления ПЛ передайте задачу отделу табельного учёта.";
+  if (target.cross && !formValue(form,"note")) return "Укажите содержательный комментарий межотдельской передачи.";
+  return "";
 }
 function refreshForm() {
   const operation = $("#context-operation")?.value;
   showFields("other-work",operation === "other");
   showFields("context-subject-group",!operations[operation]);
+  const reason = $("#form-reason");
+  if (reason && $("#reason-code")) reason.required = $("#reason-code").value === "other";
+  if (reason && !reason.required) reason.setCustomValidity("");
+  const kind = $("#transfer-kind")?.value;
+  if (kind) { showFields("transfer-person",kind === "person"); showFields("transfer-department",kind === "department"); }
+  if (command?.key === "transfer") {
+    const note = $("#form-note");
+    if (note) { note.required = transferTarget(new FormData(commandForm),command.entry).cross; if (!note.required) note.setCustomValidity(""); }
+  }
+  if (command?.key?.startsWith("register") && $("#form-result")) {
+    const result = $("#form-result"), proposal = resultFor(operation);
+    if (result.value === command.proposedResult) result.value = proposal;
+    command.proposedResult = proposal;
+  }
   const category = $("#doc-category")?.value;
   showFields("other-document",category === "other");
   const source = $("#basis-mode")?.value;
@@ -1260,7 +1340,7 @@ function openCommand(button) {
   const entry = isDocument ? document : findTask(id);
   if (key === "file" && !access(document,true)) return;
   if (isDocument && key !== "file" && (!editableDocument(document) || (key === "annul" && !canArchive()))) return;
-  if (key === "register-linked" && !editableDocument(document)) return;
+  if (key === "register-linked" && (!editableDocument(document) || memoTask(document.id))) return;
   if (key === "register-follow" && !taskPermission("follow",related)) return;
   if (key === "schedule" && !canManage()) return;
   if (Object.hasOwn(taskCommands,key) && key !== "schedule" && !taskPermission(key,entry)) return;
@@ -1284,9 +1364,10 @@ function openCommand(button) {
   commandError("");
 
   if (isRegistration) {
-    const modes = {task:"Начать работу",doc:"Зарегистрировать документ",out:"Поставить запрос на контроль",
+    const modes = {task:"Начать работу",done:"Зарегистрировать выполненную работу",doc:"Зарегистрировать документ",out:"Поставить запрос на контроль",
       ...(canAssign() ? {person:"Поручение сотруднику",department:"Поручение отделу"} : {})};
-    $("#command-fields").innerHTML = (command.docId || related ? "" : selectField("mode","Действие",modes,mode))
+    if (command.docId || related) { delete modes.doc; delete modes.person; delete modes.department; }
+    $("#command-fields").innerHTML = selectField("mode","Действие",modes,mode)
       + (related ? `<p class="small break-value">Связанная работа по ${related.id} · ${escapeText(related.title)}</p>` : "")
       + '<div id="mode-fields"></div>';
     registrationFields(mode);
@@ -1302,14 +1383,14 @@ function actionFields(entry,key,edition) {
     case "take":
       return `<p class="break-value">${escapeText(entry.title)}</p><p class="mb-0">Ответственный · ${escapeText(roleName(persona))}</p>`;
     case "transfer":
-      return selectField("assignee","Новый ответственный",memberChoices(entry.owner)) + textArea("note","Контекст передачи");
+      return transferFields(entry);
     case "answer":
       return selectField("answer-type","Результат ответа",{partial:"Ответ частичный",full:"Можно продолжить исполнение"})
         + textArea("note","Что получено","",true);
     case "wait":
-      return textArea("reason","Что и у кого запросили",entry.reason,true) + inputDate("check-at","Следующий контроль",entry.check,true);
+      return waitFields(entry);
     case "finish":
-      return textArea("result","Результат работы") + attachmentFields("Документ с результатом",true,true);
+      return textArea("result","Результат работы",resultFor(entry.operation)) + attachmentFields("Документ с результатом",true,true);
     case "reopen":
     case "cancel":
     case "annul":
@@ -1369,7 +1450,7 @@ function saveRegistration(form,files,reference) {
   const facts = readFacts(form,"context");
   const operation = formValue(form,"context-operation");
   const owner = mode === "department" ? "" : mode === "person" ? formValue(form,"assignee") : persona;
-  const state = mode === "department" ? "new" : mode === "out" ? "waiting" : "active";
+  const state = mode === "department" ? "new" : mode === "out" ? "waiting" : mode === "done" ? "done" : "active";
   const title = displayName(operations[operation]?.label || formValue(form,"title"),facts);
   const entry = task("З-" + data.nextTask++,title,state,owner, {
     source:mode === "out" ? "Исходящий запрос" : mode === "department" ? "Поручение отделу"
@@ -1377,10 +1458,11 @@ function saveRegistration(form,files,reference) {
     facts, operation, relatedFrom:command.related?.id || "",
     dept:mode === "department" ? formValue(form,"department") : people[owner].dept,
     assignedBy:["department","person"].includes(mode) ? persona : "",
-    due:formValue(form,"due-at"), reason:formValue(form,"reason"), check:formValue(form,"check-at"),
-    timeline:[{text:owner === persona ? "Работа зарегистрирована и принята" : "Поручение зарегистрировано",actor:persona,time:now}]
+    due:formValue(form,"due-at"), dueBy:formValue(form,"due-at") ? persona : "", ...(mode === "out" ? waitingValues(form) : {}),
+    ...(mode === "done" ? {result:formValue(form,"result"),completedBy:persona,completedAt:formValue(form,"completed-at")} : {}),
+    timeline:[{text:mode === "done" ? "Зарегистрирована выполненная работа"+(formValue(form,"result") ? "\n"+formValue(form,"result") : "") : owner === persona ? "Работа зарегистрирована и принята" : "Поручение зарегистрировано",actor:persona,time:now}]
   });
-  if (reference) addReference(entry,reference,"basis");
+  if (reference) addReference(entry,reference,mode === "done" && formValue(form,"registration-doc-role") === "result" ? "result" : "basis");
   data.tasks.unshift(entry);
   if (mode === "person") notify(owner,"Получено поручение",entry.id);
   if (mode === "department") {
@@ -1403,18 +1485,33 @@ function saveTask(form,reference) {
   const note = formValue(form,"note");
   let event;
   switch (key) {
-    case "take":
-    case "transfer": {
+    case "take": {
       const previous = roleName(entry.owner);
-      entry.owner = key === "take" ? persona : formValue(form,"assignee");
+      entry.owner = persona;
+      entry.dept = people[persona].dept;
       if (entry.state === "new") entry.state = "active";
-      event = previous ? `Передача: ${previous} → ${roleName(entry.owner)}${note ? "\n" + note : ""}` : "Задача принята в работу";
-      if (key === "transfer") notify(entry.owner,"Вам передана работа",entry.id);
+      event = previous ? `Передача: ${previous} → ${roleName(entry.owner)}` : "Задача принята в работу";
       break;
+    }
+    case "transfer": {
+      const previous = roleName(entry.owner) || departments[entry.dept];
+      const target = transferTarget(form,entry);
+      const plCorrected = entry.operation === "mixed-fix" && entry.dept === "analysis" && target.toDepartment && target.dept === "timesheet";
+      entry.owner = target.owner;
+      entry.dept = target.dept;
+      if (target.toDepartment) entry.state = "new";
+      event = `Передача: ${previous} → ${roleName(entry.owner) || departments[entry.dept]}${note ? "\n" + note : ""}`;
+      if (plCorrected) event = "Исправление ПЛ подтверждено\n"+event;
+      logEvent(entry,event);
+      if (plCorrected) entry.timeline.at(-1).plCorrected = true;
+      if (target.toDepartment) {
+        for (const [member,person] of Object.entries(people)) if (person.dept === target.dept && member !== "stress") notify(member,"Отделу передана работа",entry.id);
+      } else notify(entry.owner,"Вам передана работа",entry.id);
+      return {view:"task",id:entry.id};
     }
     case "answer":
       if (formValue(form,"answer-type") === "full") {
-        Object.assign(entry,{state:"active",check:"",reason:""});
+        Object.assign(entry,{state:"active",check:"",reason:"",reasonCode:"",reasonNote:""});
         event = "Ответ получен. Исполнение продолжено\n" + note;
       } else {
         event = "Получен частичный ответ. Контроль сохранён\n" + note;
@@ -1422,15 +1519,16 @@ function saveTask(form,reference) {
       break;
     case "wait": {
       const previous = entry.check;
-      Object.assign(entry,{state:"waiting",reason,check:formValue(form,"check-at")});
+      Object.assign(entry,{state:"waiting",...waitingValues(form)});
       event = (previous ? "Контроль перенесён: " + timeText(previous) + " → " : "Запрос на контроле до ")
-        + timeText(entry.check) + "\n" + reason;
+        + timeText(entry.check) + "\n" + entry.reason;
       break;
     }
     case "finish":
       entry.state = "done";
       entry.result = formValue(form,"result");
       entry.completedBy = persona;
+      entry.completedAt = now;
       if (reference && addReference(entry,reference,"result")) logEvent(entry,"Добавлен документ с результатом",reference);
       if (entry.result) event = "Работа завершена\n"+entry.result;
       else event = "Работа завершена";
@@ -1450,6 +1548,7 @@ function saveTask(form,reference) {
     case "due": {
       const previous = entry.due;
       entry.due = formValue(form,"due-at");
+      entry.dueBy = entry.due ? persona : "";
       event = "Конечный срок: " + timeText(previous) + " → " + timeText(entry.due);
       break;
     }
@@ -1571,6 +1670,16 @@ commandForm.addEventListener("submit", event => {
       return commandError("Подтвердите связь с комплектом, у которого другой контекст.");
     }
   }
+  if (key === "transfer") { const error = transferError(form,entry); if (error) return commandError(error); }
+  if (key.startsWith("register") && mode !== "doc") {
+    if (["person","department"].includes(mode) && !canAssign()) return commandError("Назначение недоступно.");
+    if (persona === "shiftLead" && ((mode === "person" && people[formValue(form,"assignee")]?.dept !== "analysis") || (mode === "department" && formValue(form,"department") !== "analysis"))) return commandError("Назначение вне зоны координации недоступно.");
+    if (reference && !(mode === "done" && formValue(form,"registration-doc-role") === "result")) {
+      const existing = memoTask(reference.id);
+      if (existing) return commandError("По этой СЗ уже зарегистрирована задача "+existing.id+". Продолжите существующую работу.");
+    }
+    if (mode === "done" && !formValue(form,"result") && !(formValue(form,"registration-doc-role") === "result" && (reference || basis === "new"))) return commandError("Укажите фактический результат или приложите документ с результатом.");
+  }
   if (key === "finish" && !formValue(form,"result") && !reference && basis !== "new") {
     return commandError("Укажите фактический результат текстом или приложите документ.");
   }
@@ -1582,8 +1691,8 @@ commandForm.addEventListener("submit", event => {
   }
   if (failure.value === "stale" && entry && !key.startsWith("register")) {
     failure.value = "";
-    if (key === "take" && entry.state === "new") {
-      const colleague = persona === "night" ? "day" : "night";
+    if (key === "take" && entry.state === "new" && Object.keys(memberChoices(persona,entry.dept)).length) {
+      const colleague = Object.keys(memberChoices(persona,entry.dept))[0];
       Object.assign(entry,{owner:colleague,state:"active"});
       entry.timeline.push({text:"Задача принята в работу",actor:colleague,time:now});
       entry.rev++;
@@ -1624,8 +1733,8 @@ commandForm.addEventListener("change", event => {
   const target = event.target;
   const currentForm = new FormData(commandForm);
   if (target.id === "mode") {
-    command.reference = null;
-      commandError("");
+    if (!command.docId) command.reference = null;
+    commandError("");
     registrationFields(target.value);
     return;
   }
@@ -1661,7 +1770,10 @@ commandForm.addEventListener("click", event => {
     if (command.key.startsWith("register") && !record.restricted) {
       for (const [key,value] of Object.entries(shareable(record.facts))) {
         const input = $("#context-" + key) || $("#form-context-" + key);
-        if (input && !input.value && value) input.value = value;
+        if (input && !input.value && value) {
+          if (input.multiple) for (const option of input.options) option.selected = subjectKeys(value).includes(option.value);
+          else input.value = value;
+        }
       }
     }
     refreshTitles();
