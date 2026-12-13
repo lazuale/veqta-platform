@@ -20,12 +20,11 @@ python -m pip install --require-hashes -r requirements.lock
 
 ## Архитектура
 
-Границы приложений, ответственность модулей, API и устройство PostgreSQL описаны в [архитектуре проекта](docs/architecture.md).
+[Архитектура проекта](docs/architecture.md) описывает реализованные Portal и Workwear, API и PostgreSQL. [VEQTA Foundation 1.0](docs/platform-architecture.md) задаёт целевые контракты Tasks, Documents и рабочего пространства. [Дизайн-референс](docs/workspace-ux-specification.md) показывает их пользовательские сценарии на демонстрационных данных.
 
 ## Документация
 
 - [Организационно-функциональная модель департамента AS-IS](docs/department-process-map.md)
-- [Целевая архитектура и согласованный канон VEQTA](docs/platform-architecture.md)
 - [Операционные сценарии](docs/operational-flow-scenarios.md)
 - [Целевая спецификация рабочего пространства](docs/workspace-ux-specification.md)
 

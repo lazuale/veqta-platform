@@ -5,6 +5,20 @@
 
 VEQTA — проект Django с отдельной базой PostgreSQL для каждого контура. `config/urls.py` подключает Django Admin, Portal, Workwear и JSON API. Вход, выход и смена пароля используют штатные представления Django. Меню учитывает права пользователя.
 
+Периметр кода проверен на ревизии b7b3210 рабочей ветки. В составе приложений Django есть Portal, Workwear и штатные приложения Django. Tasks, Documents, управленческий Workspace и зарегистрированный архив Samba относятся к [целевой архитектуре](platform-architecture.md).
+
+## Зависимости и границы среды
+
+| Компонент | Зависит от | Проверяемый факт |
+|---|---|---|
+| Сборка приложения | Portal, Workwear и Django | `config/base.py` и `config/urls.py` подключают приложения и URL |
+| Portal | Django Auth, именованные URL, Bootstrap, HTMX и выбранные иконки Lucide | `portal/context_processors.py::platform_navigation` фильтрует ссылки по разрешению из конфигурации. `portal/templates/portal/base.html` подключает общие ресурсы |
+| Workwear | Django Auth, PostgreSQL и шаблон общей оболочки | Перечень доступа в `workwear/pages.py` и `workwear/http.py`. `workwear/services.py` защищает критические изменения версией и блокировкой строки. Шаблоны наследуют `portal/app_shell.html` |
+| Среда | Nginx, Gunicorn, systemd и PostgreSQL | `config/database.py` разводит Runtime и Migrator. `deploy/postgresql/access.sql` задаёт права по контурам, служебные скрипты проверяют роль и базу. [Установка и восстановление](operations.md) описывают процедуры |
+
+Видимость пункта меню дополняет серверную проверку. Runtime получает базовые DML-права для новых таблиц Migrator в схеме public. Миграции и проверка `deploy/postgresql/access.sql` закрепляют исключения для Workwear и журнала миграций. При добавлении модуля состав прав проверяется с учётом его таблиц и предметных инвариантов. Настройки и CI описывают свойства исходного кода и изолированной среды. Фактическое состояние серверов подтверждается отдельной проверкой соответствующего контура.
+
+
 | Путь | Ответственность |
 |---|---|
 | `config/base.py`, `config/urls.py` | Общие настройки, подключение приложений и состав меню |
@@ -34,10 +48,9 @@ VEQTA — проект Django с отдельной базой PostgreSQL для
 | `workwear/migrations/0008_employee_search_trigram.py` | Нормализованные поисковые поля, закрытая схема расширений, B-tree точного и GIN-поиска по подстроке |
 | `workwear/database_access.py` | Перечень обязательных объектов и защит Workwear |
 
-
 ## Нормативный стандарт интерфейса платформы
 
-[Технологический стандарт интерфейса VEQTA](ui-platform-standard.md) — обязательный архитектурный регламент для всех модулей, включая Workwear и будущий Task Manager. Он определяет версии инструментов, зоны ответственности Django, Django Templates, Bootstrap, HTMX, JavaScript, Lucide и PostgreSQL, правила межмодульного взаимодействия, тестирования, исключений и удаления легаси.
+[Технологический стандарт интерфейса VEQTA](ui-platform-standard.md) — обязательный архитектурный регламент для всех модулей, включая Workwear и будущие Tasks и Documents. Он определяет версии инструментов, зоны ответственности Django, Django Templates, Bootstrap, HTMX, JavaScript, Lucide и PostgreSQL, правила межмодульного взаимодействия, тестирования, исключений и удаления легаси.
 
 Новые экраны сразу создаются по стандарту. Workwear использует общую оболочку, Django Templates, Bootstrap, HTMX и выбранные значки Lucide.
 
