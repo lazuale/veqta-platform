@@ -71,8 +71,9 @@ sudo -u veqta-dev bash -c '
 при повторе завершённой операции дополнительно проверяется SHA-256.
 Если оригинал недоступен или отсутствует, staging сохраняется.
 
-DEV unit использует ProtectSystem=strict и ReadWritePaths только для
-archive и staging. RequiresMountsFor связывает запуск DEV с доступностью
+DEV unit использует ProtectSystem=strict и единый ReadWritePaths
+/mnt/analytics/veqta-dev. Раздельные bind mounts archive и staging
+приводят к EXDEV при hardlink. RequiresMountsFor связывает запуск DEV с доступностью
 ресурса. Проверить фактический namespace после применения. Не добавлять
 локальные drop-in. SMB ACL пока не обеспечивают изоляцию; разрешены только
 синтетические тестовые документы. См. технический долг в documents-storage.md.

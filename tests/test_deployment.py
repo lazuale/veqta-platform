@@ -605,7 +605,7 @@ if [ "$1" = show ]; then
     workers=2
     env_file="$VEQTA_TEST_DIR/etc/veqta/dev.env"
     protect=strict
-    write_paths="/mnt/analytics/veqta-dev/archive /mnt/analytics/veqta-dev/staging"
+    write_paths="/mnt/analytics/veqta-dev"
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-write-paths ]; then write_paths=/mnt/analytics; fi
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-user ]; then actor=veqta-prod; fi
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-dropin ]; then dropins=/etc/systemd/system/veqta-dev.service.d/override.conf; fi

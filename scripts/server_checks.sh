@@ -280,7 +280,7 @@ veqta_check_unit_config() {
 
   if [[ "$ENV_NAME" == dev ]]; then
     actual=$(veqta_unit_value "$state" ReadWritePaths) || return 1
-    [[ "$actual" == '/mnt/analytics/veqta-dev/archive /mnt/analytics/veqta-dev/staging' ]] || {
+    [[ "$actual" == '/mnt/analytics/veqta-dev' ]] || {
       echo 'FAIL: неверные ReadWritePaths DEV' >&2; return 1;
     }
   fi
