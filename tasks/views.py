@@ -15,6 +15,7 @@ from .forms import TaskCommandForm, TaskEditForm, TaskFilterForm, TaskRegistrati
 from .models import Task, TaskEvent, TaskPriority, TaskStatus
 from .queries import registry_tasks, task_card
 from .services import (
+    OPEN_STATUSES,
     TaskConflict,
     apply_command,
     can_assign,
@@ -137,6 +138,12 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
         if task.status == TaskStatus.COMPLETED
         else None
     )
+    show_documents = request.user.has_perm("documents.view_document")
+    can_attach = show_documents and task.deleted_at is None and task.status in OPEN_STATUSES
+    document_links = (
+        task.document_links.select_related("document").order_by("role", "document_id")
+        if show_documents else ()
+    )
     status = 409 if conflict else 400 if failed_form is not None else 200
     return render(
         request,
@@ -156,6 +163,10 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "back_url": reverse("tasks:index") + query,
             "overdue": task.is_overdue(timezone.now()),
             "result": result,
+            "document_links": document_links,
+            "show_documents": show_documents,
+            "can_attach": can_attach,
+            "can_detach": can_attach and manage,
             "history": Paginator(events, 25).get_page(request.GET.get("history")),
             "conflict": conflict,
             "unsaved_text": unsaved_text,

@@ -3,8 +3,15 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from . import task_documents
+
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("tasks/<int:pk>/documents/", task_documents.pick, name="task_document_pick"),
+    path(
+        "tasks/<int:pk>/documents/<int:document_id>/<str:role>/exclude/",
+        task_documents.detach, name="task_document_detach",
+    ),
     path("tasks/", include("tasks.urls")),
     path("documents/", include("documents.urls")),
     path("", include("portal.urls")),

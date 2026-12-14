@@ -10,7 +10,6 @@ from django.core import signing
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError
-from django.db.models import Q
 from django.forms.models import model_to_dict
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -29,6 +28,7 @@ from .forms import (
     DocumentReplacementForm,
 )
 from .models import Document, DocumentMovement, DocumentRegistration
+from .queries import registry_documents
 from .reclassification import (
     ReclassificationConflict,
     classification_snapshot,
@@ -54,32 +54,7 @@ from .validators import validate_archive_path
 @require_safe
 def index(request, *, deleted=False):
     form = DocumentFilterForm(request.GET)
-    documents = Document.objects.filter(is_deleted=deleted).select_related(
-        "direction", "document_type"
-    ).prefetch_related("organizations")
-    if form.is_valid():
-        data = form.cleaned_data
-        if data["q"]:
-            documents = documents.filter(
-                Q(title__icontains=data["q"]) | Q(original_filename__icontains=data["q"])
-            )
-        for field in ("direction", "document_type"):
-            if data[field]:
-                documents = documents.filter(**{field: data[field]})
-        if data["organization"]:
-            documents = documents.filter(organizations=data["organization"])
-        if data["date_from"]:
-            documents = documents.filter(
-                Q(period_end__gte=data["date_from"])
-                | Q(period_start__isnull=True, document_date__gte=data["date_from"])
-            )
-        if data["date_to"]:
-            documents = documents.filter(
-                Q(period_start__lte=data["date_to"])
-                | Q(period_start__isnull=True, document_date__lte=data["date_to"])
-            )
-    else:
-        documents = documents.none()
+    documents = registry_documents(form, deleted=deleted)
     page = Paginator(documents, 25).get_page(request.GET.get("page"))
     return render(request, "documents/index.html", {
         "form": form, "page": page, "deleted": deleted,
@@ -99,7 +74,13 @@ def detail(request, pk):
         pk=pk,
     )
     pending = pending_movements(document).first()
-    return render(request, "documents/detail.html", {"document": document, "pending": pending})
+    related_tasks = (
+        document.task_links.select_related("task").order_by("task_id", "role")
+        if request.user.has_perm("tasks.view_task") else ()
+    )
+    return render(request, "documents/detail.html", {
+        "document": document, "pending": pending, "related_tasks": related_tasks,
+    })
 
 
 @never_cache

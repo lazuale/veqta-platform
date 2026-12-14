@@ -62,6 +62,19 @@
         </dl>
     </div>
 </section>
+{% if perms.tasks.view_task %}
+<section class="card mb-3" aria-labelledby="document-tasks">
+    <div class="card-header bg-body"><h2 class="h5 mb-0" id="document-tasks">Связанные задачи</h2></div>
+    <ul class="list-group list-group-flush">
+        {% for link in related_tasks %}
+            <li class="list-group-item text-break">
+                <a href="{% url 'tasks:detail' link.task_id %}">З-{{ link.task_id }} — {{ link.task.title }}</a>
+                <div class="small text-body-secondary">{{ link.get_role_display }} · {% if link.task.deleted_at %}Удалена{% else %}{{ link.task.get_status_display }}{% endif %}</div>
+            </li>
+        {% empty %}<li class="list-group-item text-body-secondary">Нет связанных задач.</li>{% endfor %}
+    </ul>
+</section>
+{% endif %}
 <section class="card" aria-labelledby="document-history">
     <div class="card-header bg-body"><h2 class="h5 mb-0" id="document-history">История</h2></div>
     <ul class="list-group list-group-flush">

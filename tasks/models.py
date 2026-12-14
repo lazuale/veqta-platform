@@ -225,6 +225,11 @@ class TaskEvent(models.Model):
         ]
 
     @property
+    def document_role_label(self):
+        role = self.details.get("role")
+        return DocumentRole(role).label if role in DocumentRole.values else ""
+
+    @property
     def control_at(self):
         value = self.details.get("wait_until")
         return parse_datetime(value) if value else None

@@ -5,12 +5,14 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import Client, TestCase
+from django.urls import reverse
 
+from config.task_documents import change_task_document
 from directories.models import Direction
 from documents.models import Document, DocumentType
 from tasks.models import DocumentRole, TaskDocument, TaskEvent, TaskStatus
-from tasks.services import TaskConflict, apply_command, change_task_document, register_task
+from tasks.services import TaskConflict, apply_command, register_task
 
 
 class TaskDocumentTests(TestCase):
@@ -133,3 +135,42 @@ class TaskDocumentTests(TestCase):
                 role=DocumentRole.RESULT, text="Изменить результат",
             ))
         self.assertEqual(self.task.document_links.count(), 1)
+
+
+    def test_http_picker_and_both_cards(self):
+        self.client.force_login(self.other)
+        url = reverse("task_document_pick", args=[self.task.pk])
+        response = self.client.get(url)
+        self.assertContains(response, self.document.title)
+        self.assertNotContains(self.client.get(url, {"q": "Нет совпадения"}), self.document.title)
+        form = response.context["form"]
+        data = {
+            "version": form["version"].value(), "command_key": form["command_key"].value(),
+            "document_id": self.document.pk, "role": "basis",
+        }
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.other)
+        self.assertEqual(csrf.post(url, data).status_code, 403)
+        detail = reverse("tasks:detail", args=[self.task.pk])
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.assertContains(self.client.get(detail), self.document.title)
+        self.assertNotContains(self.client.get(detail), "Исключить связь")
+        document_detail = reverse("documents:detail", args=[self.document.pk])
+        self.assertContains(self.client.get(document_detail), f"З-{self.task.pk}")
+        exclude = reverse("task_document_detach", args=[self.task.pk, self.document.pk, "basis"])
+        self.assertEqual(self.client.get(exclude).status_code, 403)
+        self.client.force_login(self.owner)
+        form = self.client.get(exclude).context["form"]
+        data = {"version": form["version"].value(), "command_key": form["command_key"].value()}
+        self.assertEqual(self.client.post(exclude, data).status_code, 400)
+        data["text"] = "Ошибочно прикрепили"
+        self.assertRedirects(self.client.post(exclude, data), detail)
+        self.assertRedirects(self.client.post(exclude, data), detail)
+        self.assertFalse(self.task.document_links.exists())
+        self.assertContains(self.client.get(detail), "Ошибочно прикрепили")
+        self.assertContains(self.client.get(detail), self.document.title)
+        self.assertNotContains(self.client.get(document_detail), f"З-{self.task.pk}")
+        self.client.force_login(self.denied)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertNotContains(self.client.get(detail), self.document.title)
