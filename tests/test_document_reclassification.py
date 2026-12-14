@@ -640,7 +640,7 @@ class DocumentMovementTests(TransactionTestCase):
         old_detail = self.client.get(reverse("documents:detail", args=[self.document.pk]))
         self.assertContains(old_detail, "Оригинал заменён")
         self.assertNotContains(old_detail, "Заменить оригинал")
-        self.assertNotContains(old_detail, "Удалить")
+        self.assertContains(old_detail, reverse("documents:delete", args=[self.document.pk]))
         self.assertContains(self.client.get(response.url), "Взамен документа")
         self.assertContains(self.client.get(reverse("documents:index")), "Заменён")
         self.assertRedirects(self.client.get(url), reverse("documents:detail", args=[self.document.pk]))
