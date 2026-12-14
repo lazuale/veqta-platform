@@ -17,6 +17,7 @@ class TaskFieldsForm(forms.ModelForm):
             "title",
             "description",
             "direction",
+            "additional_direction",
             "organizations",
             "period_start",
             "period_end",
@@ -27,6 +28,7 @@ class TaskFieldsForm(forms.ModelForm):
             "title": forms.TextInput(attrs={"class": "form-control"}),
             "description": forms.Textarea(attrs={"class": "form-control", "rows": 4}),
             "direction": forms.Select(attrs={"class": "form-select"}),
+            "additional_direction": forms.Select(attrs={"class": "form-select"}),
             "organizations": forms.SelectMultiple(attrs={"class": "form-select", "size": 4}),
             "period_start": forms.DateInput(
                 attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"
@@ -43,10 +45,13 @@ class TaskFieldsForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["direction"].queryset = Direction.objects.filter(is_active=True)
+        self.fields["additional_direction"].queryset = Direction.objects.filter(is_active=True)
         self.fields["organizations"].queryset = Organization.objects.filter(is_active=True)
 
     def clean(self):
         data = super().clean()
+        if data.get("additional_direction") is not None and data["additional_direction"] == data.get("direction"):
+            self.add_error("additional_direction", "Дополнительное направление должно отличаться от основного.")
         start, end = data.get("period_start"), data.get("period_end")
         if start and end and end < start:
             self.add_error("period_end", "Конец периода должен быть не раньше начала.")
@@ -107,6 +112,11 @@ class TaskEditForm(TaskFieldsForm):
             self.fields["direction"].queryset = Direction.objects.filter(
                 Q(is_active=True) | Q(pk=self.instance.direction_id)
             )
+            self.fields["additional_direction"].queryset = Direction.objects.filter(
+                Q(is_active=True) | Q(pk=self.instance.additional_direction_id)
+            )
+            if self.is_bound and "additional_direction" not in self.data:
+                self.fields["additional_direction"].disabled = True
             self.fields["organizations"].queryset = Organization.objects.filter(
                 Q(is_active=True) | Q(pk__in=self.instance.organizations.values("pk"))
             )
@@ -124,7 +134,9 @@ class TaskEditForm(TaskFieldsForm):
             "command_key": self.cleaned_data["command_key"],
             "text": self.cleaned_data["text"],
             "changes": {field: self.cleaned_data[field] for field in self.Meta.fields
-                        if field in self.cleaned_data},
+                        if field in self.cleaned_data and (
+                            field != "additional_direction" or field in self.data
+                        )},
         }
 
 

@@ -102,6 +102,47 @@ class TaskTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             task.organizations.through.objects.create(task=task, organization=self.organization)
 
+    def test_mixed_directions_one_task_and_historical_edit(self):
+        additional = Direction.objects.create(code="timesheet", name="Табель")
+        fields = registration(
+            self.actor, self.direction, status=TaskStatus.IN_PROGRESS,
+            additional_direction=additional,
+        )
+        task = register_task(**fields)
+        self.assertEqual(register_task(**fields).pk, task.pk)
+        self.assertEqual(task.events.get(kind="registered").details["additional_direction_id"], additional.pk)
+        with self.assertRaises(TaskConflict):
+            register_task(**(fields | {"additional_direction": None}))
+        self.client.force_login(self.actor)
+        for direction in (self.direction, additional):
+            response = self.client.get(reverse("tasks:index"), {"direction": direction.pk})
+            self.assertEqual([item.pk for item in response.context["page"]], [task.pk])
+        self.assertEqual(registry_tasks({}, self.actor).count(), 1)
+        self.assertContains(self.client.get(reverse("tasks:detail", args=[task.pk])), additional.name)
+        with self.assertRaises(TaskConflict):
+            register_task(**registration(self.actor, self.direction, additional_direction=self.direction))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Task.objects.filter(pk=task.pk).update(additional_direction=self.direction)
+        additional.is_active = False
+        additional.save(update_fields=["is_active"])
+        with self.assertRaises(TaskConflict):
+            register_task(**registration(self.actor, self.direction, additional_direction=additional))
+        command = {
+            "task_id": task.pk, "actor": self.actor, "kind": TaskEvent.Kind.EDITED,
+            "version": 1, "command_key": uuid4(), "changes": {"additional_direction": None},
+        }
+        apply_command(**command)
+        apply_command(**command)
+        task.refresh_from_db()
+        self.assertIsNone(task.additional_direction_id)
+        self.assertEqual(task.version, 2)
+        event = task.events.get(kind="edited")
+        self.assertEqual(event.details["differences"]["additional_direction"], {
+            "before": {"id": additional.pk, "name": additional.name}, "after": None,
+        })
+        self.assertEqual(registry_tasks({"direction": additional}, self.actor).count(), 0)
+        self.assertEqual(Task.objects.count(), 1)
+
     def test_active_classification_and_authorization(self):
         self.organization.is_active = False
         self.organization.save()

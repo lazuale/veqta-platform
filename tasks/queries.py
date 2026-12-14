@@ -8,7 +8,7 @@ from .services import OPEN_STATUSES
 
 def registry_tasks(filters, actor, *, now=None):
     now = now if now is not None else timezone.now()
-    tasks = Task.objects.select_related("direction", "assignee").filter(
+    tasks = Task.objects.select_related("direction", "additional_direction", "assignee").filter(
         deleted_at__isnull=filters.get("scope") != "deleted"
     )
     if query := filters.get("q"):
@@ -16,7 +16,7 @@ def registry_tasks(filters, actor, *, now=None):
     if state := filters.get("state"):
         tasks = tasks.filter(status=state)
     if direction := filters.get("direction"):
-        tasks = tasks.filter(direction=direction)
+        tasks = tasks.filter(Q(direction=direction) | Q(additional_direction=direction))
     scope = filters.get("scope")
     if scope in {"mine", "mine_open", "attention", "check", "overdue"}:
         tasks = tasks.filter(assignee=actor)
@@ -50,6 +50,6 @@ def task_rows(tasks, now):
 
 
 def task_card():
-    return Task.objects.select_related("direction", "assignee", "created_by").prefetch_related(
+    return Task.objects.select_related("direction", "additional_direction", "assignee", "created_by").prefetch_related(
         "organizations"
     )

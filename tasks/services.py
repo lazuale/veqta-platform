@@ -116,6 +116,8 @@ def registration_details(fields, status, organization_ids, result):
         "status": status,
         "result": result,
     }
+    if fields["additional_direction"] is not None:
+        details["additional_direction_id"] = fields["additional_direction"].pk
     if status == TaskStatus.WAITING:
         details.update(wait_until=instant(fields["wait_until"]), wait_reason=fields["wait_reason"])
     return details
@@ -124,7 +126,8 @@ def registration_details(fields, status, organization_ids, result):
 @transaction.atomic
 def register_task(
     *, actor, registration_key, status, result, organizations, title, description,
-    direction, period_start, period_end, due_at, priority, wait_until=None, wait_reason=""
+    direction, period_start, period_end, due_at, priority, wait_until=None, wait_reason="",
+    additional_direction=None,
 ):
     actor = active_actor(actor, "tasks.view_task", "tasks.add_task")
     title, description, result = title.strip(), description.strip(), result.strip()
@@ -132,6 +135,7 @@ def register_task(
     if (
         not registration_key
         or not title or len(title) > 255 or not description
+        or (additional_direction is not None and additional_direction.pk == direction.pk)
         or status not in (*OPEN_STATUSES, TaskStatus.COMPLETED)
         or priority not in TaskPriority.values
         or (status == TaskStatus.COMPLETED) != bool(result)
@@ -144,6 +148,7 @@ def register_task(
         raise TaskConflict("Проверьте обязательные сведения и результат.")
     fields = {
         "title": title, "description": description, "direction": direction,
+        "additional_direction": additional_direction,
         "period_start": period_start, "period_end": period_end, "due_at": due_at,
         "priority": priority, "wait_until": wait_until, "wait_reason": wait_reason,
     }
@@ -167,8 +172,14 @@ def register_task(
         raise TaskConflict("Следующий контроль должен быть в будущем.")
 
     # Блокируем актуальные значения только для новой классификации.
-    if not Direction.objects.select_for_update().filter(pk=direction.pk, is_active=True).exists():
-        raise TaskConflict("Направление больше не активно.")
+    direction_ids = {direction.pk}
+    if additional_direction is not None:
+        direction_ids.add(additional_direction.pk)
+    active_directions = set(Direction.objects.select_for_update().filter(
+        pk__in=direction_ids, is_active=True,
+    ).order_by("pk").values_list("pk", flat=True))
+    if active_directions != direction_ids:
+        raise TaskConflict("Одно из направлений больше не активно.")
     active_ids = list(
         Organization.objects.select_for_update()
         .filter(pk__in=organization_ids, is_active=True)
@@ -190,12 +201,15 @@ def register_task(
     return task
 
 
-EDIT_FIELDS = ("title", "description", "direction", "organizations", "period_start", "period_end", "due_at", "priority")
+EDIT_FIELDS = (
+    "title", "description", "direction", "additional_direction",
+    "organizations", "period_start", "period_end", "due_at", "priority",
+)
 
 
 def edit_value(field, value):
-    if field == "direction":
-        return value.pk
+    if field in {"direction", "additional_direction"}:
+        return value.pk if value is not None else None
     if field == "organizations":
         return sorted({obj.pk for obj in value})
     if field == "due_at":
@@ -206,8 +220,8 @@ def edit_value(field, value):
 
 
 def edit_snapshot(field, value):
-    if field == "direction":
-        return {"id": value.pk, "name": value.name}
+    if field in {"direction", "additional_direction"}:
+        return {"id": value.pk, "name": value.name} if value is not None else None
     if field == "organizations":
         return [{"id": obj.pk, "name": obj.name} for obj in sorted(value, key=lambda obj: obj.pk)]
     return edit_value(field, value)
@@ -236,11 +250,22 @@ def apply_edit(actor, task, changes, details):
     if (start is None) != (end is None) or (start is not None and end < start):
         raise TaskConflict("Проверьте границы периода.")
 
-    if "direction" in changed:
-        direction = Direction.objects.select_for_update().filter(pk=changed["direction"].pk, is_active=True).first()
-        if direction is None:
-            raise TaskConflict("Направление больше не активно.")
-        changed["direction"] = direction
+    direction = changes.get("direction", task.direction)
+    additional = changes.get("additional_direction", task.additional_direction)
+    if direction is None or (additional is not None and additional.pk == direction.pk):
+        raise TaskConflict("Основное и дополнительное направления должны различаться.")
+    new_directions = {
+        changed[field].pk for field in ("direction", "additional_direction")
+        if field in changed and changed[field] is not None
+    }
+    active = {item.pk: item for item in Direction.objects.select_for_update().filter(
+        pk__in=new_directions, is_active=True,
+    ).order_by("pk")}
+    if active.keys() != new_directions:
+        raise TaskConflict("Одно из направлений больше не активно.")
+    for field in ("direction", "additional_direction"):
+        if field in changed and changed[field] is not None:
+            changed[field] = active[changed[field].pk]
     if "organizations" in changed:
         old_ids = {obj.pk for obj in before["organizations"]}
         new_ids = {obj.pk for obj in changed["organizations"]}

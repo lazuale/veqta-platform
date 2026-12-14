@@ -133,7 +133,7 @@ def pick(request, pk):
     task = get_object_or_404(Task.objects.select_related("direction"), pk=pk)
     if request.method == "GET" and (task.deleted_at or task.status not in OPEN_STATUSES):
         return redirect("tasks:detail", pk=pk)
-    initial = {"direction": task.direction_id}
+    initial = {} if task.additional_direction_id else {"direction": task.direction_id}
     if task.period_start:
         initial.update(date_from=task.period_start, date_to=task.period_end)
     # При явном поиске контекст можно изменить или сбросить; не навязываем
@@ -221,7 +221,8 @@ def _batch_keys(context):
 
 def _task_initial(task):
     initial = {
-        "direction": task.direction_id, "period_start": task.period_start,
+        "direction": None if task.additional_direction_id else task.direction_id,
+        "period_start": task.period_start,
         "period_end": task.period_end,
     }
     organizations = list(task.organizations.all())

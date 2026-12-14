@@ -27,6 +27,10 @@ class Task(models.Model):
     direction = models.ForeignKey(
         "directories.Direction", on_delete=models.PROTECT, verbose_name="Направление"
     )
+    additional_direction = models.ForeignKey(
+        "directories.Direction", on_delete=models.PROTECT, related_name="+",
+        null=True, blank=True, verbose_name="Дополнительное направление",
+    )
     organizations = models.ManyToManyField(
         "directories.Organization",
         through="TaskOrganization",
@@ -102,6 +106,10 @@ class Task(models.Model):
                 condition=Q(status=TaskStatus.WAITING, wait_until__isnull=False, wait_reason__regex=r"\S")
                 | (~Q(status=TaskStatus.WAITING) & Q(wait_until__isnull=True, wait_reason="")),
                 name="tasks_task_wait_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(additional_direction__isnull=True) | ~Q(additional_direction=F("direction")),
+                name="tasks_task_distinct_directions",
             ),
             models.CheckConstraint(condition=Q(version__gte=1), name="tasks_task_version_positive"),
             models.UniqueConstraint(
@@ -271,7 +279,7 @@ class TaskEvent(models.Model):
         def display(field, value):
             if value is None or value == []:
                 return "Не указано"
-            if field == "direction":
+            if field in {"direction", "additional_direction"}:
                 return value["name"]
             if field == "organizations":
                 return ", ".join(item["name"] for item in value)

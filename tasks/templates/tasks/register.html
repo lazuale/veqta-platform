@@ -7,7 +7,7 @@
             <span data-vq-icon="back" aria-hidden="true"></span> К задачам
         </a>
         <h1 class="h3 mb-2">Регистрация задачи</h1>
-        <p class="text-body-secondary mb-4">Первый срез DEV: только работа, для которой достаточно текстового основания и результата. Письма, вложения и смешанные СЗ будут доступны после соответствующих срезов.</p>
+        <p class="text-body-secondary mb-4">Укажите содержание работы и её направления. Документы можно прикрепить к зарегистрированной задаче.</p>
         <form method="post" class="card" hx-history="false">
             {% csrf_token %}
             {{ form.registration_key }}
@@ -20,6 +20,7 @@
                 <div>{% include "tasks/field.html" with field=form.title %}</div>
                 <div>{% include "tasks/field.html" with field=form.description %}</div>
                 <div>{% include "tasks/field.html" with field=form.direction %}</div>
+                <div>{% include "tasks/field.html" with field=form.additional_direction %}</div>
                 <details class="border-top pt-3" {% if show_context %}open{% endif %}>
                     <summary class="fw-semibold">Организации, период, срок и приоритет</summary>
                     <div class="row g-3 mt-1">

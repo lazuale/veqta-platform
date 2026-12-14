@@ -235,6 +235,10 @@
                         <dd class="mb-3">{{ task.get_priority_display }}</dd>
                         <dt class="small text-body-secondary">Направление</dt>
                         <dd class="mb-3">{{ task.direction }}</dd>
+                        {% if task.additional_direction %}
+                            <dt class="small text-body-secondary">Дополнительное направление</dt>
+                            <dd class="mb-3">{{ task.additional_direction }}</dd>
+                        {% endif %}
                         {% if task.organizations.all %}
                             <dt class="small text-body-secondary">Организации</dt>
                             <dd class="mb-3">{{ task.organizations.all|join:", " }}</dd>
