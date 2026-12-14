@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
 
-from documents.storage import publish_staged_file, stage_upload
+from documents.storage import publish_staged_file, stage_upload, storage_roots
 
 
 class DocumentStorageTests(SimpleTestCase):
@@ -66,3 +66,13 @@ class DocumentStorageTests(SimpleTestCase):
         staged_inside = stage_upload(nested, [b"original"])
         with self.assertRaises(ValueError):
             publish_staged_file(staged_inside, self.archive, "Общие/Отчёт.xlsx")
+
+    def test_dev_storage_requires_private_directories(self):
+        root = self.archive.parent
+        for path in (root, self.archive, self.staging):
+            path.chmod(0o700)
+        with self.settings(DOCUMENTS_ROOT=root):
+            self.assertEqual(storage_roots(), (self.archive, self.staging))
+            self.staging.chmod(0o750)
+            with self.assertRaises(ValueError):
+                storage_roots()

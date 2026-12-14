@@ -1,33 +1,14 @@
 """Операторский просмотр и повтор одной регистрации Documents."""
 
-import subprocess
 from uuid import UUID
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
 from documents.models import DocumentRegistration
 from documents.registration import finish_registration
-
-
-def storage_roots():
-    root = settings.DOCUMENTS_ROOT
-    archive = root / "archive"
-    staging = root / "staging"
-    for path in (root, archive, staging):
-        if path.resolve(strict=True) != path or not path.is_dir():
-            raise ValueError(f"Недопустимый каталог Documents: {path}")
-        mounts = subprocess.check_output(
-            ["/usr/bin/findmnt", "-n", "-T", str(path), "-o", "TARGET,FSTYPE"],
-            text=True, timeout=10,
-        ).splitlines()
-        if not mounts or mounts[-1].split() != ["/mnt/analytics", "cifs"]:
-            raise ValueError(f"Каталог не находится на штатном CIFS: {path}")
-    if archive.stat().st_dev != staging.stat().st_dev:
-        raise ValueError("Архив и staging должны находиться на одном ресурсе.")
-    return archive, staging
+from documents.storage import storage_roots
 
 
 class Command(BaseCommand):
@@ -64,7 +45,7 @@ class Command(BaseCommand):
         except DocumentRegistration.DoesNotExist as error:
             raise CommandError("Регистрация не найдена.") from error
         except (
-            OSError, ValueError, ValidationError, DatabaseError, subprocess.SubprocessError
+            OSError, ValueError, ValidationError, DatabaseError
         ) as error:
             raise CommandError(f"Регистрация {key} не завершена: {error}") from error
         self.stdout.write(self.style.SUCCESS(f"Регистрация {key}: документ {document.pk}"))

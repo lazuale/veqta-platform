@@ -32,7 +32,7 @@ if VEQTA_ENV not in {"dev", "prod"}:
 if VEQTA_ENV != "dev":
     raise ImproperlyConfigured("Новый фундамент VEQTA разрешён только в DEV до приёмки G08")
 IS_PRODUCTION = VEQTA_ENV == "prod"
-DOCUMENTS_ROOT = Path("/mnt/analytics") / f"veqta-{VEQTA_ENV}"
+DOCUMENTS_ROOT = Path("/var/lib/veqta-dev-documents")
 EXPECTED_DATABASE = f"veqta_{VEQTA_ENV}"
 SECRET_KEY = required("DJANGO_SECRET_KEY")
 if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("django-insecure-"):

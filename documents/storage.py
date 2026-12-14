@@ -2,10 +2,13 @@
 
 import hashlib
 import os
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
+
+from django.conf import settings
 
 from .validators import validate_archive_path
 
@@ -24,6 +27,22 @@ def _directory(path: Path) -> Path:
     if not directory.is_dir():
         raise NotADirectoryError(directory)
     return directory
+
+
+def storage_roots() -> tuple[Path, Path]:
+    """Выделенное локальное хранилище DEV, без fallback на общий SMB."""
+    root = settings.DOCUMENTS_ROOT
+    archive = root / "archive"
+    staging = root / "staging"
+    for path in (root, archive, staging):
+        if _directory(path) != path:
+            raise ValueError(f"Недопустимый каталог Documents: {path}")
+        info = path.stat()
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError(f"Каталог Documents должен принадлежать runtime UID и иметь 0700: {path}")
+    if archive.stat().st_dev != staging.stat().st_dev:
+        raise ValueError("Архив и staging должны находиться на одном ресурсе.")
+    return archive, staging
 
 
 def _sync_directory(directory: Path) -> None:
