@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.conf import settings
 
@@ -75,10 +75,12 @@ def prepare_archive_directory(archive_root: Path, relative_path: str) -> Path:
     return directory
 
 
-def stage_upload(staging_root: Path, chunks: Iterable[bytes]) -> StagedFile:
+def stage_upload(
+    staging_root: Path, chunks: Iterable[bytes], *, key: UUID | None = None
+) -> StagedFile:
     """Записывает оригинал в закрытый каталог на том же файловом ресурсе."""
     directory = _directory(staging_root)
-    path = directory / f"{uuid4().hex}.part"
+    path = directory / f"{(key or uuid4()).hex}.part"
     digest = hashlib.sha256()
     size = 0
     file = path.open("xb")

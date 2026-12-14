@@ -1,0 +1,45 @@
+{% extends "portal/app_shell.html" %}
+{% block title %}Регистрация документа — VEQTA{% endblock %}
+{% block content %}
+<header class="mb-3">
+    <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
+    <h1 class="h3 mt-2">Добавить документ</h1>
+</header>
+<form method="post" enctype="multipart/form-data" class="card" hx-history="false">
+    <div class="card-body">
+        {% csrf_token %}
+        {{ form.registration_key }}
+        {% if confirmation %}
+            <input type="hidden" name="confirmation" value="{{ confirmation }}">
+        {% else %}
+            {{ form.confirmation }}
+        {% endif %}
+        {% if form.non_field_errors %}
+            <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>
+        {% endif %}
+        {% if duplicates %}
+            <div class="alert alert-warning" role="alert">
+                <h2 class="h6">Найдены оригиналы с таким же содержимым</h2>
+                <p>Откройте существующий документ либо повторно выберите тот же файл и сохраните отдельный оригинал.</p>
+                <ul class="mb-0">
+                    {% for document in duplicates %}
+                        <li><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}</a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+        {% for field in form.visible_fields %}
+            <div class="mb-3">
+                <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                {% if field.errors %}<div class="small text-danger">{{ field.errors }}</div>{% endif %}
+            </div>
+        {% endfor %}
+    </div>
+    <div class="card-footer d-flex justify-content-end gap-2">
+        <a class="btn btn-outline-secondary" href="{% url 'documents:index' %}">Отмена</a>
+        <button class="btn btn-primary" type="submit">{% if duplicates or form.confirmation.value %}Сохранить отдельный оригинал{% else %}Зарегистрировать{% endif %}</button>
+    </div>
+</form>
+{% endblock %}

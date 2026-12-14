@@ -131,6 +131,24 @@ def prepare_archive_registration(
     )
 
 
+def registration_payload(document: Document, staged: StagedFile, organization_ids) -> dict:
+    """Единый снимок реквизитов для намерения и проверки повтора."""
+    return {
+        "title": document.title,
+        "document_type_id": document.document_type_id,
+        "direction_id": document.direction_id,
+        "organization_scope": document.organization_scope,
+        "document_date": document.document_date.isoformat() if document.document_date else None,
+        "period_start": document.period_start.isoformat() if document.period_start else None,
+        "period_end": document.period_end.isoformat() if document.period_end else None,
+        "registered_by_id": document.registered_by_id,
+        "original_filename": document.original_filename,
+        "size_bytes": staged.size_bytes,
+        "sha256": staged.sha256,
+        "organization_ids": sorted(set(organization_ids)),
+    }
+
+
 def prepare_registration(
     document: Document, staged: StagedFile, organization_ids=(), *,
     archive_root: Path | None = None,
@@ -159,20 +177,7 @@ def prepare_registration(
         if archive_root is not None:
             document.relative_path = _reserve_path(document, key, organizations, archive_root)
         document.full_clean()
-        payload = {
-            "title": document.title,
-            "document_type_id": document.document_type_id,
-            "direction_id": document.direction_id,
-            "organization_scope": document.organization_scope,
-            "document_date": document.document_date.isoformat() if document.document_date else None,
-            "period_start": document.period_start.isoformat() if document.period_start else None,
-            "period_end": document.period_end.isoformat() if document.period_end else None,
-            "registered_by_id": document.registered_by_id,
-            "original_filename": document.original_filename,
-            "size_bytes": staged.size_bytes,
-            "sha256": staged.sha256,
-            "organization_ids": organization_ids,
-        }
+        payload = registration_payload(document, staged, organization_ids)
         return DocumentRegistration.objects.create(
             pk=key, relative_path=document.relative_path, payload=payload
         )

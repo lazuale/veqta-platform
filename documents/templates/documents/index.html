@@ -2,9 +2,14 @@
 {% block title %}Документы — VEQTA{% endblock %}
 {% block content %}
 <section id="document-registry" aria-labelledby="document-registry-title" hx-history="false">
-    <header class="mb-4">
+    <header class="mb-4 d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div>
         <h1 class="h3 mb-1" id="document-registry-title">Документы</h1>
         <p class="text-body-secondary mb-0">Зарегистрированные оригиналы департамента.</p>
+        </div>
+        {% if perms.documents.add_document %}
+            <a class="btn btn-primary" href="{% url 'documents:register' %}">Добавить документ</a>
+        {% endif %}
     </header>
     <form class="row g-2 align-items-start mb-3"
           method="get" action="{% url 'documents:index' %}"
