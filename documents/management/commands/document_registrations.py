@@ -1,5 +1,6 @@
 """Операторский просмотр и повтор одной регистрации Documents."""
 
+import subprocess
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
@@ -45,7 +46,7 @@ class Command(BaseCommand):
         except DocumentRegistration.DoesNotExist as error:
             raise CommandError("Регистрация не найдена.") from error
         except (
-            OSError, ValueError, ValidationError, DatabaseError
+            OSError, ValueError, ValidationError, DatabaseError, subprocess.SubprocessError
         ) as error:
             raise CommandError(f"Регистрация {key} не завершена: {error}") from error
         self.stdout.write(self.style.SUCCESS(f"Регистрация {key}: документ {document.pk}"))

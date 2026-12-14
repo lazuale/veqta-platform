@@ -2,7 +2,7 @@
 
 import hashlib
 import os
-import stat
+import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,18 +30,22 @@ def _directory(path: Path) -> Path:
 
 
 def storage_roots() -> tuple[Path, Path]:
-    """Выделенное локальное хранилище DEV, без fallback на общий SMB."""
+    """Проверяет выделенные корни на действующем CIFS, без локального fallback."""
     root = settings.DOCUMENTS_ROOT
     archive = root / "archive"
     staging = root / "staging"
-    for path in (root, archive, staging):
+    mount = Path("/mnt/analytics")
+    for path in (mount, root, archive, staging):
         if _directory(path) != path:
             raise ValueError(f"Недопустимый каталог Documents: {path}")
-        info = path.stat()
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise ValueError(f"Каталог Documents должен принадлежать runtime UID и иметь 0700: {path}")
-    if archive.stat().st_dev != staging.stat().st_dev:
-        raise ValueError("Архив и staging должны находиться на одном ресурсе.")
+        types = subprocess.check_output(
+            ["/usr/bin/findmnt", "-n", "-T", str(path), "-o", "FSTYPE"],
+            text=True, timeout=10,
+        ).splitlines()
+        if not types or types[-1].strip() != "cifs":
+            raise ValueError(f"Каталог не находится на штатном CIFS: {path}")
+        if path.stat().st_dev != mount.stat().st_dev:
+            raise ValueError(f"Каталог находится на другом ресурсе: {path}")
     return archive, staging
 
 

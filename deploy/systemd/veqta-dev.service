@@ -2,6 +2,7 @@
 Description=VEQTA Platform DEV
 After=network.target postgresql.service
 Wants=postgresql.service
+RequiresMountsFor=/mnt/analytics/veqta-dev/archive /mnt/analytics/veqta-dev/staging
 
 [Service]
 Type=simple
@@ -18,8 +19,7 @@ UMask=0027
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-StateDirectory=veqta-dev-documents veqta-dev-documents/archive veqta-dev-documents/staging
-StateDirectoryMode=0700
+ReadWritePaths=/mnt/analytics/veqta-dev/archive /mnt/analytics/veqta-dev/staging
 ProtectHome=true
 
 [Install]

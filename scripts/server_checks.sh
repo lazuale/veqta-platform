@@ -261,7 +261,7 @@ veqta_check_unit_config() {
     -p NeedDaemonReload -p FragmentPath -p DropInPaths -p Type \
     -p Restart -p RestartUSec -p UMask -p NoNewPrivileges -p PrivateTmp \
     -p ProtectSystem -p ProtectHome -p EnvironmentFiles -p Environment \
-    -p StateDirectory -p StateDirectoryMode -p UnsetEnvironment -p ExecStart) || return 1
+    -p ReadWritePaths -p UnsetEnvironment -p ExecStart) || return 1
 
   for expected in \
     "User=$ACTOR" "Group=$ACTOR" \
@@ -279,12 +279,10 @@ veqta_check_unit_config() {
   done
 
   if [[ "$ENV_NAME" == dev ]]; then
-    actual=$(veqta_unit_value "$state" StateDirectory) || return 1
-    [[ "$actual" == 'veqta-dev-documents veqta-dev-documents/archive veqta-dev-documents/staging' ]] || {
-      echo 'FAIL: неверный StateDirectory DEV' >&2; return 1;
+    actual=$(veqta_unit_value "$state" ReadWritePaths) || return 1
+    [[ "$actual" == '/mnt/analytics/veqta-dev/archive /mnt/analytics/veqta-dev/staging' ]] || {
+      echo 'FAIL: неверные ReadWritePaths DEV' >&2; return 1;
     }
-    actual=$(veqta_unit_value "$state" StateDirectoryMode) || return 1
-    [[ "$actual" == 0700 ]] || { echo 'FAIL: неверный StateDirectoryMode DEV' >&2; return 1; }
   fi
 
   actual=$(veqta_unit_value "$state" EnvironmentFiles) || actual=''

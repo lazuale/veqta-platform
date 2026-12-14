@@ -1,6 +1,7 @@
 import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
@@ -67,12 +68,10 @@ class DocumentStorageTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             publish_staged_file(staged_inside, self.archive, "Общие/Отчёт.xlsx")
 
-    def test_dev_storage_requires_private_directories(self):
-        root = self.archive.parent
-        for path in (root, self.archive, self.staging):
-            path.chmod(0o700)
-        with self.settings(DOCUMENTS_ROOT=root):
-            self.assertEqual(storage_roots(), (self.archive, self.staging))
-            self.staging.chmod(0o750)
-            with self.assertRaises(ValueError):
-                storage_roots()
+    def test_storage_roots_rejects_non_cifs_mount(self):
+        with (
+            patch("documents.storage._directory", side_effect=lambda path: path),
+            patch("documents.storage.subprocess.check_output", return_value="ext4\n"),
+            self.assertRaises(ValueError),
+        ):
+            storage_roots()
