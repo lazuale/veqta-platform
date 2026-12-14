@@ -87,9 +87,12 @@ class DocumentRegistrationForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
-        if "organization_scope" in data and "organizations" in data:
-            if bool(data["organizations"]) != (data["organization_scope"] == OrganizationScope.ORGANIZATIONS):
-                self.add_error("organizations", "Укажите организации либо выберите общую принадлежность.")
+        if (
+            "organization_scope" in data and "organizations" in data
+            and bool(data["organizations"])
+            != (data["organization_scope"] == OrganizationScope.ORGANIZATIONS)
+        ):
+            self.add_error("organizations", "Укажите организации либо выберите общую принадлежность.")
         start, end = data.get("period_start"), data.get("period_end")
         if bool(start) != bool(end) or (start and end and end < start):
             self.add_error("period_end", "Укажите обе корректные границы периода.")

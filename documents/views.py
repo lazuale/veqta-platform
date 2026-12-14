@@ -190,6 +190,19 @@ def register(request):
             form.add_error(None, f"Операция {key} уже выполняется или требует проверки.")
             return _registration_response(request, form, status=409)
 
+        # Первый запрос мог завершить COMMIT и очистить staging между
+        # начальным SELECT и нашим эксклюзивным созданием файла.
+        existing = DocumentRegistration.objects.filter(pk=key).first()
+        if existing is not None:
+            if existing.document_id is None:
+                form.add_error(None, f"Операция {key} требует операторской проверки.")
+                return _registration_response(request, form, status=409)
+            staged.path.unlink()
+            if existing.payload != payload:
+                form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
+                return _registration_response(request, form, status=409)
+            return redirect("documents:detail", pk=existing.document_id)
+
         try:
             result = register_employee_original(
                 actor=request.user, document=document, staged=staged,
@@ -207,9 +220,15 @@ def register(request):
             return _registration_response(
                 request, form, duplicates=duplicates, confirmation=confirmation, status=409,
             )
+        except ValidationError:
+            # При обычном отказе до намерения разрешаем исправить форму.
+            # При наличии намерения или ошибке БД не удаляем staging.
+            if not DocumentRegistration.objects.filter(pk=key).exists():
+                staged.path.unlink()
+            raise
         return redirect("documents:detail", pk=result.pk)
     except ValidationError as error:
-        form.add_error(None, error)
+        form.add_error(None, error.messages)
         return _registration_response(request, form, status=400)
     except (OSError, ValueError, DatabaseError, subprocess.SubprocessError):
         logger.exception("HTTP-регистрация %s не завершена", key)

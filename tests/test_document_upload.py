@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models import QuerySet
 from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -105,3 +106,36 @@ class DocumentUploadTests(TransactionTestCase):
         self.assertEqual(csrf_client.post(self.url, {"registration_key": ticket}).status_code, 403)
         self.assertFalse(DocumentRegistration.objects.exists())
         self.assertFalse(list(self.staging.iterdir()))
+
+
+    def test_completed_operation_between_lookup_and_staging_creation(self):
+        ticket = self.ticket()
+        first = self.post(ticket)
+        self.assertEqual(first.status_code, 302)
+        original_first = QuerySet.first
+        skipped = False
+
+        def miss_once(queryset):
+            nonlocal skipped
+            if queryset.model is DocumentRegistration and not skipped:
+                skipped = True
+                return None
+            return original_first(queryset)
+
+        with patch.object(QuerySet, "first", miss_once):
+            repeated = self.post(ticket)
+        self.assertTrue(skipped)
+        self.assertEqual(repeated.status_code, 302)
+        self.assertEqual(repeated.url, first.url)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(DocumentEvent.objects.count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_correctable_rejection_does_not_block_same_ticket(self):
+        ticket = self.ticket()
+        with override_settings(DOCUMENTS_UNC_ROOT=""):
+            rejected = self.post(ticket)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertFalse(DocumentRegistration.objects.exists())
+        self.assertFalse(list(self.staging.iterdir()))
+        self.assertEqual(self.post(ticket).status_code, 302)
