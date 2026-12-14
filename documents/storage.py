@@ -59,7 +59,7 @@ def stage_upload(staging_root: Path, chunks: Iterable[bytes]) -> StagedFile:
 
 
 def publish_staged_file(
-    staged: StagedFile, archive_root: Path, relative_path: str
+    staged: StagedFile, archive_root: Path, relative_path: str, *, resume: bool = False
 ) -> Path:
     """Публикует готовый оригинал без перезаписи; staging остаётся для сверки."""
     validate_archive_path(relative_path)
@@ -80,6 +80,16 @@ def publish_staged_file(
         ):
             raise OSError("Нарушена целостность временного оригинала.")
     # FileExistsError — коллизия имени. Никакого fallback на rename/copy.
-    os.link(staged.path, destination)
+    try:
+        os.link(staged.path, destination)
+    except FileExistsError:
+        # Только повтор той же физической публикации, а не совпадение хеша.
+        if (
+            not resume
+            or destination.is_symlink()
+            or not destination.is_file()
+            or not destination.samefile(staged.path)
+        ):
+            raise
     _sync_directory(destination.parent)
     return destination

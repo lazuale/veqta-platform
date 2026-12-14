@@ -1,0 +1,97 @@
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TransactionTestCase
+
+from directories.models import Direction, Organization
+from documents.models import Document, DocumentEvent, DocumentRegistration, DocumentType
+from documents.registration import finish_registration, prepare_registration
+from documents.storage import stage_upload
+
+
+class DocumentRegistrationTests(TransactionTestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.archive = root / "archive"
+        self.staging = root / "staging"
+        self.archive.mkdir()
+        self.staging.mkdir()
+        self.actor = get_user_model().objects.create_user(username="registrar")
+        self.kind = DocumentType.objects.create(code="report", name="Отчёт")
+        self.direction = Direction.objects.create(code="waybills", name="Путевые листы")
+        self.org = Organization.objects.create(name="Организация")
+
+    def prepare(self):
+        staged = stage_upload(self.staging, [b"original"])
+        document = Document(
+            title="Отчёт", document_type=self.kind, direction=self.direction,
+            organization_scope="organizations", document_date=date(2026, 12, 14),
+            registered_by=self.actor, original_filename="source.xlsx",
+            relative_path="Отчёт.xlsx",
+        )
+        operation = prepare_registration(document, staged, [self.org.pk])
+        return staged, operation
+
+    def finish(self, operation):
+        return finish_registration(
+            operation.pk, archive_root=self.archive, staging_root=self.staging
+        )
+
+    def test_registration_recovers_after_publication_and_rollback(self):
+        staged, operation = self.prepare()
+        destination = self.archive / operation.relative_path
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(destination.exists())
+        with patch("documents.registration.DocumentEvent.objects.create", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.finish(operation)
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(DocumentEvent.objects.exists())
+        operation.refresh_from_db()
+        self.assertIsNone(operation.document_id)
+        self.assertEqual(destination.read_bytes(), b"original")
+        self.assertTrue(staged.path.exists())
+        document = self.finish(operation)
+        self.assertEqual(document.organizations.get(), self.org)
+        self.assertEqual(document.sha256, staged.sha256)
+        self.assertEqual(document.events.get().kind, DocumentEvent.Kind.REGISTERED)
+        self.assertFalse(staged.path.exists())
+        self.assertEqual(self.finish(operation).pk, document.pk)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(DocumentEvent.objects.count(), 1)
+
+    def test_unrelated_file_with_identical_bytes_is_not_adopted(self):
+        staged, operation = self.prepare()
+        destination = self.archive / operation.relative_path
+        destination.write_bytes(b"original")
+        with self.assertRaises(FileExistsError):
+            self.finish(operation)
+        self.assertEqual(destination.read_bytes(), b"original")
+        self.assertTrue(staged.path.exists())
+        self.assertFalse(Document.objects.exists())
+        self.assertIsNone(DocumentRegistration.objects.get(pk=operation.pk).document_id)
+
+    def test_missing_staging_is_not_registered(self):
+        staged, operation = self.prepare()
+        staged.path.unlink()
+        with self.assertRaises(ValueError):
+            self.finish(operation)
+        self.assertFalse(Document.objects.exists())
+
+    def test_invalid_organization_scope_is_rejected_before_intent(self):
+        staged = stage_upload(self.staging, [b"original"])
+        document = Document(
+            title="Отчёт", document_type=self.kind, direction=self.direction,
+            organization_scope="common", document_date=date(2026, 12, 14),
+            registered_by=self.actor, original_filename="source.xlsx",
+            relative_path="Отчёт.xlsx",
+        )
+        with self.assertRaises(ValidationError):
+            prepare_registration(document, staged, [self.org.pk])
+        self.assertFalse(DocumentRegistration.objects.exists())

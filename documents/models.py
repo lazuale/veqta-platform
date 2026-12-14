@@ -119,3 +119,23 @@ class DocumentEvent(models.Model):
             models.UniqueConstraint(fields=["document"], condition=Q(kind="registered"), name="documents_event_registration_uq"),
         ]
 
+
+class DocumentRegistration(models.Model):
+    """Долговечное намерение; документ появляется только после публикации."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    relative_path = models.CharField(max_length=512, validators=[validate_archive_path])
+    payload = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    document = models.OneToOneField(
+        "documents.Document", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                Lower("relative_path"), condition=Q(document__isnull=True),
+                name="documents_pending_path_ci_uq",
+            ),
+        ]
