@@ -11,7 +11,7 @@ from django.db import transaction
 from directories.models import Organization
 
 from .models import Document, DocumentEvent, DocumentRegistration, OrganizationScope
-from .storage import StagedFile, publish_staged_file
+from .storage import StagedFile, publish_staged_file, verify_original
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,8 @@ def finish_registration(
     staged_path = staging_root / f"{key.hex}.part"
     with transaction.atomic(durable=True):
         operation = DocumentRegistration.objects.select_for_update().get(pk=key)
-        if operation.document_id is not None:
+        already_registered = operation.document_id is not None
+        if already_registered:
             document = operation.document
         else:
             fields = operation.payload.copy()
@@ -91,7 +92,19 @@ def finish_registration(
             operation.save(update_fields=["document"])
     # При исключении COMMIT этот код не выполняется, даже если исход неизвестен.
     try:
-        staged_path.unlink(missing_ok=True)
+        if staged_path.exists() or staged_path.is_symlink():
+            destination = archive_root / document.relative_path
+            if (
+                staged_path.is_symlink()
+                or destination.is_symlink()
+                or not destination.samefile(staged_path)
+            ):
+                raise OSError("Staging не соответствует зарегистрированному оригиналу.")
+            if already_registered:
+                verify_original(
+                    destination, StagedFile(staged_path, document.size_bytes, document.sha256)
+                )
+            staged_path.unlink(missing_ok=True)
     except OSError:
         logger.warning("Staging регистрации %s требует повторной очистки", key, exc_info=True)
     return document

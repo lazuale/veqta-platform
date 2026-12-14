@@ -58,7 +58,7 @@ def stage_upload(staging_root: Path, chunks: Iterable[bytes]) -> StagedFile:
     return StagedFile(path=path, size_bytes=size, sha256=digest.hexdigest())
 
 
-def _verify_original(path: Path, staged: StagedFile) -> None:
+def verify_original(path: Path, staged: StagedFile) -> None:
     with path.open("rb") as file:
         if (
             os.fstat(file.fileno()).st_size != staged.size_bytes
@@ -82,7 +82,7 @@ def publish_staged_file(
     # Каталоги создаёт вызывающий сервис. Не следуем за ссылками в архиве.
     if _directory(destination.parent) != destination.parent:
         raise ValueError("Ссылки в архивном пути недопустимы.")
-    _verify_original(staged.path, staged)
+    verify_original(staged.path, staged)
     # FileExistsError — коллизия имени. Никакого fallback на rename/copy.
     try:
         os.link(staged.path, destination)
@@ -97,5 +97,5 @@ def publish_staged_file(
             raise
     _sync_directory(destination.parent)
     # Проверяем чтение именно по опубликованному пути до фиксации БД.
-    _verify_original(destination, staged)
+    verify_original(destination, staged)
     return destination

@@ -1,11 +1,13 @@
 import errno
 from datetime import date
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.test import TransactionTestCase
 
 from directories.models import Direction, Organization
@@ -124,3 +126,33 @@ class DocumentRegistrationTests(TransactionTestCase):
         with self.assertRaises(ValidationError):
             prepare_registration(document, staged, [self.org.pk])
         self.assertFalse(DocumentRegistration.objects.exists())
+
+    def test_operator_lists_and_resumes_pending_registration(self):
+        staged, operation = self.prepare()
+        output = StringIO()
+        call_command("document_registrations", stdout=output)
+        self.assertIn(str(operation.pk), output.getvalue())
+        with patch(
+            "documents.management.commands.document_registrations.storage_roots",
+            return_value=(self.archive, self.staging),
+        ):
+            call_command("document_registrations", "--resume", str(operation.pk), stdout=output)
+        operation.refresh_from_db()
+        self.assertIsNotNone(operation.document_id)
+        self.assertFalse(staged.path.exists())
+        output = StringIO()
+        call_command("document_registrations", stdout=output)
+        self.assertNotIn(str(operation.pk), output.getvalue())
+
+    def test_cleanup_keeps_staging_when_registered_original_is_missing(self):
+        staged, operation = self.prepare()
+        with (
+            patch.object(Path, "unlink", side_effect=OSError("cleanup interrupted")),
+            self.assertLogs("documents.registration", level="WARNING"),
+        ):
+            document = self.finish(operation)
+        self.assertTrue(staged.path.exists())
+        (self.archive / operation.relative_path).unlink()
+        with self.assertLogs("documents.registration", level="WARNING"):
+            self.assertEqual(self.finish(operation).pk, document.pk)
+        self.assertEqual(staged.path.read_bytes(), b"original")
