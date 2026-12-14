@@ -316,9 +316,9 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
 BATCH_SALT = "documents.batch"
 
 
-def _batch_response(request, common, originals, ticket, *, status=200):
+def _batch_response(request, common, originals, ticket, *, status=200, task=None):
     return render(request, "documents/register_batch.html", {
-        "common": common, "originals": originals, "ticket": ticket,
+        "common": common, "originals": originals, "ticket": ticket, "task": task,
     }, status=status)
 
 
@@ -347,17 +347,27 @@ def register_batch(request):
         common.add_error(None, "Форма устарела. Откройте новую регистрацию группы.")
         return _batch_response(request, common, originals, ticket, status=400)
 
+    return _process_batch(request, common, originals, ticket, batch_key)
+
+
+def _process_batch(
+    request, common, originals, ticket, batch_key, *, task=None, context=None, submit=None, resume=None,
+):
+    """Общий пакетный сценарий после проверки формы и подписанного билета."""
+    def respond(status):
+        return _batch_response(request, common, originals, ticket, status=status, task=task)
+
     selected = []
     for index, row in enumerate(originals):
         original = row.cleaned_data.get("original")
         if len(request.FILES.getlist(row.add_prefix("original"))) > 1:
             row.add_error("original", "В каждой позиции допустим один файл.")
-            return _batch_response(request, common, originals, ticket, status=400)
+            return respond(400)
         if original:
             selected.append((index, row, original))
     if not selected or sum(original.size for _, _, original in selected) > DEV_MAX_ORIGINAL_BYTES:
         common.add_error(None, "Выберите файлы суммарным размером до 1 МиБ.")
-        return _batch_response(request, common, originals, ticket, status=400)
+        return respond(400)
 
     prepared = []
     # Проверяем все выбранные реквизиты до первой записи.
@@ -378,7 +388,7 @@ def register_batch(request):
                 row.add_error(None, [f"{label or ''}: {error}" for error in errors])
         prepared.append((row, form, uuid5(batch_key, str(index))))
     if any(row.errors for row, _, _ in prepared):
-        return _batch_response(request, common, originals, ticket, status=400)
+        return respond(400)
 
     # Пустые позиции могут уже быть зарегистрированы при предыдущем POST.
     for index, row in enumerate(originals):
@@ -392,12 +402,14 @@ def register_batch(request):
 
     status = 200
     for row, form, key in prepared:
-        row.result = _submit_original(request.user, form, key)
+        row.result = _submit_original(
+            request.user, form, key, context=context, submit=submit, resume=resume,
+        )
         if row.result["status"] != 302:
             status = max(status, row.result["status"])
             for errors in form.errors.values():
                 row.add_error(None, list(errors))
-    return _batch_response(request, common, originals, ticket, status=status)
+    return respond(status)
 
 
 @never_cache

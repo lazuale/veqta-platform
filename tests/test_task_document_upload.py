@@ -13,7 +13,13 @@ from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 
 from directories.models import Direction, Organization
-from documents.models import ArchivePolicy, Document, DocumentEvent, DocumentRegistration, DocumentType
+from documents.models import (
+    ArchivePolicy,
+    Document,
+    DocumentEvent,
+    DocumentRegistration,
+    DocumentType,
+)
 from documents.registration import finish_registration
 from tasks.models import TaskDocumentRegistration, TaskEvent, TaskStatus
 from tasks.services import TaskConflict, apply_command, register_task
@@ -141,3 +147,108 @@ class TaskDocumentUploadTests(TransactionTestCase):
             task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
             version=self.task.version, command_key=uuid4(), text="Готово",
         )
+
+
+    def batch_ticket(self):
+        response = self.client.get(reverse("task_document_register_batch", args=[self.task.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["common"]["direction"].value(), self.direction.pk)
+        return response.context["ticket"]
+
+    def batch_post(self, ticket, **overrides):
+        return self.client.post(reverse("task_document_register_batch", args=[self.task.pk]), {
+            "batch_ticket": ticket, "document_type": self.kind.pk,
+            "title": "Общий отчёт", "direction": self.direction.pk,
+            "organization_scope": "organizations", "organizations": [self.organization.pk],
+            "period_start": "2026-12-01", "period_end": "2026-12-31", "role": "material",
+            "form-TOTAL_FORMS": "3", "form-INITIAL_FORMS": "0", **overrides,
+        })
+
+    def test_batch_partial_duplicate_and_retry_preserves_task_context(self):
+        ticket = self.batch_ticket()
+        response = self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"same"),
+            "form-1-original": SimpleUploadedFile("second.txt", b"same"),
+            "form-2-original": SimpleUploadedFile("third.txt", b"distinct"),
+            "form-2-title": "Уточнение",
+        })
+        self.assertEqual(response.status_code, 409)
+        rows = response.context["originals"].forms
+        self.assertEqual(rows[0].result["status"], 302)
+        self.assertEqual(rows[2].result["status"], 302)
+        confirmation = rows[1].result["confirmation"]
+        self.assertEqual(self.task.document_links.count(), 2)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.version, 3)
+
+        def retry(**overrides):
+            return self.batch_post(ticket, **({
+                "form-1-original": SimpleUploadedFile("second.txt", b"same"),
+                "form-1-confirmation": confirmation,
+            } | overrides))
+
+        self.assertEqual(retry(role="result").status_code, 400)
+        accepted = retry()
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.context["originals"].forms[0].result["status"], 302)
+        self.assertEqual(accepted.context["originals"].forms[2].result["status"], 302)
+        self.assertEqual(retry().status_code, 200)
+        self.assertEqual(Document.objects.count(), 3)
+        self.assertEqual(DocumentRegistration.objects.count(), 3)
+        self.assertEqual(self.task.document_links.filter(role="material").count(), 3)
+        self.assertEqual(self.task.events.filter(kind="document_attached").count(), 3)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.version, 4)
+        self.assertEqual(Document.objects.get(original_filename="third.txt").title, "Уточнение")
+        self.assertFalse(list(self.staging.iterdir()))
+        call_command("document_reconcile", hash=True)
+
+    def test_batch_rejects_external_task_version_change(self):
+        ticket = self.batch_ticket()
+        self.assertEqual(self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"first"),
+        }).status_code, 200)
+        self.task.refresh_from_db()
+        apply_command(
+            task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMMENT,
+            version=self.task.version, command_key=uuid4(), text="Изменился контекст",
+        )
+        response = self.batch_post(ticket, **{
+            "form-1-original": SimpleUploadedFile("second.txt", b"second"),
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.context["originals"].forms[0].result["status"], 302)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(self.task.document_links.count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_batch_recovers_failed_position_without_repeating_successes(self):
+        ticket = self.batch_ticket()
+        create_event = TaskEvent.objects.create
+        failed = False
+
+        def fail_first(**kwargs):
+            nonlocal failed
+            if kwargs["kind"] == TaskEvent.Kind.DOCUMENT_ATTACHED and not failed:
+                failed = True
+                raise OSError("interrupted")
+            return create_event(**kwargs)
+
+        with patch.object(TaskEvent.objects, "create", side_effect=fail_first):
+            response = self.batch_post(ticket, **{
+                "form-0-original": SimpleUploadedFile("first.txt", b"first"),
+                "form-1-original": SimpleUploadedFile("second.txt", b"second"),
+            })
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.context["originals"].forms[1].result["status"], 302)
+        intent = TaskDocumentRegistration.objects.get(registration__document__isnull=True)
+        call_command("task_document_registrations", "--resume", str(intent.pk))
+        retry = self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"first"),
+        })
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertEqual(self.task.document_links.count(), 2)
+        self.assertEqual(self.task.events.filter(kind="document_attached").count(), 2)
+        self.assertFalse(list(self.staging.iterdir()))
+        call_command("document_reconcile", hash=True)

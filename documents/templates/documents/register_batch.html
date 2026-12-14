@@ -2,9 +2,14 @@
 {% block title %}Регистрация группы документов — VEQTA{% endblock %}
 {% block content %}
 <header class="mb-3">
-    <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
-    <h1 class="h3 mt-2">Добавить несколько документов</h1>
-    <p class="text-body-secondary">DEV: до трёх синтетических файлов, суммарно до 1 МиБ. Каждый оригинал регистрируется отдельно.</p>
+    {% if task %}
+        <a class="small link-secondary" href="{% url 'tasks:detail' task.pk %}">З-{{ task.pk }} — {{ task.title }}</a>
+        <h1 class="h3 mt-2">Добавить несколько оригиналов к задаче</h1>
+    {% else %}
+        <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
+        <h1 class="h3 mt-2">Добавить несколько документов</h1>
+    {% endif %}
+    <p class="text-body-secondary">DEV: до трёх синтетических файлов, суммарно до 1 МиБ. Каждый оригинал регистрируется отдельно.{% if task %} Назначение общее для группы; другие назначения можно добавить отдельно.{% endif %}</p>
 </header>
 <form method="post" enctype="multipart/form-data" hx-history="false">
     {% csrf_token %}
@@ -37,7 +42,7 @@
                 {% endif %}
                 {% if row.result.duplicates %}
                     <div class="alert alert-warning" role="alert">
-                        <p>Совпадает содержимое. Можно открыть существующий оригинал или повторно выбрать тот же файл в этой позиции для отдельной регистрации.</p>
+                        <p>Совпадает содержимое. {% if task %}Можно <a href="{% url 'task_document_pick' task.pk %}">прикрепить существующий оригинал</a> или повторно выбрать тот же файл для отдельной регистрации.{% else %}Можно открыть существующий оригинал или повторно выбрать тот же файл в этой позиции для отдельной регистрации.{% endif %}</p>
                         {% for document in row.result.duplicates %}
                             <div><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}{% if document.is_deleted %} (удалён){% elif document.replaced_by_id %} (заменён){% endif %}</a></div>
                         {% endfor %}
@@ -83,7 +88,7 @@
         </fieldset>
     {% endfor %}
     <div class="d-flex flex-wrap justify-content-end gap-2">
-        <a class="btn btn-outline-secondary" href="{% url 'documents:index' %}">К реестру</a>
+        {% if task %}<a class="btn btn-outline-secondary" href="{% url 'tasks:detail' task.pk %}">К задаче</a>{% else %}<a class="btn btn-outline-secondary" href="{% url 'documents:index' %}">К реестру</a>{% endif %}
         <button class="btn btn-primary" type="submit">Зарегистрировать выбранные оригиналы</button>
     </div>
 </form>
