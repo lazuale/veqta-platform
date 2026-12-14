@@ -65,6 +65,22 @@ def can_reopen(actor, task):
     )
 
 
+def can_edit(actor, task):
+    return task.deleted_at is None and task.status in OPEN_STATUSES and (
+        can_complete(actor, task) or can_coordinate(actor, task)
+    )
+
+
+def can_change_due(actor, task):
+    if actor.has_perm("tasks.change_task") or not actor.has_perm("tasks.coordinate_task"):
+        return True
+    if task.due_at is None:
+        return True
+    event = task.events.filter(details__has_key="due_set_by_management").first()
+    # Для прежних данных без доказанного происхождения не разрешаем ведущему менять срок.
+    return event is not None and event.details["due_set_by_management"] is False
+
+
 def eligible_assignees(actor, task):
     users = get_user_model().objects.filter(is_active=True).exclude(pk=task.assignee_id)
     if not can_assign(actor, task):
@@ -143,7 +159,7 @@ def register_task(
     )
     if not created:
         event = task.events.get(kind=TaskEvent.Kind.REGISTERED)
-        if event.details != details:
+        if {key: value for key, value in event.details.items() if key != "due_set_by_management"} != details:
             raise TaskConflict("Этот ключ уже использован для другой регистрации. Откройте новую форму.")
         return task
 
@@ -163,7 +179,8 @@ def register_task(
     task.organizations.set(active_ids)
     TaskEvent.objects.create(
         task=task, actor=actor, kind=TaskEvent.Kind.REGISTERED,
-        created_at=task.created_at, details=details, text=wait_reason,
+        created_at=task.created_at,
+        details=details | {"due_set_by_management": actor.has_perm("tasks.change_task")}, text=wait_reason,
         next_assignee=task.assignee,
     )
     if status == TaskStatus.IN_PROGRESS:
@@ -173,8 +190,82 @@ def register_task(
     return task
 
 
+EDIT_FIELDS = ("title", "description", "direction", "organizations", "period_start", "period_end", "due_at", "priority")
+
+
+def edit_value(field, value):
+    if field == "direction":
+        return value.pk
+    if field == "organizations":
+        return sorted({obj.pk for obj in value})
+    if field == "due_at":
+        return instant(value)
+    if field in {"period_start", "period_end"}:
+        return value.isoformat() if value else None
+    return value
+
+
+def edit_snapshot(field, value):
+    if field == "direction":
+        return {"id": value.pk, "name": value.name}
+    if field == "organizations":
+        return [{"id": obj.pk, "name": obj.name} for obj in sorted(value, key=lambda obj: obj.pk)]
+    return edit_value(field, value)
+
+
+def apply_edit(actor, task, changes, details):
+    if not can_edit(actor, task):
+        raise PermissionDenied
+    if not can_complete(actor, task) and set(changes) != {"priority"}:
+        raise PermissionDenied
+
+    before = {field: getattr(task, field) for field in changes if field != "organizations"}
+    if "organizations" in changes:
+        before["organizations"] = list(task.organizations.all())
+    changed = {
+        field: value for field, value in changes.items()
+        if edit_value(field, value) != edit_value(field, before[field])
+    }
+    if not changed:
+        raise TaskConflict("Нет изменений для сохранения.")
+    if "due_at" in changed and not can_change_due(actor, task):
+        raise PermissionDenied
+
+    start = changes.get("period_start", task.period_start)
+    end = changes.get("period_end", task.period_end)
+    if (start is None) != (end is None) or (start is not None and end < start):
+        raise TaskConflict("Проверьте границы периода.")
+
+    if "direction" in changed:
+        direction = Direction.objects.select_for_update().filter(pk=changed["direction"].pk, is_active=True).first()
+        if direction is None:
+            raise TaskConflict("Направление больше не активно.")
+        changed["direction"] = direction
+    if "organizations" in changed:
+        old_ids = {obj.pk for obj in before["organizations"]}
+        new_ids = {obj.pk for obj in changed["organizations"]}
+        organizations = list(Organization.objects.select_for_update().filter(pk__in=new_ids).order_by("pk"))
+        if {obj.pk for obj in organizations} != new_ids or any(
+            not obj.is_active and obj.pk not in old_ids for obj in organizations
+        ):
+            raise TaskConflict("Одна из новых организаций недоступна.")
+        changed["organizations"] = organizations
+
+    details["differences"] = {
+        field: {"before": edit_snapshot(field, before[field]), "after": edit_snapshot(field, value)}
+        for field, value in changed.items()
+    }
+    if "due_at" in changed:
+        details["due_set_by_management"] = actor.has_perm("tasks.change_task")
+    if "organizations" in changed:
+        task.organizations.set(changed.pop("organizations"))
+    for field, value in changed.items():
+        setattr(task, field, value)
+    return list(changed)
+
+
 @transaction.atomic
-def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_until=None, assignee=None):
+def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_until=None, assignee=None, changes=None):
     task = Task.objects.select_for_update().get(pk=task_id)
     actor = active_actor(actor, "tasks.view_task")
     text = text.strip()
@@ -184,15 +275,32 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
                         TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
                         TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED,
                         TaskEvent.Kind.CANCELLED, TaskEvent.Kind.REOPENED,
-                        TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED}
+                        TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED, TaskEvent.Kind.EDITED}
         or (kind in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED} and text)
-        or (kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED} and not text)
+        or (kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED, TaskEvent.Kind.EDITED} and not text)
+        or (kind == TaskEvent.Kind.EDITED) != (changes is not None)
         or (kind == TaskEvent.Kind.ASSIGNED) != (assignee is not None)
         or (kind == TaskEvent.Kind.WAITING) != (wait_until is not None)
         or (wait_until is not None and timezone.is_naive(wait_until))
     ):
         raise TaskConflict("Недопустимое действие или отсутствует обязательный текст.")
     details = {"version": version}
+    if changes is not None:
+        if not changes or not set(changes).issubset(EDIT_FIELDS):
+            raise TaskConflict("Недопустимый состав изменений.")
+        changes = dict(changes)
+        for field in ("title", "description"):
+            if field in changes:
+                changes[field] = changes[field].strip()
+                if not changes[field] or (field == "title" and len(changes[field]) > 255):
+                    raise TaskConflict("Укажите наименование и основание.")
+        if "priority" in changes and changes["priority"] not in TaskPriority.values:
+            raise TaskConflict("Недопустимый приоритет.")
+        if changes.get("due_at") is not None and timezone.is_naive(changes["due_at"]):
+            raise TaskConflict("Укажите срок с часовым поясом.")
+        if "organizations" in changes:
+            changes["organizations"] = list(changes["organizations"])
+        details["edit"] = {field: edit_value(field, value) for field, value in changes.items()}
     if assignee is not None:
         details["assignee_id"] = assignee.pk
     if wait_until is not None:
@@ -212,7 +320,10 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
     if task.version != version:
         raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
     previous_assignee_id = next_assignee_id = None
-    if kind == TaskEvent.Kind.TAKEN:
+    edited_fields = []
+    if kind == TaskEvent.Kind.EDITED:
+        edited_fields = apply_edit(actor, task, changes, details)
+    elif kind == TaskEvent.Kind.TAKEN:
         if not can_take(actor, task):
             raise TaskConflict("Задача уже принята или назначена другому сотруднику.")
         previous_assignee_id, next_assignee_id = task.assignee_id, actor.pk
@@ -273,7 +384,7 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
             task.wait_until, task.wait_reason = None, ""
 
     task.version += 1
-    task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason", "deleted_at"])
+    task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason", "deleted_at", *edited_fields])
     TaskEvent.objects.create(
         task=task, actor=actor, kind=kind, text=text, command_key=command_key,
         details=details, previous_assignee_id=previous_assignee_id, next_assignee_id=next_assignee_id,

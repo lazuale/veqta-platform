@@ -11,15 +11,17 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
-from .forms import TaskCommandForm, TaskFilterForm, TaskRegistrationForm
+from .forms import TaskCommandForm, TaskEditForm, TaskFilterForm, TaskRegistrationForm
 from .models import Task, TaskEvent, TaskPriority, TaskStatus
 from .queries import registry_tasks, task_card
 from .services import (
     TaskConflict,
     apply_command,
     can_assign,
+    can_change_due,
     can_claim,
     can_complete,
+    can_edit,
     can_reopen,
     can_take,
     eligible_assignees,
@@ -141,6 +143,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
         "tasks/detail.html",
         {
             "task": task,
+            "edit_url": reverse("tasks:edit", args=[task.pk]) + query if can_edit(request.user, task) else "",
             "take": take,
             "claim": claim,
             "assign": assign,
@@ -210,3 +213,36 @@ def command(request, pk, kind):
         form = TaskCommandForm(kind=kind, data=request.POST, assignees=eligible_assignees(request.user, task),
                                auto_id=f"id_{kind}_%s")
     return _render_card(request, task, failed_kind=kind, failed_form=form, conflict=conflict)
+
+
+@never_cache
+@login_required
+@permission_required("tasks.view_task", raise_exception=True)
+@require_http_methods(["GET", "HEAD", "POST"])
+def edit(request, pk):
+    task = get_object_or_404(task_card(), pk=pk)
+    if not can_edit(request.user, task):
+        raise PermissionDenied
+    form = TaskEditForm(
+        request.POST if request.method == "POST" else None,
+        instance=task,
+        priority_only=not can_complete(request.user, task),
+        protect_due=not can_change_due(request.user, task),
+    )
+    status = 400 if form.is_bound else 200
+    if form.is_valid():
+        try:
+            apply_command(task_id=pk, actor=request.user, kind=TaskEvent.Kind.EDITED, **form.command_data())
+        except Task.DoesNotExist as error:
+            raise Http404 from error
+        except TaskConflict as error:
+            form.add_error(None, str(error))
+            status = 409
+        else:
+            return redirect(reverse("tasks:detail", args=[pk]) + registry_query(request))
+    # При конфликте не заменяем версию незаметно: повторное редактирование с актуальной карточки.
+    return render(request, "tasks/edit.html", {
+        "form": form,
+        "task": get_object_or_404(task_card(), pk=pk),
+        "back_url": reverse("tasks:detail", args=[pk]) + registry_query(request),
+    }, status=status)

@@ -3,31 +3,14 @@ from uuid import uuid4
 
 from django import forms
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 
 from directories.models import Direction, Organization
 
 from .models import Task, TaskEvent, TaskStatus
 
 
-class TaskRegistrationForm(forms.ModelForm):
-    registration_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
-    status = forms.ChoiceField(
-        choices=[(status.value, status.label) for status in TaskStatus if status != TaskStatus.CANCELLED],
-        widget=forms.HiddenInput,
-    )
-    result = forms.CharField(
-        label="Фактический результат",
-        required=False,
-        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
-    )
-
-    wait_reason = forms.CharField(
-        label="Причина ожидания", required=False,
-        widget=forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"}),
-    )
-    wait_until = forms.DateTimeField(label="Следующий контроль", required=False,
-                                    widget=forms.DateTimeInput(attrs={"class": "form-control", "type": "datetime-local"}, format="%Y-%m-%dT%H:%M"))
-
+class TaskFieldsForm(forms.ModelForm):
     class Meta:
         model = Task
         fields = (
@@ -69,6 +52,30 @@ class TaskRegistrationForm(forms.ModelForm):
             self.add_error("period_end", "Конец периода должен быть не раньше начала.")
         elif "period_start" in data and "period_end" in data:
             data["period_start"], data["period_end"] = start or end, end or start
+        return data
+
+
+class TaskRegistrationForm(TaskFieldsForm):
+    registration_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+    status = forms.ChoiceField(
+        choices=[(status.value, status.label) for status in TaskStatus if status != TaskStatus.CANCELLED],
+        widget=forms.HiddenInput,
+    )
+    result = forms.CharField(
+        label="Фактический результат",
+        required=False,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+    )
+
+    wait_reason = forms.CharField(
+        label="Причина ожидания", required=False,
+        widget=forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"}),
+    )
+    wait_until = forms.DateTimeField(label="Следующий контроль", required=False,
+                                    widget=forms.DateTimeInput(attrs={"class": "form-control", "type": "datetime-local"}, format="%Y-%m-%dT%H:%M"))
+
+    def clean(self):
+        data = super().clean()
         if data.get("status") == TaskStatus.COMPLETED and not data.get("result"):
             self.add_error("result", "Укажите фактический результат работы.")
         elif data.get("status") != TaskStatus.COMPLETED and data.get("result"):
@@ -81,6 +88,44 @@ class TaskRegistrationForm(forms.ModelForm):
         elif data.get("wait_reason") or data.get("wait_until"):
             self.add_error("wait_reason", "Для сохранения ожидания выберите регистрацию исходящего запроса.")
         return data
+
+
+class TaskEditForm(TaskFieldsForm):
+    version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+    text = forms.CharField(label="Комментарий к изменениям", required=False,
+                           widget=forms.Textarea(attrs={"class": "form-control", "rows": 2}))
+
+    def __init__(self, *args, priority_only=False, protect_due=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial["version"] = self.instance.version
+        if priority_only:
+            for field in tuple(self.fields):
+                if field not in {"priority", "version", "command_key", "text"}:
+                    del self.fields[field]
+        else:
+            self.fields["direction"].queryset = Direction.objects.filter(
+                Q(is_active=True) | Q(pk=self.instance.direction_id)
+            )
+            self.fields["organizations"].queryset = Organization.objects.filter(
+                Q(is_active=True) | Q(pk__in=self.instance.organizations.values("pk"))
+            )
+            self.fields["due_at"].widget = forms.DateTimeInput(
+                attrs={"class": "form-control", "type": "datetime-local", "step": "1"},
+                format="%Y-%m-%dT%H:%M:%S",
+            )
+            if protect_due:
+                self.fields["due_at"].disabled = True
+                self.fields["due_at"].help_text = "Срок руководства или его происхождение не подтверждено."
+
+    def command_data(self):
+        return {
+            "version": self.cleaned_data["version"],
+            "command_key": self.cleaned_data["command_key"],
+            "text": self.cleaned_data["text"],
+            "changes": {field: self.cleaned_data[field] for field in self.Meta.fields
+                        if field in self.cleaned_data},
+        }
 
 
 class TaskFilterForm(forms.Form):

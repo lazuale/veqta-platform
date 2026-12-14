@@ -398,6 +398,87 @@ class TaskTests(TestCase):
         self.assertIsNone(free.deleted_at)
         self.assertEqual(free.status, TaskStatus.NEW)
 
+    def test_edit_snapshot_retry_and_inactive_classification(self):
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS,
+                                            organizations=[self.organization]))
+        self.organization.is_active = False
+        self.organization.save()
+        target = Organization.objects.create(name="Новая организация")
+        fields = {"title": "Уточнённая работа", "organizations": [self.organization, target],
+                  "priority": TaskPriority.HIGH}
+        cmd = {"task_id": task.pk, "actor": self.actor, "kind": TaskEvent.Kind.EDITED,
+               "version": 1, "command_key": uuid4(), "changes": fields}
+        with self.assertRaises(PermissionDenied):
+            apply_command(**(cmd | {"actor": self.other}))
+        apply_command(**cmd)
+        apply_command(**cmd)
+        task.refresh_from_db()
+        self.assertEqual(task.title, fields["title"])
+        self.assertEqual(task.version, 2)
+        self.assertEqual(task.organizations.count(), 2)
+        event = task.events.get(kind=TaskEvent.Kind.EDITED)
+        self.assertEqual(event.details["differences"]["title"]["before"], "Проверка путевого листа")
+        self.assertEqual(event.details["differences"]["organizations"]["before"][0]["id"], self.organization.pk)
+        with self.assertRaises(TaskConflict):
+            apply_command(**(cmd | {"changes": fields | {"priority": TaskPriority.CRITICAL}}))
+        with self.assertRaises(TaskConflict):
+            apply_command(**(cmd | {"version": 2, "command_key": uuid4()}))
+        inactive = Organization.objects.create(name="Закрыта", is_active=False)
+        with self.assertRaises(TaskConflict):
+            apply_command(**(cmd | {"version": 2, "command_key": uuid4(), "changes": {"organizations": [inactive]}}))
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.EDITED).count(), 1)
+
+    def test_lead_priority_and_due_provenance(self):
+        department = Department.objects.create(code="edit_analysts", name="Аналитики")
+        lead = worker("edit_lead")
+        for user in (lead, self.actor):
+            user.department = department
+            user.save()
+        lead.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task"))
+        manager = worker("edit_manager")
+        manager.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
+        deadline = timezone.now() + timedelta(days=1)
+        cmd = {"task_id": task.pk, "kind": TaskEvent.Kind.EDITED}
+        self.client.force_login(lead)
+        url = reverse("tasks:edit", args=[task.pk])
+        response = self.client.get(url)
+        self.assertContains(response, 'name="priority"')
+        self.assertNotContains(response, 'name="title"')
+        self.assertNotContains(response, 'name="due_at"')
+        self.assertEqual(self.client.post(url, {"version": 1, "command_key": uuid4(), "priority": 2}).status_code, 302)
+        with self.assertRaises(PermissionDenied):
+            apply_command(**cmd, actor=lead, version=2, command_key=uuid4(), changes={"title": "Недоступно"})
+        apply_command(**cmd, actor=manager, version=2, command_key=uuid4(), changes={"due_at": deadline})
+        apply_command(task_id=task.pk, actor=manager, kind=TaskEvent.Kind.ASSIGNED,
+                      version=3, command_key=uuid4(), text="Передача", assignee=lead)
+        with self.assertRaises(PermissionDenied):
+            apply_command(**cmd, actor=lead, version=4, command_key=uuid4(), changes={"due_at": None})
+        apply_command(**cmd, actor=lead, version=4, command_key=uuid4(), changes={"priority": TaskPriority.CRITICAL})
+        task.refresh_from_db()
+        self.assertEqual(task.due_at, deadline)
+        self.assertContains(self.client.get(url), "Срок руководства или его происхождение не подтверждено.")
+
+    def test_edit_http_and_stale_version(self):
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
+        self.client.force_login(self.actor)
+        url = reverse("tasks:edit", args=[task.pk])
+        self.assertContains(self.client.get(url), "Изменение задачи")
+        data = {"version": 1, "command_key": uuid4(), "title": "Новая формулировка",
+                "description": "Уточнённое основание", "direction": self.direction.pk, "priority": 2}
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data | {"command_key": uuid4(), "title": "Устаревшая форма"}).status_code, 409)
+        task.refresh_from_db()
+        self.assertEqual(task.title, "Новая формулировка")
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.EDITED).count(), 1)
+        response = self.client.get(reverse("tasks:detail", args=[task.pk]))
+        self.assertContains(response, "Уточнённое основание")
+        self.assertContains(response, "Устное поручение")
+        self.assertContains(response, "Сведения о задаче изменены")
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
 
 class ConcurrentTakeTests(TransactionTestCase):
     def test_two_workers_one_assignee(self):

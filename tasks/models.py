@@ -150,6 +150,7 @@ class TaskEvent(models.Model):
         REOPENED = "reopened", "Задача возобновлена"
         DELETED = "deleted", "Задача удалена"
         RESTORED = "restored", "Задача восстановлена"
+        EDITED = "edited", "Сведения о задаче изменены"
 
     task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -175,11 +176,12 @@ class TaskEvent(models.Model):
                 | Q(kind="completed")
                 | Q(kind="comment") | Q(kind="waiting") | Q(kind="resumed")
                 | Q(kind="claimed") | Q(kind="assigned")
-                | Q(kind="cancelled") | Q(kind="reopened") | Q(kind="deleted") | Q(kind="restored"),
+                | Q(kind="cancelled") | Q(kind="reopened") | Q(kind="deleted") | Q(kind="restored")
+                | Q(kind="edited"),
                 name="tasks_event_kind_valid",
             ),
             models.CheckConstraint(
-                condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(text__regex=r"\S"),
+                condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(kind="edited") | Q(text__regex=r"\S"),
                 name="tasks_event_text_present",
             ),
             models.CheckConstraint(
@@ -201,3 +203,27 @@ class TaskEvent(models.Model):
     def control_at(self):
         value = self.details.get("wait_until")
         return parse_datetime(value) if value else None
+
+    @property
+    def edit_rows(self):
+        def display(field, value):
+            if value is None or value == []:
+                return "Не указано"
+            if field == "direction":
+                return value["name"]
+            if field == "organizations":
+                return ", ".join(item["name"] for item in value)
+            if field == "priority":
+                return TaskPriority(value).label
+            if field == "due_at":
+                return timezone.localtime(parse_datetime(value)).strftime("%d.%m.%Y %H:%M:%S")
+            return value
+
+        return [
+            {
+                "label": Task._meta.get_field(field).verbose_name,
+                "before": display(field, values["before"]),
+                "after": display(field, values["after"]),
+            }
+            for field, values in self.details.get("differences", {}).items()
+        ]

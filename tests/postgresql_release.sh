@@ -85,8 +85,21 @@ Event.objects.create(task=task, actor_id=task.created_by_id, kind="assigned", te
 task.assignee_id = target.pk
 task.save(update_fields=["assignee"])
 PY
+python manage.py migrate tasks 0004 --noinput
+python manage.py shell <<'PY'
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.utils import timezone
+old_apps = MigrationExecutor(connection).loader.project_state([("tasks", "0004_lifecycle")]).apps
+Task = old_apps.get_model("tasks", "Task")
+Event = old_apps.get_model("tasks", "TaskEvent")
+task = Task.objects.get(title="Прежняя задача")
+task.deleted_at = timezone.now()
+task.save(update_fields=["deleted_at"])
+Event.objects.create(task=task, actor_id=task.assignee_id, kind="deleted", text="Ошибка регистрации")
+PY
 python manage.py migrate --noinput
-python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 3 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is None; print("Данные G03a/G03b/G03c сохранены: PASS")'
+python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 4 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is not None and t.events.get(kind="deleted").text == "Ошибка регистрации"; print("Данные G03a/G03b/G03c/G03d сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
 python -m scripts.database_access
 python manage.py migrate --check
@@ -130,6 +143,12 @@ apply_command(task_id=task.pk, actor=target, kind=TaskEvent.Kind.RESTORED,
               version=4, command_key=uuid4(), text="Восстановление")
 task.refresh_from_db()
 assert task.deleted_at is None and task.events.count() == 6 and task.status == TaskStatus.COMPLETED
+apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.REOPENED,
+              version=5, command_key=uuid4(), text="Уточнение")
+apply_command(task_id=task.pk, actor=target, kind=TaskEvent.Kind.EDITED,
+              version=6, command_key=uuid4(), changes={"priority": 2, "title": "Уточнённая работа"})
+task.refresh_from_db()
+assert task.priority == 2 and task.events.count() == 8 and task.title == "Уточнённая работа"
 print("Аддитивная миграция и Runtime Tasks: PASS")
 PY
 runtime_sql() { PGPASSWORD="$runtime_password" psql -X -w -h "$DB_HOST" -U svc_platform_dev -d veqta_dev -v ON_ERROR_STOP=1 "$@"; }
@@ -163,7 +182,7 @@ pg_restore --exit-on-error --no-owner --role=svc_platform_dev_migrator -d veqta_
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT name FROM directories_organization WHERE external_id='restore-probe'")" = 'Проверка восстановления'
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM django_migrations")" = "$(psql -XAtw -d veqta_dev -c "SELECT count(*) FROM django_migrations")"
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.django_migrations','SELECT')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 9
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 12
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_taskevent','UPDATE, DELETE, TRUNCATE')")" = f
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_task','DELETE')")" = f
 echo 'Восстановление фундамента: PASS'

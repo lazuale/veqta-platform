@@ -22,6 +22,7 @@
             </div>
             <h1 class="h3 mb-0">{{ task.title }}</h1>
         </div>
+        {% if edit_url %}<a class="btn btn-outline-primary" href="{{ edit_url }}">Изменить сведения</a>{% endif %}
         {% if take %}
             <form method="post" action="{{ take.url }}">
                 {% include "tasks/command_fields.html" with action=take %}
@@ -131,6 +132,9 @@
                                 {% if event.kind == 'claimed' or event.kind == 'assigned' %}
                                     <div class="small text-body-secondary">{{ event.previous_assignee|default_if_none:"Не назначен" }} → {{ event.next_assignee }}</div>
                                 {% endif %}
+                                {% for change in event.edit_rows %}
+                                    <div class="small mt-1"><strong>{{ change.label }}</strong>: {{ change.before|linebreaksbr }} → {{ change.after|linebreaksbr }}</div>
+                                {% endfor %}
                                 {% if event.control_at %}<div class="small text-body-secondary">Следующий контроль: {{ event.control_at|date:"d.m.Y H:i" }}</div>{% endif %}
                             </li>
                         {% endfor %}
