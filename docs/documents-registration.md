@@ -285,8 +285,8 @@ SHA-256 `09ce15d25426520bdcb591baa9beb5f302e4068a9c88d086edfbe5742985887a`.
 server_apply и server_verify PASS, ACL PostgreSQL PASS, HTTPS PASS.
 PROD остался на 59f9509aa96f64d4ebaafb0eeb1fa1e4c4910c76, PID неизменён.
 
-Фактический CIFS //10.0.1.124/диспетчерский отдел, DEV archive и staging
-на SMB. UNC-корень настроен и подтверждён в окружении Gunicorn.
+Фактический CIFS подтверждён оператором, DEV archive и staging
+на штатном SMB. Адрес внутреннего ресурса хранится в серверной конфигурации. UNC-корень настроен и подтверждён в окружении Gunicorn.
 Права env root:veqta-dev:640. Граница записи systemd —
 /mnt/analytics/veqta-dev. Оба контура active.
 
