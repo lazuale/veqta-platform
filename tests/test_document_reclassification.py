@@ -348,6 +348,13 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertNotContains(self.client.get(trash, {"q": "Нет совпадения"}), self.document.title)
         self.assertContains(self.client.get(detail), "Восстановить")
         self.assertNotContains(self.client.get(detail), "Скачать оригинал")
+        self.assertContains(self.client.get(detail), "Скачать удалённый оригинал")
+        download = reverse("documents:download", args=[pk])
+        self.assertEqual(self.client.get(download).status_code, 404)
+        response = self.client.get(download, {"historical": "1"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("source.txt", response["Content-Disposition"])
+        self.assertEqual(b"".join(response.streaming_content), b"original")
         self.assertEqual(self.client.post(restore_url, data).status_code, 400)
 
         form = self.client.get(restore_url)
@@ -434,14 +441,67 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertEqual(old.events.count(), 2)
         self.assertFalse(list(self.staging.iterdir()))
         call_command("document_reconcile", hash=True, stdout=StringIO())
-        with self.assertRaises(ValidationError):
-            self.lifecycle(DocumentMovement.Kind.DELETED)
         reclassification = prepare_reclassification(
             actor=self.actor, document_id=old.pk, metadata=self.metadata("Уточнение старого"),
         )
         old = finish_reclassification(reclassification.pk)
         self.assertTrue((self.archive / old.relative_path).name.startswith("[ЗАМЕНЁН] "))
         self.assertEqual(old.replaced_by_id, new.pk)
+
+    def test_replacement_chain_delete_restore_keeps_exact_originals(self):
+        old = finish_reclassification(self.replacement().pk)
+        middle = old.replaced_by
+        self.document = middle
+        middle = finish_reclassification(self.replacement(b"third original").pk)
+        newest = middle.replaced_by
+        self.client.force_login(self.actor)
+        # Все участники цепочки независимо удаляются с сохранением ID.
+        for document, payload in (
+            (old, b"original"), (middle, b"corrected original"), (newest, b"third original"),
+        ):
+            with self.subTest(document=document.pk):
+                delete = reverse("documents:delete", args=[document.pk])
+                form = self.client.get(delete).context["form"]
+                self.assertRedirects(self.client.post(delete, {
+                    "version": form["version"].value(), "reason": "Ошибка регистрации",
+                }), reverse("documents:detail", args=[document.pk]))
+                document.refresh_from_db()
+                self.assertTrue(document.is_deleted)
+                self.assertEqual((self.trash / document.relative_path).read_bytes(), payload)
+                download = reverse("documents:download", args=[document.pk])
+                self.assertEqual(self.client.get(download).status_code, 404)
+                response = self.client.get(download, {"historical": "1"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(b"".join(response.streaming_content), payload)
+        self.assertFalse(list(self.client.get(reverse("documents:index")).context["page"]))
+        self.assertEqual(set(Document.objects.values_list("pk", "replaced_by_id")), {
+            (old.pk, middle.pk), (middle.pk, newest.pk), (newest.pk, None),
+        })
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(
+            reverse("documents:download", args=[old.pk]), {"historical": "1"},
+        ).status_code, 403)
+        self.client.force_login(self.actor)
+        # Восстановление не зависит от состояния соседних звеньев.
+        for document in (middle, newest, old):
+            restore = reverse("documents:restore", args=[document.pk])
+            form = self.client.get(restore).context["form"]
+            self.assertRedirects(self.client.post(restore, {
+                "version": form["version"].value(), "reason": "Восстановление",
+            }), reverse("documents:detail", args=[document.pk]))
+            document.refresh_from_db()
+            self.assertFalse(document.is_deleted)
+            self.assertEqual(
+                (self.archive / document.relative_path).name.startswith("[ЗАМЕНЁН] "),
+                document.pk != newest.pk,
+            )
+        self.assertEqual(set(Document.objects.values_list("pk", "replaced_by_id")), {
+            (old.pk, middle.pk), (middle.pk, newest.pk), (newest.pk, None),
+        })
+        self.assertEqual(Document.objects.count(), 3)
+        self.assertFalse(list(self.trash.iterdir()))
+        call_command("document_reconcile", hash=True, stdout=StringIO())
 
     def test_replacement_recovers_atomic_commit(self):
         movement = self.replacement()

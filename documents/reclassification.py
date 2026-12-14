@@ -143,8 +143,6 @@ def prepare_lifecycle_movement(*, actor, document_id, kind, reason, expected_sna
         document = Document.objects.select_for_update().get(pk=document_id)
         _check_movement(document, staging, expected_snapshot)
         deleting = kind == DocumentMovement.Kind.DELETED
-        if document.replaced_by_id or Document.objects.filter(replaced_by=document).exists():
-            raise ReclassificationConflict("Удаление участников цепочки замены пока не предусмотрено.")
         if document.is_deleted == deleting:
             raise ReclassificationConflict("Документ уже находится в запрошенном состоянии.")
         source = document.relative_path

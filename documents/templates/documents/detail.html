@@ -14,19 +14,23 @@
         {% if perms.documents.add_document and perms.documents.change_document and not pending and not document.is_deleted and not document.replaced_by_id %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:replace' document.pk %}">Заменить оригинал</a>
         {% endif %}
-        {% if perms.documents.change_document and not pending and not document.replaced_by_id and not document.replaces %}
+        {% if perms.documents.change_document and not pending %}
             {% if document.is_deleted %}
                 <a class="btn btn-primary" href="{% url 'documents:restore' document.pk %}">Восстановить</a>
             {% else %}
                 <a class="btn btn-outline-danger" href="{% url 'documents:delete' document.pk %}">Удалить</a>
             {% endif %}
         {% endif %}
-        {% if not document.is_deleted %}<a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>{% endif %}
+        {% if document.is_deleted %}
+            <a class="btn btn-outline-secondary" href="{% url 'documents:download' document.pk %}?historical=1">Скачать удалённый оригинал</a>
+        {% else %}
+            <a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>
+        {% endif %}
     </div>
 </header>
 {% if document.replaced_by_id %}
     <div class="alert alert-secondary" role="status">
-        Оригинал заменён. Следующий документ: <a href="{% url 'documents:detail' document.replaced_by_id %}">№ {{ document.replaced_by_id }} — {{ document.replaced_by.title }}</a>.
+        Оригинал заменён. Следующий документ: <a href="{% url 'documents:detail' document.replaced_by_id %}">№ {{ document.replaced_by_id }} — {{ document.replaced_by.title }}</a>{% if document.replaced_by.is_deleted %} (удалён){% endif %}.
     </div>
 {% endif %}
 {% if document.replaces %}

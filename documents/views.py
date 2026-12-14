@@ -9,7 +9,7 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.forms.models import model_to_dict
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -45,8 +45,7 @@ from .registration import (
     register_employee_original,
     registration_payload,
 )
-from .storage import StagedFile, stage_upload, storage_roots
-from .validators import validate_archive_path
+from .storage import StagedFile, archive_original_path, stage_upload, storage_roots, trash_root
 
 
 @never_cache
@@ -89,25 +88,32 @@ def detail(request, pk):
 @permission_required("documents.view_document", raise_exception=True)
 @require_safe
 def download(request, pk):
-    document = get_object_or_404(Document, pk=pk, is_deleted=False)
+    # Держим блокировку только до открытия оригинала, не на время скачивания.
+    # Иначе устаревший путь после перемещения может указывать на другой файл.
     try:
-        archive, _ = storage_roots()
-        validate_archive_path(document.relative_path)
-        path = archive / document.relative_path
-        if path.resolve(strict=True) != path or not path.is_file():
-            raise ValueError("Invalid original path")
-        file = path.open("rb")
-        try:
-            info = os.fstat(file.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size != document.size_bytes:
-                raise ValueError("Invalid original size or type")
-            return FileResponse(
-                file, as_attachment=True, filename=path.name,
-                content_type="application/octet-stream",
-            )
-        except BaseException:
-            file.close()
-            raise
+        with transaction.atomic():
+            documents = Document.objects.select_for_update()
+            if request.GET.get("historical") != "1":
+                documents = documents.filter(is_deleted=False)
+            document = get_object_or_404(documents, pk=pk)
+            archive, _ = storage_roots()
+            root = trash_root(archive) if document.is_deleted else archive
+            path = archive_original_path(root, document.relative_path)
+            if path.resolve(strict=True) != path or not path.is_file():
+                raise ValueError("Invalid original path")
+            file = path.open("rb")
+            try:
+                info = os.fstat(file.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size != document.size_bytes:
+                    raise ValueError("Invalid original size or type")
+                return FileResponse(
+                    file, as_attachment=True,
+                    filename=document.original_filename if document.is_deleted else path.name,
+                    content_type="application/octet-stream",
+                )
+            except BaseException:
+                file.close()
+                raise
     except (OSError, ValueError, ValidationError, subprocess.SubprocessError):
         return HttpResponse(
             "Оригинал временно недоступен. Обратитесь к администратору.",
@@ -497,7 +503,6 @@ def lifecycle(request, pk, *, kind):
     if request.method == "GET":
         if (
             document.is_deleted == deleting or pending_movements(document).exists()
-            or document.replaced_by_id or Document.objects.filter(replaced_by=document).exists()
         ):
             return redirect("documents:detail", pk=pk)
         version = signing.dumps(
