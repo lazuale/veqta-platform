@@ -80,7 +80,6 @@ class DocumentViewsTests(TestCase):
                 self.assertTrue(response["Content-Disposition"].startswith("attachment;"))
                 self.assertEqual(response["Content-Type"], "application/octet-stream")
                 self.assertEqual(b"".join(response.streaming_content), self.payload)
-                response.close()
                 original.write_bytes(b"wrong length")
                 self.assertEqual(self.client.get(self.download_url).status_code, 503)
                 original.unlink()
