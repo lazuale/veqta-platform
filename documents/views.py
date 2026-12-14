@@ -21,6 +21,7 @@ from .forms import (
     DEV_MAX_ORIGINAL_BYTES,
     BatchOriginalFormSet,
     DocumentFilterForm,
+    DocumentLifecycleForm,
     DocumentMetadataForm,
     DocumentReclassificationForm,
     DocumentRegistrationForm,
@@ -30,6 +31,7 @@ from .reclassification import (
     ReclassificationConflict,
     classification_snapshot,
     finish_reclassification,
+    prepare_lifecycle_movement,
     prepare_reclassification,
 )
 from .registration import (
@@ -46,9 +48,9 @@ from .validators import validate_archive_path
 @login_required
 @permission_required("documents.view_document", raise_exception=True)
 @require_safe
-def index(request):
+def index(request, *, deleted=False):
     form = DocumentFilterForm(request.GET)
-    documents = Document.objects.filter(is_deleted=False).select_related(
+    documents = Document.objects.filter(is_deleted=deleted).select_related(
         "direction", "document_type"
     ).prefetch_related("organizations")
     if form.is_valid():
@@ -75,7 +77,10 @@ def index(request):
     else:
         documents = documents.none()
     page = Paginator(documents, 25).get_page(request.GET.get("page"))
-    return render(request, "documents/index.html", {"form": form, "page": page})
+    return render(request, "documents/index.html", {
+        "form": form, "page": page, "deleted": deleted,
+        "registry_url": "documents:trash" if deleted else "documents:index",
+    })
 
 
 @never_cache
@@ -128,6 +133,7 @@ logger = logging.getLogger(__name__)
 REGISTRATION_SALT = "documents.registration"
 CONFIRMATION_SALT = "documents.duplicate"
 RECLASSIFICATION_SALT = "documents.reclassification"
+LIFECYCLE_SALT = "documents.lifecycle"
 TICKET_MAX_AGE = 3600
 
 
@@ -414,4 +420,78 @@ def reclassify(request, pk):
             None, "Изменение не подтверждено. Проверьте карточку документа или обратитесь к администратору.",
         )
         return rejected(503)
+    return redirect("documents:detail", pk=pk)
+
+
+@never_cache
+@login_required
+@permission_required(("documents.view_document", "documents.change_document"), raise_exception=True)
+@require_http_methods(["GET", "POST"])
+def lifecycle(request, pk, *, kind):
+    document = get_object_or_404(
+        Document.objects.prefetch_related("organizations"), pk=pk,
+    )
+    deleting = kind == DocumentMovement.Kind.DELETED
+    if request.method == "GET":
+        if document.is_deleted == deleting or DocumentMovement.objects.filter(
+            document=document, completed=False,
+        ).exists():
+            return redirect("documents:detail", pk=pk)
+        version = signing.dumps(
+            {
+                "actor": request.user.pk, "document": pk, "kind": kind,
+                "snapshot": classification_snapshot(document),
+            },
+            salt=LIFECYCLE_SALT,
+        )
+        form = DocumentLifecycleForm(initial={"version": version})
+    else:
+        form = DocumentLifecycleForm(request.POST)
+
+    def response(status=200):
+        return render(request, "documents/lifecycle.html", {
+            "document": document, "form": form, "deleting": deleting,
+        }, status=status)
+
+    if request.method == "GET":
+        return response()
+    if not form.is_valid():
+        return response(400)
+    try:
+        version = signing.loads(
+            form.cleaned_data["version"], salt=LIFECYCLE_SALT, max_age=TICKET_MAX_AGE,
+        )
+        if (
+            version["actor"] != request.user.pk or version["document"] != pk
+            or version["kind"] != kind
+        ):
+            raise signing.BadSignature("Wrong document, actor or action")
+        expected = version["snapshot"]
+    except (signing.BadSignature, KeyError, TypeError, ValueError):
+        form.add_error(None, "Форма устарела. Откройте актуальную карточку.")
+        return response(400)
+
+    operation = None
+    try:
+        operation = prepare_lifecycle_movement(
+            actor=request.user, document_id=pk, kind=kind,
+            reason=form.cleaned_data["reason"], expected_snapshot=expected,
+        )
+        finish_reclassification(operation.pk)
+    except ReclassificationConflict as error:
+        form.add_error(None, error.messages)
+        return response(409)
+    except ValidationError as error:
+        if operation is None:
+            form.add_error(None, error.messages)
+            return response(400)
+        logger.exception("Перемещение %s требует восстановления", operation.pk)
+        form.add_error(None, f"Операция {operation.pk} не завершена. Обратитесь к администратору.")
+        return response(503)
+    except (OSError, ValueError, DatabaseError, subprocess.SubprocessError):
+        logger.exception("Перемещение документа %s не завершено", pk)
+        form.add_error(
+            None, "Изменение не подтверждено. Проверьте карточку документа или обратитесь к администратору.",
+        )
+        return response(503)
     return redirect("documents:detail", pk=pk)

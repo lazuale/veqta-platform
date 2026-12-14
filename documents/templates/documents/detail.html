@@ -3,13 +3,20 @@
 {% block content %}
 <header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div class="min-w-0">
-        <a class="small link-secondary" href="{% url 'documents:index' %}">Документы</a>
+        {% if document.is_deleted %}<a class="small link-secondary" href="{% url 'documents:trash' %}">Корзина</a>{% else %}<a class="small link-secondary" href="{% url 'documents:index' %}">Документы</a>{% endif %}
         <h1 class="h3 mt-2 mb-1 text-break">{{ document.title }}</h1>
         <p class="small text-body-secondary mb-0">Документ № {{ document.pk }} · {{ document.document_type }}</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
         {% if perms.documents.change_document and not pending and not document.is_deleted %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:reclassify' document.pk %}">Изменить классификацию</a>
+        {% endif %}
+        {% if perms.documents.change_document and not pending %}
+            {% if document.is_deleted %}
+                <a class="btn btn-primary" href="{% url 'documents:restore' document.pk %}">Восстановить</a>
+            {% else %}
+                <a class="btn btn-outline-danger" href="{% url 'documents:delete' document.pk %}">Удалить</a>
+            {% endif %}
         {% endif %}
         {% if not document.is_deleted %}<a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>{% endif %}
     </div>

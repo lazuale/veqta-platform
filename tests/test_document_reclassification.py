@@ -313,3 +313,85 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertFalse(target.exists())
         self.assertEqual(DocumentEvent.objects.count(), 3)
         call_command("document_reconcile", hash=True, stdout=StringIO())
+
+
+    def test_http_delete_restore_and_trash(self):
+        # Обычный сотрудник может удалить чужой документ.
+        self.other.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="documents", codename__in=("view_document", "change_document")
+        ))
+        self.client.force_login(self.other)
+        pk = self.document.pk
+        detail = reverse("documents:detail", args=[pk])
+        delete_url = reverse("documents:delete", args=[pk])
+        restore_url = reverse("documents:restore", args=[pk])
+        trash = reverse("documents:trash")
+        self.assertNotContains(self.client.get(trash), self.document.title)
+
+        form = self.client.get(delete_url)
+        self.assertEqual(form.status_code, 200)
+        data = {"version": form.context["form"]["version"].value(), "reason": "Ошибка регистрации"}
+        self.assertFalse(DocumentMovement.objects.exists())
+        self.assertEqual(self.client.post(delete_url, {**data, "reason": "  "}).status_code, 400)
+        self.assertRedirects(self.client.post(delete_url, data), detail)
+        self.assertEqual(self.client.post(delete_url, data).status_code, 409)
+        self.document.refresh_from_db()
+        self.assertTrue(self.document.is_deleted)
+        self.assertEqual(self.document.events.get(kind="deleted").actor, self.other)
+        self.assertFalse(self.old.exists())
+        self.assertNotContains(self.client.get(reverse("documents:index")), self.document.title)
+        self.assertContains(self.client.get(trash), self.document.title)
+        self.assertContains(self.client.get(trash, {"q": self.document.title}), self.document.title)
+        self.assertNotContains(self.client.get(trash, {"q": "Нет совпадения"}), self.document.title)
+        self.assertContains(self.client.get(detail), "Восстановить")
+        self.assertNotContains(self.client.get(detail), "Скачать оригинал")
+        self.assertEqual(self.client.post(restore_url, data).status_code, 400)
+
+        form = self.client.get(restore_url)
+        self.assertEqual(form.status_code, 200)
+        restore = {"version": form.context["form"]["version"].value(), "reason": "Восстановление"}
+        self.assertRedirects(self.client.post(restore_url, restore), detail)
+        self.assertEqual(self.client.post(restore_url, restore).status_code, 409)
+        self.assertEqual(self.client.post(delete_url, data).status_code, 409)
+        self.document.refresh_from_db()
+        self.assertFalse(self.document.is_deleted)
+        self.assertEqual(self.document.events.get(kind="restored").actor, self.other)
+        self.assertNotContains(self.client.get(trash), self.document.title)
+        self.assertContains(self.client.get(reverse("documents:index")), self.document.title)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(DocumentEvent.objects.count(), 3)
+        self.assertEqual(DocumentMovement.objects.count(), 2)
+        self.assertEqual((self.archive / self.document.relative_path).read_bytes(), b"original")
+
+    def test_http_lifecycle_permissions_csrf_and_pending(self):
+        pk = self.document.pk
+        detail = reverse("documents:detail", args=[pk])
+        url = reverse("documents:delete", args=[pk])
+        self.client.force_login(self.actor)
+        form = self.client.get(url)
+        data = {"version": form.context["form"]["version"].value(), "reason": "Ошибка"}
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.actor)
+        self.assertEqual(csrf.post(url, data).status_code, 403)
+
+        self.other.user_permissions.add(Permission.objects.get(
+            content_type__app_label="documents", codename="view_document",
+        ))
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.assertEqual(self.client.get(reverse("documents:trash")).status_code, 200)
+        self.assertNotContains(self.client.get(detail), "Удалить")
+        self.client.force_login(self.actor)
+        with patch(
+            "documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted"),
+        ):
+            self.assertEqual(self.client.post(url, data).status_code, 503)
+        self.assertContains(self.client.get(detail), "Перемещение оригинала ещё не завершено")
+        self.assertNotContains(self.client.get(detail), "Восстановить")
+        self.assertRedirects(self.client.get(reverse("documents:restore", args=[pk])), detail)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        operation = DocumentMovement.objects.get()
+        finish_reclassification(operation.pk)
+        self.assertContains(self.client.get(detail), "Восстановить")
+        self.assertEqual(DocumentEvent.objects.count(), 2)

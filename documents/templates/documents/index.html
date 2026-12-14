@@ -1,22 +1,26 @@
 {% extends "portal/app_shell.html" %}
-{% block title %}Документы — VEQTA{% endblock %}
+{% block title %}{% if deleted %}Корзина{% else %}Документы{% endif %} — VEQTA{% endblock %}
 {% block content %}
 <section id="document-registry" aria-labelledby="document-registry-title" hx-history="false">
     <header class="mb-4 d-flex flex-wrap justify-content-between align-items-start gap-2">
         <div>
-        <h1 class="h3 mb-1" id="document-registry-title">Документы</h1>
-        <p class="text-body-secondary mb-0">Зарегистрированные оригиналы департамента.</p>
+        <h1 class="h3 mb-1" id="document-registry-title">{% if deleted %}Корзина{% else %}Документы{% endif %}</h1>
+        <p class="text-body-secondary mb-0">{% if deleted %}Удалённые документы с сохранённой историей.{% else %}Зарегистрированные оригиналы департамента.{% endif %}</p>
         </div>
-        {% if perms.documents.add_document %}
+        {% if perms.documents.add_document and not deleted %}
             <div class="d-flex flex-wrap gap-2">
                 <a class="btn btn-outline-primary" href="{% url 'documents:register_batch' %}">Добавить несколько</a>
                 <a class="btn btn-primary" href="{% url 'documents:register' %}">Добавить документ</a>
             </div>
         {% endif %}
     </header>
+    <nav class="nav nav-tabs mb-3" aria-label="Раздел архива">
+        <a class="nav-link{% if not deleted %} active{% endif %}" {% if not deleted %}aria-current="page"{% endif %} href="{% url 'documents:index' %}">Рабочий архив</a>
+        <a class="nav-link{% if deleted %} active{% endif %}" {% if deleted %}aria-current="page"{% endif %} href="{% url 'documents:trash' %}">Корзина</a>
+    </nav>
     <form class="row g-2 align-items-start mb-3"
-          method="get" action="{% url 'documents:index' %}"
-          hx-get="{% url 'documents:index' %}" hx-target="#document-registry"
+          method="get" action="{% url registry_url %}"
+          hx-get="{% url registry_url %}" hx-target="#document-registry"
           hx-select="#document-registry" hx-swap="outerHTML" hx-push-url="true"
           hx-sync="#document-registry:replace">
         {% for field in form %}
@@ -28,7 +32,7 @@
         {% endfor %}
         <div class="col-12">
             <button type="submit" class="btn btn-outline-primary">Применить</button>
-            <a class="btn btn-link" href="{% url 'documents:index' %}">Сбросить</a>
+            <a class="btn btn-link" href="{% url registry_url %}">Сбросить</a>
         </div>
     </form>
     <div class="card">

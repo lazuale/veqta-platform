@@ -92,6 +92,14 @@ class DocumentReclassificationForm(DocumentMetadataForm):
     version = forms.CharField(widget=forms.HiddenInput)
 
 
+class DocumentLifecycleForm(forms.Form):
+    version = forms.CharField(widget=forms.HiddenInput)
+    reason = forms.CharField(
+        label="Причина", max_length=2000,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 4}),
+    )
+
+
 class DocumentRegistrationForm(DocumentMetadataForm):
     original = forms.FileField(
         label="Оригинальный файл", max_length=255,
