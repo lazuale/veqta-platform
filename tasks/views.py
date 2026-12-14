@@ -20,6 +20,7 @@ from .services import (
     can_assign,
     can_claim,
     can_complete,
+    can_reopen,
     can_take,
     eligible_assignees,
     register_task,
@@ -91,7 +92,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     query = registry_query(request)
 
     def action(kind, available):
-        if not available:
+        if not available or (task.deleted_at and kind != TaskEvent.Kind.RESTORED):
             return None
         form = (
             failed_form
@@ -115,6 +116,19 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     wait = action(TaskEvent.Kind.WAITING, task.status in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING} and can_complete(request.user, task))
     resume = action(TaskEvent.Kind.RESUMED, task.status == TaskStatus.WAITING and can_complete(request.user, task))
     comment = action(TaskEvent.Kind.COMMENT, True)
+    manage = can_complete(request.user, task)
+    lifecycle = [
+        (action(TaskEvent.Kind.CANCELLED, manage and task.status not in {TaskStatus.COMPLETED, TaskStatus.CANCELLED}), "Отменить задачу", "Работа больше не требуется."),
+        (action(TaskEvent.Kind.REOPENED, can_reopen(request.user, task)), "Возобновить", "Вернуть завершённую задачу в работу."),
+        (action(TaskEvent.Kind.DELETED, manage), "Удалить регистрацию", "Ошибочная или дублирующая регистрация; историю сохраним."),
+        (action(TaskEvent.Kind.RESTORED, manage and task.deleted_at is not None), "Восстановить", "Вернуть задачу в реестр без изменения состояния."),
+    ]
+    lifecycle = [(item, label, explanation) for item, label, explanation in lifecycle if item is not None]
+    visible_actions = (take, claim, assign, complete, wait, resume, comment, *(item for item, _, _ in lifecycle))
+    unsaved_text = ""
+    if (failed_form is not None and "text" in failed_form.fields
+        and not any(item and item["form"] is failed_form for item in visible_actions)):
+        unsaved_text = failed_form["text"].value()
     events = task.events.select_related("actor", "previous_assignee", "next_assignee")
     result = (
         events.filter(kind=TaskEvent.Kind.COMPLETED).first()
@@ -132,6 +146,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "assign": assign,
             "complete": complete,
             "comment": comment,
+            "lifecycle": lifecycle,
             "wait": wait,
             "resume": resume,
             "wait_due": task.is_wait_due(timezone.now()),
@@ -140,14 +155,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "result": result,
             "history": Paginator(events, 25).get_page(request.GET.get("history")),
             "conflict": conflict,
-            "unsaved_text": (
-                failed_form["text"].value()
-                if (failed_kind == TaskEvent.Kind.COMPLETED and complete is None)
-                or (failed_kind == TaskEvent.Kind.WAITING and wait is None)
-                or (failed_kind == TaskEvent.Kind.CLAIMED and claim is None)
-                or (failed_kind == TaskEvent.Kind.ASSIGNED and assign is None)
-                else ""
-            ),
+            "unsaved_text": unsaved_text,
         },
         status=status,
     )
@@ -168,7 +176,9 @@ def detail(request, pk):
 def command(request, pk, kind):
     if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT,
                     TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
-                    TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED}:
+                    TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED,
+                    TaskEvent.Kind.CANCELLED, TaskEvent.Kind.REOPENED,
+                    TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED}:
         raise Http404
     # POST принимает идентификатор; окончательные права и активность проверяет сервис под блокировкой.
     form = TaskCommandForm(kind=kind, data=request.POST, auto_id=f"id_{kind}_%s")
@@ -183,7 +193,10 @@ def command(request, pk, kind):
         else:
             return redirect(reverse("tasks:detail", args=[task.pk]) + registry_query(request))
     task = get_object_or_404(task_card(), pk=pk)
-    if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED} and not can_complete(request.user, task):
+    if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
+                TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED} and not can_complete(request.user, task):
+        raise PermissionDenied
+    if kind == TaskEvent.Kind.REOPENED and not can_reopen(request.user, task):
         raise PermissionDenied
     if kind == TaskEvent.Kind.ASSIGNED and not can_assign(request.user, task):
         raise PermissionDenied

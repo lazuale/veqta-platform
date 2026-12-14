@@ -32,7 +32,7 @@ def verify_database():
                 "other_runtime": database_role("prod"),
                 "other_database": "veqta_prod",
                 "append_tables": ["tasks_taskevent"],
-                "delete_restricted_tables": [],
+                "delete_restricted_tables": ["tasks_task"],
             },
         )
         problems = [problem for (problem,) in cursor.fetchall()]

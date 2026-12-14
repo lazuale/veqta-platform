@@ -12,7 +12,7 @@ from .models import Task, TaskEvent, TaskStatus
 class TaskRegistrationForm(forms.ModelForm):
     registration_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     status = forms.ChoiceField(
-        choices=TaskStatus.choices,
+        choices=[(status.value, status.label) for status in TaskStatus if status != TaskStatus.CANCELLED],
         widget=forms.HiddenInput,
     )
     result = forms.CharField(
@@ -93,7 +93,7 @@ class TaskFilterForm(forms.Form):
     scope = forms.ChoiceField(
         label="Выборка",
         required=False,
-        choices=[("", "Все задачи"), ("mine", "Мои задачи"), ("unassigned", "Без ответственного"), ("attention", "Требует внимания (мои)")],
+        choices=[("", "Все задачи"), ("mine", "Мои задачи"), ("unassigned", "Без ответственного"), ("attention", "Требует внимания (мои)"), ("deleted", "Удалённые")],
         widget=forms.Select(attrs={"class": "form-select"}),
     )
     state = forms.ChoiceField(
@@ -123,6 +123,10 @@ class TaskCommandForm(forms.Form):
                 TaskEvent.Kind.WAITING: "Причина ожидания / продления",
                 TaskEvent.Kind.CLAIMED: "Причина принятия ответственности",
                 TaskEvent.Kind.ASSIGNED: "Причина передачи / поручение",
+                TaskEvent.Kind.CANCELLED: "Причина отмены",
+                TaskEvent.Kind.REOPENED: "Причина возобновления",
+                TaskEvent.Kind.DELETED: "Причина удаления",
+                TaskEvent.Kind.RESTORED: "Причина восстановления",
             }.get(kind, "Комментарий")
             self.fields["text"] = forms.CharField(
                 label=label, widget=forms.Textarea(attrs={"class": "form-control", "rows": 3})

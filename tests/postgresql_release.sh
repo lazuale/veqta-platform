@@ -70,8 +70,23 @@ task.save()
 Event.objects.create(task=task, actor_id=task.created_by_id, kind="waiting", text=task.wait_reason,
                      details={"wait_until": task.wait_until.isoformat()})
 PY
+python manage.py migrate tasks 0003 --noinput
+python manage.py shell <<'PY'
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+old_apps = MigrationExecutor(connection).loader.project_state([("tasks", "0003_responsibility")]).apps
+Task = old_apps.get_model("tasks", "Task")
+Event = old_apps.get_model("tasks", "TaskEvent")
+User = old_apps.get_model("accounts", "User")
+task = Task.objects.get(title="Прежняя задача")
+target = User.objects.create(username="historical-assignee")
+Event.objects.create(task=task, actor_id=task.created_by_id, kind="assigned", text="Передача",
+                     previous_assignee_id=task.assignee_id, next_assignee_id=target.pk)
+task.assignee_id = target.pk
+task.save(update_fields=["assignee"])
+PY
 python manage.py migrate --noinput
-python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee_id == t.created_by_id and t.events.count() == 2; print("Данные G03a/G03b сохранены: PASS")'
+python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 3 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is None; print("Данные G03a/G03b/G03c сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
 python -m scripts.database_access
 python manage.py migrate --check
@@ -109,11 +124,17 @@ assert task.status == TaskStatus.COMPLETED and task.assignee_id == target.pk
 assert task.events.count() == 4
 event = task.events.get(kind=TaskEvent.Kind.ASSIGNED)
 assert event.previous_assignee_id == actor.pk and event.next_assignee_id == target.pk
+apply_command(task_id=task.pk, actor=target, kind=TaskEvent.Kind.DELETED,
+              version=3, command_key=uuid4(), text="Дубликат")
+apply_command(task_id=task.pk, actor=target, kind=TaskEvent.Kind.RESTORED,
+              version=4, command_key=uuid4(), text="Восстановление")
+task.refresh_from_db()
+assert task.deleted_at is None and task.events.count() == 6 and task.status == TaskStatus.COMPLETED
 print("Аддитивная миграция и Runtime Tasks: PASS")
 PY
 runtime_sql() { PGPASSWORD="$runtime_password" psql -X -w -h "$DB_HOST" -U svc_platform_dev -d veqta_dev -v ON_ERROR_STOP=1 "$@"; }
 runtime_sql -c 'SELECT count(*) FROM accounts_user'
-for statement in 'SELECT * FROM django_migrations' 'CREATE TABLE denied_probe (id int)' 'TRUNCATE accounts_user' 'UPDATE tasks_taskevent SET text = text' 'DELETE FROM tasks_taskevent' 'TRUNCATE tasks_taskevent'; do
+for statement in 'SELECT * FROM django_migrations' 'CREATE TABLE denied_probe (id int)' 'TRUNCATE accounts_user' 'UPDATE tasks_taskevent SET text = text' 'DELETE FROM tasks_task WHERE false' 'DELETE FROM tasks_taskevent' 'TRUNCATE tasks_taskevent'; do
     if runtime_sql -c "$statement"; then
         echo "FAIL: Runtime: $statement" >&2
         exit 1
@@ -142,6 +163,7 @@ pg_restore --exit-on-error --no-owner --role=svc_platform_dev_migrator -d veqta_
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT name FROM directories_organization WHERE external_id='restore-probe'")" = 'Проверка восстановления'
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM django_migrations")" = "$(psql -XAtw -d veqta_dev -c "SELECT count(*) FROM django_migrations")"
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.django_migrations','SELECT')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 6
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 9
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_taskevent','UPDATE, DELETE, TRUNCATE')")" = f
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_task','DELETE')")" = f
 echo 'Восстановление фундамента: PASS'

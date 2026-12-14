@@ -298,6 +298,106 @@ class TaskTests(TestCase):
             apply_command(task_id=task.pk, actor=lead, kind=TaskEvent.Kind.COMPLETED,
                           version=2, command_key=uuid4(), text="Результат")
 
+    def test_cancel_waiting_and_keep_history(self):
+        now = timezone.now()
+        task = register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.WAITING,
+            wait_until=now + timedelta(hours=1), wait_reason="Ожидание",
+            due_at=now - timedelta(hours=1),
+        ))
+        cmd = {"task_id": task.pk, "actor": self.actor, "kind": TaskEvent.Kind.CANCELLED,
+               "version": 1, "command_key": uuid4(), "text": "Запрос отозван"}
+        with self.assertRaises(PermissionDenied):
+            apply_command(**(cmd | {"actor": self.other}))
+        apply_command(**cmd)
+        apply_command(**cmd)
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.CANCELLED)
+        self.assertIsNone(task.wait_until)
+        self.assertEqual(task.due_at, now - timedelta(hours=1))
+        self.assertFalse(task.is_overdue(now))
+        self.assertFalse(registry_tasks({"scope": "attention"}, self.actor).filter(pk=task.pk).exists())
+        self.assertEqual(task.events.get(kind=TaskEvent.Kind.CANCELLED).details["previous_wait_reason"], "Ожидание")
+        with self.assertRaises(TaskConflict):
+            register_task(**registration(self.actor, self.direction, status=TaskStatus.CANCELLED))
+
+    def test_reopen_and_recomplete_preserves_results(self):
+        task = register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.COMPLETED, result="Первый результат"
+        ))
+        manager = worker("manager")
+        manager.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        cmd = {"task_id": task.pk, "actor": manager, "kind": TaskEvent.Kind.REOPENED,
+               "version": 1, "command_key": uuid4(), "text": "Требуется уточнение"}
+        with self.assertRaises(PermissionDenied):
+            apply_command(**(cmd | {"actor": self.other}))
+        apply_command(**cmd)
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+        self.assertEqual(task.assignee_id, self.actor.pk)
+        apply_command(task_id=task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
+                      version=2, command_key=uuid4(), text="Новый результат")
+        self.assertEqual(list(task.events.filter(kind=TaskEvent.Kind.COMPLETED).order_by("pk").values_list("text", flat=True)),
+                         ["Первый результат", "Новый результат"])
+        lead = worker("reopen_lead")
+        lead.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task"))
+        cmd = cmd | {"actor": lead, "version": 3, "command_key": uuid4()}
+        with self.assertRaises(PermissionDenied):
+            apply_command(**cmd)
+        department = Department.objects.create(code="reopen_analysts", name="Аналитики")
+        for user in (lead, self.actor):
+            user.department = department
+            user.save()
+        apply_command(**cmd)
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+
+    def test_soft_delete_restore_and_read_only(self):
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS,
+                                            organizations=[self.organization]))
+        cmd = {"task_id": task.pk, "actor": self.actor, "kind": TaskEvent.Kind.DELETED,
+               "version": 1, "command_key": uuid4(), "text": "Дубликат"}
+        with self.assertRaises(PermissionDenied):
+            apply_command(**(cmd | {"actor": self.other}))
+        apply_command(**cmd)
+        apply_command(**cmd)
+        task.refresh_from_db()
+        self.assertIsNotNone(task.deleted_at)
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+        self.assertFalse(registry_tasks({}, self.actor).filter(pk=task.pk).exists())
+        self.assertTrue(registry_tasks({"scope": "deleted"}, self.actor).filter(pk=task.pk).exists())
+        with self.assertRaises(TaskConflict):
+            apply_command(task_id=task.pk, actor=self.other, kind=TaskEvent.Kind.COMMENT,
+                          version=2, command_key=uuid4(), text="Комментарий")
+        self.client.force_login(self.actor)
+        detail = reverse("tasks:detail", args=[task.pk])
+        response = self.client.get(detail)
+        self.assertContains(response, "Восстановить")
+        self.assertNotContains(response, "Добавить комментарий")
+        restore = reverse("tasks:command", args=[task.pk, "restored"])
+        self.assertEqual(self.client.post(restore, {"version": 2, "command_key": uuid4(),
+                                                   "text": "Удалена ошибочно"}).status_code, 302)
+        task.refresh_from_db()
+        self.assertIsNone(task.deleted_at)
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+        self.assertEqual(task.organizations.get(), self.organization)
+        self.assertEqual(task.events.count(), 4)
+        self.assertTrue(registry_tasks({}, self.actor).filter(pk=task.pk).exists())
+        free = register_task(**registration(self.actor, self.direction))
+        manager = worker("restore_manager")
+        manager.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        free_cmd = {"task_id": free.pk, "kind": TaskEvent.Kind.DELETED, "version": 1,
+                    "command_key": uuid4(), "text": "Ошибка"}
+        with self.assertRaises(PermissionDenied):
+            apply_command(**free_cmd, actor=self.actor)
+        apply_command(**free_cmd, actor=manager)
+        apply_command(task_id=free.pk, actor=manager, kind=TaskEvent.Kind.RESTORED,
+                      version=2, command_key=uuid4(), text="Вернуть")
+        free.refresh_from_db()
+        self.assertIsNone(free.assignee_id)
+        self.assertIsNone(free.deleted_at)
+        self.assertEqual(free.status, TaskStatus.NEW)
+
 
 class ConcurrentTakeTests(TransactionTestCase):
     def test_two_workers_one_assignee(self):

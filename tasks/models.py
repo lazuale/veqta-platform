@@ -12,6 +12,7 @@ class TaskStatus(models.TextChoices):
     IN_PROGRESS = "in_progress", "В работе"
     WAITING = "waiting", "Ожидание"
     COMPLETED = "completed", "Завершена"
+    CANCELLED = "cancelled", "Отменена"
 
 
 class TaskPriority(models.IntegerChoices):
@@ -54,6 +55,7 @@ class Task(models.Model):
         null=True,
     )
     created_at = models.DateTimeField(default=timezone.now, editable=False)
+    deleted_at = models.DateTimeField(null=True, blank=True, editable=False)
     registration_key = models.UUIDField(editable=False)
     version = models.PositiveIntegerField(default=1, editable=False)
 
@@ -72,14 +74,15 @@ class Task(models.Model):
                 condition=Q(status=TaskStatus.NEW)
                 | Q(status=TaskStatus.IN_PROGRESS)
                 | Q(status=TaskStatus.WAITING)
-                | Q(status=TaskStatus.COMPLETED),
+                | Q(status=TaskStatus.COMPLETED)
+                | Q(status=TaskStatus.CANCELLED),
                 name="tasks_task_status_valid",
             ),
             models.CheckConstraint(
                 condition=Q(priority__in=TaskPriority.values), name="tasks_task_priority_valid"
             ),
             models.CheckConstraint(
-                condition=Q(status=TaskStatus.NEW)
+                condition=Q(status__in=[TaskStatus.NEW, TaskStatus.CANCELLED])
                 | (
                     Q(assignee__isnull=False)
                     & Q(status__in=[TaskStatus.IN_PROGRESS, TaskStatus.WAITING, TaskStatus.COMPLETED])
@@ -111,12 +114,13 @@ class Task(models.Model):
 
     def is_overdue(self, now):
         return (
-            self.status != TaskStatus.COMPLETED and self.due_at is not None and self.due_at <= now
+            self.deleted_at is None
+            and self.status not in {TaskStatus.COMPLETED, TaskStatus.CANCELLED}
+            and self.due_at is not None and self.due_at <= now
         )
 
-
     def is_wait_due(self, now):
-        return self.status == TaskStatus.WAITING and self.wait_until <= now
+        return self.deleted_at is None and self.status == TaskStatus.WAITING and self.wait_until <= now
 
 
 class TaskOrganization(models.Model):
@@ -142,6 +146,10 @@ class TaskEvent(models.Model):
         RESUMED = "resumed", "Работа продолжена"
         CLAIMED = "claimed", "Ответственность принята"
         ASSIGNED = "assigned", "Ответственный назначен"
+        CANCELLED = "cancelled", "Задача отменена"
+        REOPENED = "reopened", "Задача возобновлена"
+        DELETED = "deleted", "Задача удалена"
+        RESTORED = "restored", "Задача восстановлена"
 
     task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -166,7 +174,8 @@ class TaskEvent(models.Model):
                 | Q(kind="taken")
                 | Q(kind="completed")
                 | Q(kind="comment") | Q(kind="waiting") | Q(kind="resumed")
-                | Q(kind="claimed") | Q(kind="assigned"),
+                | Q(kind="claimed") | Q(kind="assigned")
+                | Q(kind="cancelled") | Q(kind="reopened") | Q(kind="deleted") | Q(kind="restored"),
                 name="tasks_event_kind_valid",
             ),
             models.CheckConstraint(

@@ -59,6 +59,12 @@ def can_assign(actor, task):
     )
 
 
+def can_reopen(actor, task):
+    return task.status == TaskStatus.COMPLETED and (
+        actor.has_perm("tasks.change_task") or can_coordinate(actor, task)
+    )
+
+
 def eligible_assignees(actor, task):
     users = get_user_model().objects.filter(is_active=True).exclude(pk=task.assignee_id)
     if not can_assign(actor, task):
@@ -110,7 +116,7 @@ def register_task(
     if (
         not registration_key
         or not title or len(title) > 255 or not description
-        or status not in TaskStatus.values
+        or status not in (*OPEN_STATUSES, TaskStatus.COMPLETED)
         or priority not in TaskPriority.values
         or (status == TaskStatus.COMPLETED) != bool(result)
         or (status == TaskStatus.WAITING and (not wait_reason or wait_until is None))
@@ -176,10 +182,11 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
         not command_key or version < 1
         or kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT,
                         TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
-                        TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED}
+                        TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED,
+                        TaskEvent.Kind.CANCELLED, TaskEvent.Kind.REOPENED,
+                        TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED}
         or (kind in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED} and text)
-        or (kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT, TaskEvent.Kind.WAITING,
-                     TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED} and not text)
+        or (kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED} and not text)
         or (kind == TaskEvent.Kind.ASSIGNED) != (assignee is not None)
         or (kind == TaskEvent.Kind.WAITING) != (wait_until is not None)
         or (wait_until is not None and timezone.is_naive(wait_until))
@@ -195,7 +202,10 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
         if previous.kind != kind or previous.text != text or any(previous.details.get(key) != value for key, value in details.items()):
             raise TaskConflict("Ключ действия уже использован с другими данными.")
         return task
-    if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED} and not can_complete(actor, task):
+    if task.deleted_at is not None and kind != TaskEvent.Kind.RESTORED:
+        raise TaskConflict("Удалённая задача доступна только для чтения и восстановления.")
+    if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
+                TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED} and not can_complete(actor, task):
         raise PermissionDenied
     if kind == TaskEvent.Kind.ASSIGNED and not can_assign(actor, task):
         raise PermissionDenied
@@ -227,6 +237,25 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
         task.assignee = target
         if kind == TaskEvent.Kind.CLAIMED and task.status == TaskStatus.NEW:
             task.status = TaskStatus.IN_PROGRESS
+    elif kind == TaskEvent.Kind.CANCELLED:
+        if task.status not in OPEN_STATUSES:
+            raise TaskConflict("Отменить можно только открытую задачу.")
+        details["previous_status"] = task.status
+        if task.status == TaskStatus.WAITING:
+            details.update(previous_wait_until=instant(task.wait_until), previous_wait_reason=task.wait_reason)
+        task.status = TaskStatus.CANCELLED
+        task.wait_until, task.wait_reason = None, ""
+    elif kind == TaskEvent.Kind.REOPENED:
+        if not can_reopen(actor, task):
+            raise PermissionDenied
+        task.status = TaskStatus.IN_PROGRESS
+    elif kind == TaskEvent.Kind.DELETED:
+        task.deleted_at = timezone.now()
+    elif kind == TaskEvent.Kind.RESTORED:
+        if task.deleted_at is None:
+            raise TaskConflict("Задача не удалена.")
+        details["previous_deleted_at"] = instant(task.deleted_at)
+        task.deleted_at = None
     elif kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED}:
         if task.status not in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING}:
             raise TaskConflict("Действие доступно для задачи в работе или ожидании.")
@@ -244,7 +273,7 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
             task.wait_until, task.wait_reason = None, ""
 
     task.version += 1
-    task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason"])
+    task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason", "deleted_at"])
     TaskEvent.objects.create(
         task=task, actor=actor, kind=kind, text=text, command_key=command_key,
         details=details, previous_assignee_id=previous_assignee_id, next_assignee_id=next_assignee_id,

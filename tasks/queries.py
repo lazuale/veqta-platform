@@ -5,7 +5,9 @@ from .models import Task, TaskStatus
 
 
 def registry_tasks(filters, actor):
-    tasks = Task.objects.select_related("direction", "assignee")
+    tasks = Task.objects.select_related("direction", "assignee").filter(
+        deleted_at__isnull=filters.get("scope") != "deleted"
+    )
     if query := filters.get("q"):
         tasks = tasks.filter(title__icontains=query)
     if state := filters.get("state"):
@@ -16,11 +18,11 @@ def registry_tasks(filters, actor):
         tasks = tasks.filter(assignee=actor)
     elif filters.get("scope") == "attention":
         now = timezone.now()
-        tasks = tasks.filter(assignee=actor).exclude(status=TaskStatus.COMPLETED).filter(
+        tasks = tasks.filter(assignee=actor).exclude(status__in=[TaskStatus.COMPLETED, TaskStatus.CANCELLED]).filter(
             Q(status=TaskStatus.NEW) | Q(due_at__lte=now) | Q(status=TaskStatus.WAITING, wait_until__lte=now)
         )
     elif filters.get("scope") == "unassigned":
-        tasks = tasks.filter(assignee__isnull=True)
+        tasks = tasks.filter(assignee__isnull=True, status=TaskStatus.NEW)
     return tasks
 
 
