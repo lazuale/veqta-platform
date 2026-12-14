@@ -6,6 +6,9 @@
 {% if action.form.assignee %}
     {% include "tasks/field.html" with field=action.form.assignee %}
 {% endif %}
+{% if action.form.continuation_department %}
+    {% include "tasks/field.html" with field=action.form.continuation_department %}
+{% endif %}
 {% if action.form.text %}
     {% include "tasks/field.html" with field=action.form.text %}
 {% endif %}

@@ -5,7 +5,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
-from directories.models import Direction, Organization
+from directories.models import Department, Direction, Organization
 
 from .models import Task, TaskEvent, TaskStatus
 
@@ -72,6 +72,12 @@ class TaskRegistrationForm(TaskFieldsForm):
         widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
     )
 
+    primary_result = forms.CharField(
+        label="Результат по основному направлению (для смешанной выполненной работы)",
+        required=False,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 2}),
+    )
+
     wait_reason = forms.CharField(
         label="Причина ожидания", required=False,
         widget=forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"}),
@@ -85,6 +91,9 @@ class TaskRegistrationForm(TaskFieldsForm):
             self.add_error("result", "Укажите фактический результат работы.")
         elif data.get("status") != TaskStatus.COMPLETED and data.get("result"):
             self.add_error("result", "Для сохранения результата выберите регистрацию выполненной работы.")
+        needs_primary = data.get("status") == TaskStatus.COMPLETED and data.get("additional_direction") is not None
+        if bool(data.get("primary_result")) != needs_primary:
+            self.add_error("primary_result", "Укажите результат первой части только для смешанной выполненной работы.")
         if data.get("status") == TaskStatus.WAITING:
             if not data.get("wait_reason"):
                 self.add_error("wait_reason", "Укажите причину ожидания.")
@@ -183,6 +192,7 @@ class TaskCommandForm(forms.Form):
         if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED}:
             label = {
                 TaskEvent.Kind.COMPLETED: "Фактический результат",
+                TaskEvent.Kind.PRIMARY_COMPLETED: "Что выполнено по основному направлению и что осталось",
                 TaskEvent.Kind.WAITING: "Причина ожидания / продления",
                 TaskEvent.Kind.CLAIMED: "Причина принятия ответственности",
                 TaskEvent.Kind.ASSIGNED: "Причина передачи / поручение",
@@ -209,6 +219,11 @@ class TaskCommandForm(forms.Form):
                 )
             )
 
+        if kind == TaskEvent.Kind.PRIMARY_COMPLETED:
+            self.fields["continuation_department"] = forms.ModelChoiceField(
+                label="Отдел продолжения", queryset=Department.objects.filter(is_active=True),
+                widget=forms.Select(attrs={"class": "form-select"}),
+            )
         if kind == TaskEvent.Kind.ASSIGNED:
             self.fields["assignee"] = forms.ModelChoiceField(
                 label="Новый ответственный",

@@ -26,6 +26,7 @@ from .services import (
     can_reopen,
     can_take,
     eligible_assignees,
+    primary_completion,
     register_task,
 )
 
@@ -79,7 +80,7 @@ def register(request):
         {
             "form": form,
             "back_url": reverse("tasks:index") + registry_query(request),
-            "show_result": form["status"].value() == TaskStatus.COMPLETED or bool(form["result"].errors),
+            "show_result": form["status"].value() == TaskStatus.COMPLETED or bool(form["result"].errors or form["primary_result"].errors),
             "show_wait": form["status"].value() == TaskStatus.WAITING or bool(form["wait_reason"].errors or form["wait_until"].errors),
             "show_context": any(
                 form[name].value() or form[name].errors
@@ -147,7 +148,11 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     resume = action(TaskEvent.Kind.RESUMED, task.status == TaskStatus.WAITING and can_complete(request.user, task))
     comment = action(TaskEvent.Kind.COMMENT, True)
     manage = can_complete(request.user, task)
+    first = primary_completion(task)
     lifecycle = [
+        (action(TaskEvent.Kind.PRIMARY_COMPLETED, manage and task.additional_direction_id is not None
+                and task.status in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING}),
+         "Зафиксировать результат первой части", "Отдел продолжения указывается явно; ответственный не меняется."),
         (action(TaskEvent.Kind.CANCELLED, manage and task.status not in {TaskStatus.COMPLETED, TaskStatus.CANCELLED}), "Отменить задачу", "Работа больше не требуется."),
         (action(TaskEvent.Kind.REOPENED, can_reopen(request.user, task)), "Возобновить", "Вернуть завершённую задачу в работу."),
         (action(TaskEvent.Kind.DELETED, manage), "Удалить регистрацию", "Ошибочная или дублирующая регистрация; историю сохраним."),
@@ -190,6 +195,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "back_url": reverse("tasks:index") + query,
             "overdue": task.is_overdue(timezone.now()),
             "result": result,
+            "primary_completion": first,
             "document_links": document_links,
             "show_documents": show_documents,
             "can_attach": can_attach,
@@ -226,7 +232,7 @@ def command(request, pk, kind):
                     TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
                     TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED,
                     TaskEvent.Kind.CANCELLED, TaskEvent.Kind.REOPENED,
-                    TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED}:
+                    TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED, TaskEvent.Kind.PRIMARY_COMPLETED}:
         raise Http404
     # POST принимает идентификатор; окончательные права и активность проверяет сервис под блокировкой.
     task = get_object_or_404(task_card(), pk=pk)
@@ -244,7 +250,8 @@ def command(request, pk, kind):
             return redirect(reverse("tasks:detail", args=[task.pk]) + registry_query(request))
     task = get_object_or_404(task_card(), pk=pk)
     if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
-                TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED} and not can_complete(request.user, task):
+                TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED,
+                TaskEvent.Kind.PRIMARY_COMPLETED} and not can_complete(request.user, task):
         raise PermissionDenied
     if kind == TaskEvent.Kind.REOPENED and not can_reopen(request.user, task):
         raise PermissionDenied

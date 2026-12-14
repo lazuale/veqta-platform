@@ -98,6 +98,21 @@
                     </div>
                 </section>
             {% endif %}
+            {% if task.additional_direction_id %}
+                <section class="card">
+                    <div class="card-body">
+                        <h2 class="h6">Результат по основному направлению</h2>
+                        {% if primary_completion %}
+                            <p class="mb-1">{{ primary_completion.text|linebreaksbr }}</p>
+                            {% if primary_completion.details.continuation_department_name %}
+                                <p class="small text-body-secondary mb-0">Отдел продолжения: {{ primary_completion.details.continuation_department_name }}</p>
+                            {% endif %}
+                        {% else %}
+                            <p class="text-body-secondary mb-0">Первая часть ещё не подтверждена.</p>
+                        {% endif %}
+                    </div>
+                </section>
+            {% endif %}
             {% if result %}
                 <section class="card">
                     <div class="card-body p-3 p-md-4">
@@ -177,6 +192,9 @@
                                 {% if event.text and event.pk != result.pk %}<p class="mb-0">{{ event.text|linebreaksbr }}</p>{% endif %}
                                 {% if event.kind == 'claimed' or event.kind == 'assigned' %}
                                     <div class="small text-body-secondary">{{ event.previous_assignee|default_if_none:"Не назначен" }} → {{ event.next_assignee }}</div>
+                                {% endif %}
+                                {% if event.details.continuation_department_name %}
+                                    <div class="small text-body-secondary">Отдел продолжения: {{ event.details.continuation_department_name }}</div>
                                 {% endif %}
                                 {% for change in event.edit_rows %}
                                     <div class="small mt-1"><strong>{{ change.label }}</strong>: {{ change.before|linebreaksbr }} → {{ change.after|linebreaksbr }}</div>

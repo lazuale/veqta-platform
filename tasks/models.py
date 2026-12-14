@@ -205,6 +205,7 @@ class TaskEvent(models.Model):
         EDITED = "edited", "Сведения о задаче изменены"
         DOCUMENT_ATTACHED = "document_attached", "Документ прикреплён"
         DOCUMENT_DETACHED = "document_detached", "Документ исключён"
+        PRIMARY_COMPLETED = "primary_completed", "Работа по основному направлению выполнена"
 
     task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -231,7 +232,8 @@ class TaskEvent(models.Model):
                 | Q(kind="comment") | Q(kind="waiting") | Q(kind="resumed")
                 | Q(kind="claimed") | Q(kind="assigned")
                 | Q(kind="cancelled") | Q(kind="reopened") | Q(kind="deleted") | Q(kind="restored")
-                | Q(kind="edited") | Q(kind="document_attached") | Q(kind="document_detached"),
+                | Q(kind="edited") | Q(kind="document_attached") | Q(kind="document_detached")
+                | Q(kind="primary_completed"),
                 name="tasks_event_kind_valid",
             ),
             models.CheckConstraint(

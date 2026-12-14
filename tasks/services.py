@@ -9,7 +9,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from directories.models import Direction, Organization
+from directories.models import Department, Direction, Organization
 
 from .models import DocumentRole, Task, TaskEvent, TaskPriority, TaskStatus
 
@@ -103,7 +103,23 @@ def instant(value):
     return value.astimezone(UTC).isoformat() if value else None
 
 
-def registration_details(fields, status, organization_ids, result):
+def primary_completion(task):
+    """Актуальный факт первой части, а не второй независимый статус задачи."""
+    if task.additional_direction_id is None:
+        return None
+    event = task.events.filter(
+        Q(kind=TaskEvent.Kind.PRIMARY_COMPLETED)
+        | Q(kind=TaskEvent.Kind.EDITED, details__differences__has_any_keys=["direction", "additional_direction"])
+    ).first()
+    if event and event.kind == TaskEvent.Kind.PRIMARY_COMPLETED:
+        if (event.details.get("direction_id"), event.details.get("additional_direction_id")) == (
+            task.direction_id, task.additional_direction_id,
+        ):
+            return event
+    return None
+
+
+def registration_details(fields, status, organization_ids, result, primary_result=""):
     details = {
         "title": fields["title"],
         "description": fields["description"],
@@ -118,6 +134,8 @@ def registration_details(fields, status, organization_ids, result):
     }
     if fields["additional_direction"] is not None:
         details["additional_direction_id"] = fields["additional_direction"].pk
+    if primary_result:
+        details["primary_result"] = primary_result
     if status == TaskStatus.WAITING:
         details.update(wait_until=instant(fields["wait_until"]), wait_reason=fields["wait_reason"])
     return details
@@ -127,11 +145,12 @@ def registration_details(fields, status, organization_ids, result):
 def register_task(
     *, actor, registration_key, status, result, organizations, title, description,
     direction, period_start, period_end, due_at, priority, wait_until=None, wait_reason="",
-    additional_direction=None,
+    additional_direction=None, primary_result="",
 ):
     actor = active_actor(actor, "tasks.view_task", "tasks.add_task")
     title, description, result = title.strip(), description.strip(), result.strip()
     wait_reason = wait_reason.strip()
+    primary_result = primary_result.strip()
     if (
         not registration_key
         or not title or len(title) > 255 or not description
@@ -139,6 +158,7 @@ def register_task(
         or status not in (*OPEN_STATUSES, TaskStatus.COMPLETED)
         or priority not in TaskPriority.values
         or (status == TaskStatus.COMPLETED) != bool(result)
+        or bool(primary_result) != (status == TaskStatus.COMPLETED and additional_direction is not None)
         or (status == TaskStatus.WAITING and (not wait_reason or wait_until is None))
         or (status != TaskStatus.WAITING and (wait_reason or wait_until is not None))
         or (wait_until is not None and timezone.is_naive(wait_until))
@@ -153,7 +173,7 @@ def register_task(
         "priority": priority, "wait_until": wait_until, "wait_reason": wait_reason,
     }
     organization_ids = sorted({organization.pk for organization in organizations})
-    details = registration_details(fields, status, organization_ids, result)
+    details = registration_details(fields, status, organization_ids, result, primary_result)
     task, created = Task.objects.get_or_create(
         created_by=actor, registration_key=registration_key,
         defaults={
@@ -197,7 +217,17 @@ def register_task(
     if status == TaskStatus.IN_PROGRESS:
         TaskEvent.objects.create(task=task, actor=actor, kind=TaskEvent.Kind.TAKEN)
     if status == TaskStatus.COMPLETED:
-        TaskEvent.objects.create(task=task, actor=actor, kind=TaskEvent.Kind.COMPLETED, text=result)
+        completion_details = {}
+        if primary_result:
+            first = TaskEvent.objects.create(
+                task=task, actor=actor, kind=TaskEvent.Kind.PRIMARY_COMPLETED, text=primary_result,
+                details={"direction_id": direction.pk, "additional_direction_id": additional_direction.pk,
+                         "retrospective": True},
+            )
+            completion_details["primary_event_id"] = first.pk
+        TaskEvent.objects.create(
+            task=task, actor=actor, kind=TaskEvent.Kind.COMPLETED, text=result, details=completion_details,
+        )
     return task
 
 
@@ -292,7 +322,7 @@ def apply_edit(actor, task, changes, details):
 @transaction.atomic
 def apply_command(
     *, task_id, actor, kind, version, command_key, text="", wait_until=None,
-    assignee=None, changes=None, result_document_ids=(),
+    assignee=None, changes=None, result_document_ids=(), continuation_department=None,
 ):
     task = Task.objects.select_for_update().get(pk=task_id)
     actor = active_actor(actor, "tasks.view_task")
@@ -306,13 +336,15 @@ def apply_command(
                         TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
                         TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED,
                         TaskEvent.Kind.CANCELLED, TaskEvent.Kind.REOPENED,
-                        TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED, TaskEvent.Kind.EDITED}
+                        TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED, TaskEvent.Kind.EDITED,
+                        TaskEvent.Kind.PRIMARY_COMPLETED}
         or (kind in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED} and text)
         or (ids and kind != TaskEvent.Kind.COMPLETED)
         or (kind == TaskEvent.Kind.COMPLETED and not (text or ids))
         or (kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED, TaskEvent.Kind.EDITED, TaskEvent.Kind.COMPLETED} and not text)
         or (kind == TaskEvent.Kind.EDITED) != (changes is not None)
         or (kind == TaskEvent.Kind.ASSIGNED) != (assignee is not None)
+        or (kind == TaskEvent.Kind.PRIMARY_COMPLETED) != (continuation_department is not None)
         or (kind == TaskEvent.Kind.WAITING) != (wait_until is not None)
         or (wait_until is not None and timezone.is_naive(wait_until))
     ):
@@ -336,6 +368,8 @@ def apply_command(
         details["edit"] = {field: edit_value(field, value) for field, value in changes.items()}
     if assignee is not None:
         details["assignee_id"] = assignee.pk
+    if continuation_department is not None:
+        details["continuation_department_id"] = continuation_department.pk
     if wait_until is not None:
         details["wait_until"] = instant(wait_until)
     previous = task.events.filter(actor=actor, command_key=command_key).first()
@@ -348,7 +382,8 @@ def apply_command(
     if task.deleted_at is not None and kind != TaskEvent.Kind.RESTORED:
         raise TaskConflict("Удалённая задача доступна только для чтения и восстановления.")
     if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
-                TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED} and not can_complete(actor, task):
+                TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED,
+                TaskEvent.Kind.PRIMARY_COMPLETED} and not can_complete(actor, task):
         raise PermissionDenied
     if kind == TaskEvent.Kind.ASSIGNED and not can_assign(actor, task):
         raise PermissionDenied
@@ -360,6 +395,16 @@ def apply_command(
          ).exists()
     ):
         raise TaskConflict("Сначала завершите регистрацию прикрепляемого оригинала.")
+    if kind == TaskEvent.Kind.COMPLETED and task.additional_direction_id is not None:
+        first = primary_completion(task)
+        if first is None:
+            raise TaskConflict("Сначала зафиксируйте результат по основному направлению.")
+        department_id = first.details.get("continuation_department_id")
+        if department_id is not None and (
+            task.assignee_id is None or task.assignee.department_id != department_id
+        ):
+            raise TaskConflict("Передайте ответственность сотруднику указанного отдела продолжения.")
+        details["primary_event_id"] = first.pk
     if kind == TaskEvent.Kind.COMPLETED and ids:
         # Task уже заблокирована; блокируем оригиналы в стабильном порядке.
         links = list(task.document_links.filter(
@@ -380,6 +425,18 @@ def apply_command(
     edited_fields = []
     if kind == TaskEvent.Kind.EDITED:
         edited_fields = apply_edit(actor, task, changes, details)
+    elif kind == TaskEvent.Kind.PRIMARY_COMPLETED:
+        if task.additional_direction_id is None or task.status not in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING}:
+            raise TaskConflict("Действие доступно для смешанной задачи в работе или ожидании.")
+        department = Department.objects.select_for_update().filter(
+            pk=continuation_department.pk, is_active=True,
+        ).first()
+        if department is None:
+            raise TaskConflict("Отдел продолжения недоступен.")
+        details.update(
+            direction_id=task.direction_id, additional_direction_id=task.additional_direction_id,
+            continuation_department_name=department.name,
+        )
     elif kind == TaskEvent.Kind.TAKEN:
         if not can_take(actor, task):
             raise TaskConflict("Задача уже принята или назначена другому сотруднику.")
