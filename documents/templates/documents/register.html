@@ -23,7 +23,7 @@
                 <p>Откройте существующий документ либо повторно выберите тот же файл и сохраните отдельный оригинал.</p>
                 <ul class="mb-0">
                     {% for document in duplicates %}
-                        <li><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}</a></li>
+                        <li><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}{% if document.is_deleted %} (удалён){% endif %}</a></li>
                     {% endfor %}
                 </ul>
             </div>

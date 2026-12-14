@@ -8,15 +8,18 @@
         <p class="small text-body-secondary mb-0">Документ № {{ document.pk }} · {{ document.document_type }}</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        {% if perms.documents.change_document and not pending %}
+        {% if perms.documents.change_document and not pending and not document.is_deleted %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:reclassify' document.pk %}">Изменить классификацию</a>
         {% endif %}
-        <a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>
+        {% if not document.is_deleted %}<a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>{% endif %}
     </div>
 </header>
+{% if document.is_deleted %}
+    <div class="alert alert-secondary" role="status">Документ удалён. Оригинал сохранён в служебном хранилище.</div>
+{% endif %}
 {% if pending %}
     <div class="alert alert-warning" role="status">
-        Изменение классификации ещё не завершено.
+        {% if pending.kind == "reclassified" %}Изменение классификации ещё не завершено.{% else %}Перемещение оригинала ещё не завершено.{% endif %}
         {% if pending.applied %}Новые реквизиты сохранены; прежний путь требует очистки.
         {% else %}Пока действуют исходные реквизиты.{% endif %}
         Операция {{ pending.pk }}. Обратитесь к администратору.
@@ -48,7 +51,8 @@
             <li class="list-group-item">
                 <div class="fw-semibold">{{ event.get_kind_display }}</div>
                 <div class="small text-body-secondary">{{ event.created_at|date:"d.m.Y H:i" }} · {{ event.actor }}</div>
-                {% if event.kind == 'reclassified' %}
+                {% if event.text %}<div class="small mt-2 text-break">{{ event.text }}</div>{% endif %}
+                {% if event.kind != 'registered' %}
                     <div class="small mt-2 text-break">
                         <div>Было: {{ event.details.before.title }} · {{ event.details.before.relative_path }}</div>
                         <div>Стало: {{ event.details.after.title }} · {{ event.details.after.relative_path }}</div>

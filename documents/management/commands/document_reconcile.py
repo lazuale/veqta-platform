@@ -8,8 +8,8 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
-from documents.models import Document, DocumentReclassification, DocumentRegistration
-from documents.storage import StagedFile, storage_roots, verify_original
+from documents.models import Document, DocumentMovement, DocumentRegistration
+from documents.storage import StagedFile, storage_roots, trash_root, verify_original
 from documents.validators import validate_archive_path
 
 
@@ -25,20 +25,25 @@ class Command(BaseCommand):
         self.stdout.write("Сверка только для чтения; для точного результата исключите запись в архив.")
         try:
             archive, staging = storage_roots()
-            documents = {
-                row["relative_path"]: row for row in Document.objects.values(
-                    "id", "relative_path", "size_bytes", "sha256"
-                ).iterator()
-            }
+            trash = trash_root(archive)
+            documents = list(Document.objects.values(
+                "id", "relative_path", "size_bytes", "sha256", "is_deleted",
+            ).iterator())
             operations = list(DocumentRegistration.objects.values(
                 "id", "relative_path", "payload", "document_id"
             ).iterator())
             archive_files = self.inventory(archive, nested=True)
             staged_files = self.inventory(staging, nested=False)
-            expected_archive = set(documents)
+            trash_files = self.inventory(trash, nested=False)
+            roots = {False: archive, True: trash}
+            inventories = {False: archive_files, True: trash_files}
+            expected = {False: set(), True: set()}
+            expected_archive = expected[False]
             expected_staging = set()
-            for relative, row in documents.items():
-                self.check_file(archive, relative, archive_files, row, required=True)
+            for row in documents:
+                deleted, relative = row["is_deleted"], row["relative_path"]
+                expected[deleted].add(relative)
+                self.check_file(roots[deleted], relative, inventories[deleted], row, required=True)
             for operation in operations:
                 relative = operation["relative_path"]
                 key = str(operation["id"])
@@ -62,29 +67,36 @@ class Command(BaseCommand):
                     archive_files[relative], staged_files[name]
                 ):
                     self.issue("PENDING_CONFLICT", f"{key} {relative}")
-            for operation in DocumentReclassification.objects.filter(
+            for operation in DocumentMovement.objects.filter(
                 completed=False
             ).select_related("document").iterator():
                 source, target = operation.source_path, operation.target_path
-                expected_archive.update((source, target))
-                self.issue("RECLASSIFICATION_PENDING", str(operation.pk))
+                source_deleted, target_deleted = operation.source_deleted, operation.target_deleted
+                expected[source_deleted].add(source)
+                expected[target_deleted].add(target)
+                code = "RECLASSIFICATION" if operation.kind == DocumentMovement.Kind.RECLASSIFIED else "MOVEMENT"
+                self.issue(f"{code}_PENDING", str(operation.pk))
                 metadata = {
                     "size_bytes": operation.document.size_bytes,
                     "sha256": operation.document.sha256,
                 }
-                self.check_file(archive, source, archive_files, metadata, required=not operation.applied)
-                self.check_file(archive, target, archive_files, metadata, required=operation.applied)
-                if source in archive_files and target in archive_files and not os.path.samestat(
-                    archive_files[source], archive_files[target]
+                sources, targets = inventories[source_deleted], inventories[target_deleted]
+                self.check_file(roots[source_deleted], source, sources, metadata, required=not operation.applied)
+                self.check_file(roots[target_deleted], target, targets, metadata, required=operation.applied)
+                if source in sources and target in targets and not os.path.samestat(
+                    sources[source], targets[target],
                 ):
-                    self.issue("RECLASSIFICATION_CONFLICT", str(operation.pk))
+                    self.issue(f"{code}_CONFLICT", str(operation.pk))
             for relative in sorted(archive_files.keys() - expected_archive):
                 self.issue("UNTRACKED_ARCHIVE", relative)
+            for relative in sorted(trash_files.keys() - expected[True]):
+                self.issue("UNTRACKED_TRASH", relative)
             for name in sorted(staged_files.keys() - expected_staging):
                 self.issue("UNTRACKED_STAGING", name)
             self.stdout.write(
                 f"Документов: {len(documents)}; операций: {len(operations)}; "
-                f"файлов архива: {len(archive_files)}; staging: {len(staged_files)}; "
+                f"файлов архива: {len(archive_files)}; удалённых: {len(trash_files)}; "
+                f"staging: {len(staged_files)}; "
                 f"отклонений: {self.issues}"
             )
         except (OSError, ValueError, ValidationError, DatabaseError, subprocess.SubprocessError) as error:

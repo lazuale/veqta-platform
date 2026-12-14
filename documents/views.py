@@ -25,7 +25,7 @@ from .forms import (
     DocumentReclassificationForm,
     DocumentRegistrationForm,
 )
-from .models import Document, DocumentReclassification, DocumentRegistration
+from .models import Document, DocumentMovement, DocumentRegistration
 from .reclassification import (
     ReclassificationConflict,
     classification_snapshot,
@@ -48,7 +48,7 @@ from .validators import validate_archive_path
 @require_safe
 def index(request):
     form = DocumentFilterForm(request.GET)
-    documents = Document.objects.select_related(
+    documents = Document.objects.filter(is_deleted=False).select_related(
         "direction", "document_type"
     ).prefetch_related("organizations")
     if form.is_valid():
@@ -89,7 +89,7 @@ def detail(request, pk):
         ).prefetch_related("organizations", "events__actor"),
         pk=pk,
     )
-    pending = DocumentReclassification.objects.filter(document=document, completed=False).first()
+    pending = DocumentMovement.objects.filter(document=document, completed=False).first()
     return render(request, "documents/detail.html", {"document": document, "pending": pending})
 
 
@@ -98,7 +98,7 @@ def detail(request, pk):
 @permission_required("documents.view_document", raise_exception=True)
 @require_safe
 def download(request, pk):
-    document = get_object_or_404(Document, pk=pk)
+    document = get_object_or_404(Document, pk=pk, is_deleted=False)
     try:
         archive, _ = storage_roots()
         validate_archive_path(document.relative_path)
@@ -361,7 +361,7 @@ def reclassify(request, pk):
         pk=pk,
     )
     if request.method == "GET":
-        if DocumentReclassification.objects.filter(document=document, completed=False).exists():
+        if document.is_deleted or DocumentMovement.objects.filter(document=document, completed=False).exists():
             return redirect("documents:detail", pk=pk)
         version = signing.dumps(
             {"actor": request.user.pk, "document": pk, "snapshot": classification_snapshot(document)},

@@ -17,16 +17,21 @@ from documents.models import (
     ArchivePolicy,
     Document,
     DocumentEvent,
-    DocumentReclassification,
+    DocumentMovement,
     DocumentType,
 )
-from documents.reclassification import finish_reclassification, prepare_reclassification
+from documents.reclassification import (
+    classification_snapshot,
+    finish_reclassification,
+    prepare_lifecycle_movement,
+    prepare_reclassification,
+)
 from documents.registration import finish_registration, prepare_archive_registration
 from documents.storage import stage_upload
 
 
 @override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive")
-class DocumentReclassificationTests(TransactionTestCase):
+class DocumentMovementTests(TransactionTestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -35,8 +40,10 @@ class DocumentReclassificationTests(TransactionTestCase):
         self.staging = root / "staging"
         self.archive.mkdir()
         self.staging.mkdir()
+        self.trash = root / "trash"
+        self.trash.mkdir()
         for module in (
-            "registration", "reclassification", "management.commands.document_reconcile",
+            "registration", "reclassification", "management.commands.document_reconcile", "views",
         ):
             guard = patch(
                 f"documents.{module}.storage_roots", return_value=(self.archive, self.staging)
@@ -88,7 +95,7 @@ class DocumentReclassificationTests(TransactionTestCase):
         self.assertEqual(event.details["after"]["relative_path"], result.relative_path)
         self.assertEqual(finish_reclassification(operation.pk).pk, result.pk)
         self.assertEqual(result.events.count(), 2)
-        self.assertTrue(DocumentReclassification.objects.get(pk=operation.pk).completed)
+        self.assertTrue(DocumentMovement.objects.get(pk=operation.pk).completed)
 
     def test_permission_and_pending_exclusion(self):
         with self.assertRaises(PermissionDenied):
@@ -198,7 +205,7 @@ class DocumentReclassificationTests(TransactionTestCase):
             content_type__app_label="documents", codename="change_document",
         ))
         self.assertEqual(self.client.post(url, data).status_code, 400)
-        self.assertFalse(DocumentReclassification.objects.exists())
+        self.assertFalse(DocumentMovement.objects.exists())
 
     def test_http_pending_cleanup_is_visible_and_resumable(self):
         self.client.force_login(self.actor)
@@ -208,7 +215,7 @@ class DocumentReclassificationTests(TransactionTestCase):
         ):
             response = self.client.post(url, data)
         self.assertEqual(response.status_code, 503)
-        operation = DocumentReclassification.objects.get()
+        operation = DocumentMovement.objects.get()
         self.assertTrue(operation.applied)
         self.assertFalse(operation.completed)
         detail = reverse("documents:detail", args=[self.document.pk])
@@ -218,3 +225,91 @@ class DocumentReclassificationTests(TransactionTestCase):
         finish_reclassification(operation.pk)
         self.assertNotContains(self.client.get(detail), "Изменение классификации ещё не завершено")
         self.assertEqual(DocumentEvent.objects.count(), 2)
+
+
+    def lifecycle(self, kind, reason="Ошибка регистрации", **kwargs):
+        return prepare_lifecycle_movement(
+            actor=self.actor, document_id=self.document.pk, kind=kind, reason=reason, **kwargs,
+        )
+
+    def test_delete_restore_and_visibility(self):
+        self.client.force_login(self.actor)
+        original = self.document
+        operation = self.lifecycle(DocumentMovement.Kind.DELETED)
+        deleted = finish_reclassification(operation.pk)
+        self.assertTrue(deleted.is_deleted)
+        self.assertEqual(deleted.pk, original.pk)
+        self.assertEqual(deleted.sha256, original.sha256)
+        self.assertEqual(deleted.registered_at, original.registered_at)
+        self.assertFalse(self.old.exists())
+        self.assertEqual((self.trash / deleted.relative_path).read_bytes(), b"original")
+        self.assertNotContains(self.client.get(reverse("documents:index")), original.title)
+        self.assertEqual(self.client.get(reverse("documents:download", args=[original.pk])).status_code, 404)
+        self.assertContains(self.client.get(reverse("documents:detail", args=[original.pk])), "Ошибка регистрации")
+        with self.assertRaises(ValidationError):
+            self.prepare()
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+        # Старое имя может быть занято независимым оригиналом.
+        self.old.write_bytes(b"other")
+        restored_operation = self.lifecycle(DocumentMovement.Kind.RESTORED, "Восстановить ошибочно удалённый")
+        restored = finish_reclassification(restored_operation.pk)
+        self.assertFalse(restored.is_deleted)
+        self.assertEqual(restored.pk, original.pk)
+        self.assertEqual(restored.sha256, original.sha256)
+        self.assertNotEqual(restored.relative_path, original.relative_path)
+        self.assertEqual(self.old.read_bytes(), b"other")
+        self.assertEqual((self.archive / restored.relative_path).read_bytes(), b"original")
+        self.assertFalse(list(self.trash.iterdir()))
+        self.assertEqual(restored.events.count(), 3)
+        self.assertEqual(restored.events.get(kind="restored").text, "Восстановить ошибочно удалённый")
+        self.old.unlink()
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+
+    def test_lifecycle_rejects_empty_reason_stale_state_and_wrong_permissions(self):
+        with self.assertRaises(ValidationError):
+            self.lifecycle(DocumentMovement.Kind.DELETED, "   ")
+        with self.assertRaises(PermissionDenied):
+            prepare_lifecycle_movement(
+                actor=self.other, document_id=self.document.pk, kind=DocumentMovement.Kind.DELETED,
+                reason="Ошибка",
+            )
+        snapshot = classification_snapshot(self.document)
+        operation = self.lifecycle(DocumentMovement.Kind.DELETED)
+        finish_reclassification(operation.pk)
+        with self.assertRaises(ValidationError):
+            self.lifecycle(DocumentMovement.Kind.RESTORED, expected_snapshot=snapshot)
+        restored = self.lifecycle(DocumentMovement.Kind.RESTORED)
+        finish_reclassification(restored.pk)
+        with self.assertRaises(ValidationError):
+            self.lifecycle(DocumentMovement.Kind.DELETED, expected_snapshot=snapshot)
+
+    def test_delete_and_restore_recover_across_storage_roots(self):
+        operation = self.lifecycle(DocumentMovement.Kind.DELETED)
+        with (
+            patch.object(DocumentEvent.objects, "create", side_effect=RuntimeError("interrupted")),
+            self.assertRaises(RuntimeError),
+        ):
+            finish_reclassification(operation.pk)
+        target = self.trash / operation.target_path
+        self.assertTrue(self.old.samefile(target))
+        self.document.refresh_from_db()
+        self.assertFalse(self.document.is_deleted)
+        finish_reclassification(operation.pk)
+        self.assertFalse(self.old.exists())
+        restored = self.lifecycle(DocumentMovement.Kind.RESTORED)
+        with (
+            patch("documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted")),
+            self.assertRaises(OSError),
+        ):
+            finish_reclassification(restored.pk)
+        self.assertTrue(target.samefile(self.archive / restored.target_path))
+        output = StringIO()
+        with self.assertRaises(CommandError):
+            call_command("document_reconcile", hash=True, stdout=output)
+        self.assertIn("MOVEMENT_PENDING", output.getvalue())
+        self.assertNotIn("UNTRACKED_", output.getvalue())
+        finish_reclassification(restored.pk)
+        finish_reclassification(restored.pk)
+        self.assertFalse(target.exists())
+        self.assertEqual(DocumentEvent.objects.count(), 3)
+        call_command("document_reconcile", hash=True, stdout=StringIO())

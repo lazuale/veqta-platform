@@ -18,7 +18,7 @@ from .models import (
     ArchivePolicy,
     Document,
     DocumentEvent,
-    DocumentReclassification,
+    DocumentMovement,
     DocumentRegistration,
     OrganizationScope,
 )
@@ -87,7 +87,7 @@ def register_employee_original(
 def _path_taken(relative_path: str, archive_root: Path) -> bool:
     # Проверяем pending до Document: переход между ними атомарный.
     path = Lower(Value(relative_path))
-    if DocumentReclassification.objects.filter(completed=False).alias(
+    if DocumentMovement.objects.filter(completed=False).alias(
         source_ci=Lower("source_path"), target_ci=Lower("target_path"),
     ).filter(Q(source_ci=path) | Q(target_ci=path)).exists():
         return True

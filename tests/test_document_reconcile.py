@@ -25,6 +25,8 @@ class DocumentReconcileTests(TransactionTestCase):
         self.staging = root / "staging"
         self.archive.mkdir()
         self.staging.mkdir()
+        self.trash = root / "trash"
+        self.trash.mkdir()
         roots = patch(
             "documents.management.commands.document_reconcile.storage_roots",
             return_value=(self.archive, self.staging),

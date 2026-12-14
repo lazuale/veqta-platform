@@ -152,10 +152,12 @@ def archive_original_path(root: Path, relative: str) -> Path:
     return path
 
 
-def link_archive_original(root: Path, source: str, target: str, metadata: StagedFile) -> None:
+def link_archive_original(
+    root: Path, source: str, target: str, metadata: StagedFile, *, target_root: Path | None = None,
+) -> None:
     """Без перезаписи; исходный путь сохраняется до фиксации PostgreSQL."""
     old = archive_original_path(root, source)
-    new = archive_original_path(root, target)
+    new = archive_original_path(target_root or root, target)
     if old.is_symlink() or not old.is_file():
         raise OSError("Исходный оригинал недоступен.")
     verify_original(old, metadata)
@@ -170,10 +172,12 @@ def link_archive_original(root: Path, source: str, target: str, metadata: Staged
     verify_original(new, metadata)
 
 
-def remove_previous_archive_link(root: Path, source: str, target: str, metadata: StagedFile) -> None:
+def remove_previous_archive_link(
+    root: Path, source: str, target: str, metadata: StagedFile, *, target_root: Path | None = None,
+) -> None:
     """Только после COMMIT; не удаляет последний экземпляр или чужой файл."""
     old = archive_original_path(root, source)
-    new = archive_original_path(root, target)
+    new = archive_original_path(target_root or root, target)
     if new.is_symlink() or not new.is_file():
         raise OSError("Новый путь оригинала недоступен.")
     verify_original(new, metadata)
@@ -189,3 +193,11 @@ def remove_previous_archive_link(root: Path, source: str, target: str, metadata:
         raise OSError("Прежний путь не соответствует оригиналу.")
     old.unlink()
     _sync_directory(old.parent)
+
+
+def trash_root(archive: Path) -> Path:
+    """Выделенный оператором служебный каталог на том же SMB, без fallback."""
+    path = archive.parent / "trash"
+    if _directory(path) != path or path.stat().st_dev != archive.stat().st_dev:
+        raise ValueError("Недопустимый каталог удалённых оригиналов.")
+    return path
