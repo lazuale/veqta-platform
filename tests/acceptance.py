@@ -547,7 +547,7 @@ def check_registry(page, base, actor, organization_id, organization_name):
     return invalid.value.status, invalid.value.url
 
 
-def check_browser(actor, people, executable, engine, server):
+def check_browser(actor, people, executable, engine, server, *, artifacts, axe_script):
     from playwright.sync_api import expect, sync_playwright
 
     password = secrets.token_urlsafe(32)
@@ -701,6 +701,9 @@ def check_browser(actor, people, executable, engine, server):
         print(
             "Пустые состояния: создание без разрешённых организаций заблокировано, отсутствие активных СИЗ объяснено — успешно"
         )
+        from .browser_tasks import check_task_ui
+
+        check_task_ui(browser, server, artifacts, axe_script)
         browser.close()
 
 
@@ -751,14 +754,20 @@ def main():
     people, items = make_employees(snapshot), make_items()
     # Проверка сервисной гонки не зависит от браузерного движка.
     if not args.browser or args.engine == "chromium":
+        from .browser_tasks import check_task_claim_race
+
         check_race(actor, people, items)
+        check_task_claim_race()
     if args.browser:
         from .browser_workwear import check_workwear
 
         with live_server(
             **(server_options | {"artifacts": Path(args.artifacts) / "servers/application"})
         ) as server:
-            check_browser(actor, people, args.browser_executable, args.engine, server)
+            check_browser(
+                actor, people, args.browser_executable, args.engine, server,
+                artifacts=Path(args.artifacts), axe_script=args.axe_script,
+            )
             check_workwear(
                 actor,
                 args.browser_executable,

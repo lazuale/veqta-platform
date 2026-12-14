@@ -69,7 +69,7 @@ SVG_ATTRIBUTES = {
 }
 ALLOWED_NAMES = {".gitignore", ".gitattributes", ".python-version", "pyproject.toml"}
 VENDOR_MANIFEST = Path("docs/vendor-assets.json")
-APPLICATIONS = {"portal", "workwear"}
+APPLICATIONS = {"portal", "tasks", "workwear"}
 
 
 def inspect_imports(path, text):

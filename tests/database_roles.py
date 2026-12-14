@@ -39,6 +39,9 @@ def check_runtime_permissions():
         "SELECT last_value FROM workwear_workwearevent_id_seq",
         "SELECT setval('workwear_workwearevent_id_seq', 1)",
         "TRUNCATE workwear_workwearevent CASCADE",
+        "TRUNCATE tasks_taskevent CASCADE",
+        "UPDATE tasks_taskevent SET text = text WHERE false",
+        "DELETE FROM tasks_taskevent WHERE false",
     ):
         denied(statement)
 

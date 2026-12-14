@@ -178,16 +178,53 @@ def workwear_migrations(conn):
     ).fetchall()
 
 
-def object_ids(conn):
-    return conn.execute("""
-        SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace
-        UNION ALL SELECT oid FROM pg_proc WHERE pronamespace='public'::regnamespace
-        UNION ALL SELECT oid FROM pg_constraint WHERE connamespace='public'::regnamespace
-        UNION ALL SELECT oid FROM pg_trigger WHERE tgrelid IN (
-            SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace
-        )
-        ORDER BY 1
-    """).fetchall()
+def is_tasks_relation(name):
+    return name.startswith(("tasks_", "directories_"))
+
+
+def existing_object_ids(conn):
+    objects = conn.execute("""
+        SELECT oid, relname FROM pg_class WHERE relnamespace='public'::regnamespace
+        UNION ALL SELECT oid, proname FROM pg_proc WHERE pronamespace='public'::regnamespace
+        UNION ALL SELECT oid, conrelid::regclass::text FROM pg_constraint
+            WHERE connamespace='public'::regnamespace
+        UNION ALL
+        SELECT t.oid, COALESCE(NULLIF(c.conrelid, 0), t.tgrelid)::regclass::text
+        FROM pg_trigger t LEFT JOIN pg_constraint c ON c.oid = t.tgconstraint
+        WHERE t.tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace='public'::regnamespace)
+    """)
+    return {oid for oid, name in objects if not is_tasks_relation(name)}
+
+
+def django_auth_catalog(conn):
+    return {
+        "django_content_type": set(
+            conn.execute("SELECT id, app_label, model FROM django_content_type")
+        ),
+        "auth_permission": set(conn.execute("""
+            SELECT permission.id, kind.app_label, kind.model, permission.codename, permission.name
+            FROM auth_permission AS permission
+            JOIN django_content_type AS kind ON kind.id=permission.content_type_id
+        """)),
+    }
+
+
+def check_django_auth_additions(before_catalog, after_catalog, before, after):
+    additions = {}
+    for table, rows in before_catalog.items():
+        assert rows <= after_catalog[table], f"Изменились прежние записи public.{table}"
+        added = after_catalog[table] - rows
+        additions[table] = added
+        sequence = f"{table}_id_seq"
+        assert after[sequence] == [(before[sequence][0][0] + len(added), True)]
+    assert {(app, model) for _, app, model in additions["django_content_type"]} == {
+        ("directories", "direction"), ("tasks", "task"),
+        ("tasks", "taskorganization"), ("tasks", "taskevent"),
+    }
+    assert {(app, model, codename) for _, app, model, codename, _ in additions["auth_permission"]} == {
+        ("directories", "direction", codename)
+        for codename in ("add_direction", "change_direction", "delete_direction", "view_direction")
+    } | {("tasks", "task", codename) for codename in ("add_task", "change_task", "view_task")}
 
 
 TRANSLATED_GUARDS = {
@@ -206,8 +243,7 @@ TRANSLATED_GUARDS = {
 
 def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     """Проверяем только ожидаемые изменения новых миграций и сохранность остального."""
-    previous_ids, current_ids = set(before_ids), set(after_ids)
-    removed_ids, added_ids = previous_ids - current_ids, current_ids - previous_ids
+    removed_ids, added_ids = before_ids - after_ids, after_ids - before_ids
     assert len(removed_ids) == 3, "Миграция пересоздала неожиданные объекты PostgreSQL"
     # Миграции до 0007 добавляют пять объектов; 0008 заменяет B-tree и добавляет два GIN.
     assert len(added_ids) == 8, "Миграция добавила неожиданные объекты PostgreSQL"
@@ -216,7 +252,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
         assert after[label] == before[label], f"Неожиданно изменились: {label}"
 
     before_constraints = {(row[0], row[1]): row for row in before["ограничения"]}
-    after_constraints = {(row[0], row[1]): row for row in after["ограничения"]}
+    after_constraints = {
+        (row[0], row[1]): row for row in after["ограничения"] if not is_tasks_relation(row[0])
+    }
     assert before_constraints.keys() == after_constraints.keys()
     historical_constraints = {
         ("workwear_request", "ww_req_status_ck"),
@@ -252,7 +290,14 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
     current_relations = {row[0]: row for row in after["таблицы, последовательности, индексы"]}
     added_relations = current_relations.keys() - previous_relations.keys()
     removed_relations = previous_relations.keys() - current_relations.keys()
-    assert added_relations == {
+    added_task_tables = {
+        name for name in added_relations if is_tasks_relation(name) and current_relations[name][1] == "r"
+    }
+    assert added_task_tables == {
+        "directories_direction", "tasks_task", "tasks_taskorganization", "tasks_taskevent",
+    }
+    assert all(after[name] == [(0, None)] for name in added_task_tables)
+    assert {name for name in added_relations if not is_tasks_relation(name)} == {
         "ww_emp_name_trgm_idx",
         "ww_emp_number_trgm_idx",
         "ww_emp_number_exact_idx",
@@ -280,7 +325,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
         else:
             assert current == previous, f"Неожиданно изменились метаданные public.{name}"
 
-        if previous[1] == "r" and name != "django_migrations":
+        if previous[1] == "r" and name not in {
+            "django_migrations", "django_content_type", "auth_permission",
+        }:
             if name == "workwear_request":
                 assert (
                     after["workwear_request_without_historical_date"]
@@ -295,7 +342,9 @@ def check_upgrade_delta(before, after, before_ids, after_ids, contour):
                 assert after[data_key] == before[data_key], (
                     f"Миграция изменила исходные данные public.{name}"
                 )
-        elif previous[1] == "S" and name != "django_migrations_id_seq":
+        elif previous[1] == "S" and name not in {
+            "django_migrations_id_seq", "django_content_type_id_seq", "auth_permission_id_seq",
+        }:
             assert after[name] == before[name], (
                 f"Миграция изменила состояние последовательности public.{name}"
             )
@@ -533,7 +582,8 @@ def check_upgrade(contour):
             check_column_drift(owner)
         assert workwear_migrations(owner) == initial_history
         before = inventory(owner)
-        identities = object_ids(owner)
+        before_auth = django_auth_catalog(owner)
+        identities = existing_object_ids(owner)
         assert before["workwear_request"][0][0] > 0 and before["workwear_workwearevent"][0][0] > 0
 
         with owner.transaction():
@@ -567,7 +617,8 @@ def check_upgrade(contour):
         assert owner.execute(
             "SELECT count(*) FROM public.workwear_request WHERE historical_date IS NOT NULL"
         ).fetchone() == (0,), "Миграция изменила исходные даты существующих заявок"
-        check_upgrade_delta(before, after, identities, object_ids(owner), contour)
+        check_upgrade_delta(before, after, identities, existing_object_ids(owner), contour)
+        check_django_auth_additions(before_auth, django_auth_catalog(owner), before, after)
         check_employee_delete_drift(contour, owner)
         check_workwear_catalog_drift(contour, owner)
         assert after == inventory(owner), "Проверка отклонений не восстановила исходную схему"
@@ -647,6 +698,9 @@ def check_recovery(restore_port):
             )
         assert source_state["workwear_request"][0][0] > 0
         assert source_state["workwear_workwearevent"][0][0] > 0
+        assert source_state["tasks_task"][0][0] > 0
+        assert source_state["tasks_taskevent"][0][0] > 0
+        assert source_state["tasks_taskorganization"][0][0] > 0
         assert restored.execute("""
             SELECT count(*) FROM pg_roles WHERE rolname LIKE 'veqta%%'
         """).fetchone() == (0,)
@@ -664,6 +718,10 @@ def check_recovery(restore_port):
             (
                 "DELETE FROM public.workwear_employee WHERE false",
                 "Runtime может удалять сотрудников после восстановления",
+            ),
+            (
+                "UPDATE public.tasks_taskevent SET text = text WHERE false",
+                "Runtime может менять историю задач после восстановления",
             ),
         ):
             try:

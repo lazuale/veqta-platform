@@ -1,0 +1,104 @@
+from uuid import uuid4
+
+from django import forms
+
+from directories.models import Direction
+
+from .models import Task, TaskEvent, TaskStatus
+
+
+class TaskRegistrationForm(forms.ModelForm):
+    registration_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+    status = forms.ChoiceField(
+        choices=[
+            (status.value, status.label)
+            for status in (TaskStatus.NEW, TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED)
+        ],
+        widget=forms.HiddenInput,
+    )
+    result = forms.CharField(
+        label="Фактический результат",
+        required=False,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+    )
+
+    class Meta:
+        model = Task
+        fields = (
+            "title",
+            "description",
+            "direction",
+            "organizations",
+            "period_start",
+            "period_end",
+            "due_at",
+            "priority",
+        )
+        widgets = {
+            "title": forms.TextInput(attrs={"class": "form-control"}),
+            "description": forms.Textarea(attrs={"class": "form-control", "rows": 4}),
+            "direction": forms.Select(attrs={"class": "form-select"}),
+            "organizations": forms.SelectMultiple(attrs={"class": "form-select", "size": 4}),
+            "period_start": forms.DateInput(
+                attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"
+            ),
+            "period_end": forms.DateInput(
+                attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"
+            ),
+            "due_at": forms.DateTimeInput(
+                attrs={"class": "form-control", "type": "datetime-local"}, format="%Y-%m-%dT%H:%M"
+            ),
+            "priority": forms.Select(attrs={"class": "form-select"}),
+        }
+
+    def clean(self):
+        data = super().clean()
+        start, end = data.get("period_start"), data.get("period_end")
+        if start and end and end < start:
+            self.add_error("period_end", "Конец периода должен быть не раньше начала.")
+        elif "period_start" in data and "period_end" in data:
+            data["period_start"], data["period_end"] = start or end, end or start
+        if data.get("status") == TaskStatus.COMPLETED and not data.get("result"):
+            self.add_error("result", "Укажите фактический результат работы.")
+        return data
+
+
+class TaskFilterForm(forms.Form):
+    q = forms.CharField(
+        label="Поиск по названию",
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(attrs={"class": "form-control", "type": "search"}),
+    )
+    scope = forms.ChoiceField(
+        label="Выборка",
+        required=False,
+        choices=[("", "Все задачи"), ("mine", "Мои задачи"), ("unassigned", "Без ответственного")],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    state = forms.ChoiceField(
+        label="Состояние",
+        required=False,
+        choices=[("", "Все состояния"), *TaskStatus.choices],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    direction = forms.ModelChoiceField(
+        label="Направление",
+        queryset=Direction.objects.all(),
+        required=False,
+        empty_label="Все направления",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+
+class TaskCommandForm(forms.Form):
+    version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+
+    def __init__(self, *, kind, **kwargs):
+        super().__init__(**kwargs)
+        if kind != TaskEvent.Kind.TAKEN:
+            label = "Фактический результат" if kind == TaskEvent.Kind.COMPLETED else "Комментарий"
+            self.fields["text"] = forms.CharField(
+                label=label, widget=forms.Textarea(attrs={"class": "form-control", "rows": 3})
+            )

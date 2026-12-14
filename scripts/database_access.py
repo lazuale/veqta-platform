@@ -572,7 +572,7 @@ def main():
 
                 verify_database(
                     environment,
-                    append_tables=(EVENT_TABLE, IMPORT_TABLE),
+                    append_tables=(EVENT_TABLE, IMPORT_TABLE, "tasks_taskevent"),
                     delete_restricted_tables=DELETE_RESTRICTED_TABLES,
                     triggers=TRIGGERS,
                     foreign_keys=FOREIGN_KEYS,

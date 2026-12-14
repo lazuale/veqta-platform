@@ -71,6 +71,12 @@
         "license": "ISC",
         "upstream_sha256": "63ea6aee67ee3536a2f9047666a6841f8ee56c5dea4d9472688ca08637beef95",
         "sha256": "6ad3d78b09332e7651f76ce30334e602fa049c14c4b4de74d6dcacf449092627"
+      },
+      "list-checks": {
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/icons/list-checks.svg",
+        "license": "ISC",
+        "upstream_sha256": "08d26ab05aaf724222c4c0cd5a19d5eae753b2a5fff0eb2d81759dde11bac6b6",
+        "sha256": "f07674f1f44efecbd4ff9c26e05b1042871d03baec1b1141e7c4baccd27897a8"
       }
     }
   }

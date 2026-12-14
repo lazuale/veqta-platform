@@ -20,6 +20,8 @@ def main():
     from django.utils import timezone
 
     from config.database import require_target
+    from directories.models import Direction
+    from tasks.models import Task, TaskEvent, TaskPriority, TaskStatus
     from workwear.models import (
         Employee,
         EmployeeImport,
@@ -165,11 +167,30 @@ def main():
     assert Request.objects.get().status == "closed"
     assert RequestEmployee.objects.get().snapshot_organization_name == organization.name
     assert RequestAssignment.objects.get().snapshot_validity_days == 90
+
+    assert client.post(
+        "/admin/directories/direction/add/", {"name": "Путевые листы"}
+    ).status_code == 302
+    result = "Сведения по путевым листам сверены."
+    registration = client.post("/tasks/new/", {
+        "registration_key": uuid4(),
+        "title": "Сверить путевые листы",
+        "description": "Устное поручение по проверке.",
+        "direction": Direction.objects.get().pk,
+        "organizations": [organization.pk],
+        "priority": TaskPriority.NORMAL,
+        "status": TaskStatus.COMPLETED,
+        "result": result,
+    })
+    assert registration.status_code == 302
+    task = Task.objects.get()
+    assert task.events.get(kind=TaskEvent.Kind.COMPLETED).text == result
+    assert task.organizations.get().pk == organization.pk
     from .database_roles import check_runtime_permissions
 
     check_runtime_permissions()
     print(
-        "Cold Start: createsuperuser, Admin, пустые состояния, справочники, импорт CLI и первая завершённая заявка — успешно"
+        "Cold Start: createsuperuser, Admin, справочники, импорт CLI, первая заявка и задача — успешно"
     )
 
 

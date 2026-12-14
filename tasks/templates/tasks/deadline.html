@@ -1,0 +1,6 @@
+{% if task.due_at %}
+    {% if row.overdue %}<span class="d-block text-danger-emphasis fw-semibold">Просрочено</span>{% endif %}
+    <time datetime="{{ task.due_at|date:'c' }}">{{ task.due_at|date:"d.m.Y H:i" }}</time>
+{% else %}
+    <span class="text-body-secondary">Без срока</span>
+{% endif %}

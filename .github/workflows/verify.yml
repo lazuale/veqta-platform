@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - veqta-to-be-foundation
   pull_request:
   workflow_dispatch:
 
@@ -61,7 +62,7 @@ jobs:
           python scripts/check_source.py
           python scripts/check_vendor.py
           ruff check
-          python -m compileall -q config portal workwear tests scripts
+          python -m compileall -q config directories portal tasks workwear tests scripts
           for script in scripts/*.sh tests/*.sh; do
             bash -n "$script"
           done

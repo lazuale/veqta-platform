@@ -1,0 +1,150 @@
+from django.conf import settings
+from django.db import models
+from django.db.models import F, Q
+from django.utils import timezone
+
+
+class TaskStatus(models.TextChoices):
+    NEW = "new", "Новая"
+    IN_PROGRESS = "in_progress", "В работе"
+    COMPLETED = "completed", "Завершена"
+
+
+class TaskPriority(models.IntegerChoices):
+    NORMAL = 1, "Обычный"
+    HIGH = 2, "Высокий"
+    CRITICAL = 3, "Критический"
+
+
+class Task(models.Model):
+    title = models.CharField("Наименование", max_length=255)
+    description = models.TextField("Содержание и основание")
+    direction = models.ForeignKey(
+        "directories.Direction", on_delete=models.PROTECT, verbose_name="Направление"
+    )
+    organizations = models.ManyToManyField(
+        "workwear.Organization",
+        through="TaskOrganization",
+        related_name="+",
+        verbose_name="Организации",
+        blank=True,
+    )
+    period_start = models.DateField("Период с", null=True, blank=True)
+    period_end = models.DateField("Период по", null=True, blank=True)
+    due_at = models.DateTimeField("Срок исполнения", null=True, blank=True)
+    priority = models.PositiveSmallIntegerField(
+        "Приоритет", choices=TaskPriority, default=TaskPriority.NORMAL
+    )
+    status = models.CharField(
+        "Состояние", max_length=20, choices=TaskStatus, default=TaskStatus.NEW
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="+",
+        null=True,
+    )
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    registration_key = models.UUIDField(editable=False)
+    version = models.PositiveIntegerField(default=1, editable=False)
+
+    class Meta:
+        verbose_name = "Задача"
+        verbose_name_plural = "Задачи"
+        default_permissions = ("add", "change", "view")
+        ordering = ["-priority", "-created_at", "-pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(title__regex=r"\S", description__regex=r"\S"),
+                name="tasks_task_content_present",
+            ),
+            models.CheckConstraint(
+                condition=Q(status=TaskStatus.NEW)
+                | Q(status=TaskStatus.IN_PROGRESS)
+                | Q(status=TaskStatus.COMPLETED),
+                name="tasks_task_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(priority__in=TaskPriority.values), name="tasks_task_priority_valid"
+            ),
+            models.CheckConstraint(
+                condition=Q(status=TaskStatus.NEW, assignee__isnull=True)
+                | (
+                    Q(assignee__isnull=False)
+                    & (Q(status=TaskStatus.IN_PROGRESS) | Q(status=TaskStatus.COMPLETED))
+                ),
+                name="tasks_task_assignee_by_status",
+            ),
+            models.CheckConstraint(
+                condition=Q(period_start__isnull=True, period_end__isnull=True)
+                | Q(
+                    period_start__isnull=False,
+                    period_end__gte=F("period_start"),
+                    period_end__isnull=False,
+                ),
+                name="tasks_task_period_valid",
+            ),
+            models.CheckConstraint(condition=Q(version__gte=1), name="tasks_task_version_positive"),
+            models.UniqueConstraint(
+                fields=["created_by", "registration_key"], name="tasks_task_registration_unique"
+            ),
+        ]
+
+    def __str__(self):
+        return self.title
+
+    def is_overdue(self, now):
+        return (
+            self.status != TaskStatus.COMPLETED and self.due_at is not None and self.due_at <= now
+        )
+
+
+class TaskOrganization(models.Model):
+    task = models.ForeignKey(Task, on_delete=models.PROTECT)
+    organization = models.ForeignKey("workwear.Organization", on_delete=models.PROTECT)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(
+                fields=["task", "organization"], name="tasks_task_organization_unique"
+            ),
+        ]
+
+
+class TaskEvent(models.Model):
+    class Kind(models.TextChoices):
+        REGISTERED = "registered", "Задача зарегистрирована"
+        TAKEN = "taken", "Задача принята в работу"
+        COMPLETED = "completed", "Задача завершена"
+        COMMENT = "comment", "Комментарий"
+
+    task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="events")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=20, choices=Kind)
+    text = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    command_key = models.UUIDField(null=True, editable=False)
+
+    class Meta:
+        ordering = ["-pk"]
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(kind="registered")
+                | Q(kind="taken")
+                | Q(kind="completed")
+                | Q(kind="comment"),
+                name="tasks_event_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(kind="registered") | Q(kind="taken") | Q(text__regex=r"\S"),
+                name="tasks_event_text_present",
+            ),
+            models.UniqueConstraint(
+                fields=["task", "actor", "command_key"], name="tasks_event_command_unique"
+            ),
+        ]

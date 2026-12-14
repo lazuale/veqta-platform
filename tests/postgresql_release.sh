@@ -64,7 +64,7 @@ export DJANGO_ALLOWED_HOSTS=localhost,testserver,127.0.0.1 DJANGO_CSRF_TRUSTED_O
 export DJANGO_DEBUG=0 DJANGO_TRUST_PROXY=1 DJANGO_SECURE_COOKIES=1
 python_command=(python)
 if [[ -n "${COVERAGE_FILE:-}" ]]; then
-  python_command+=( -m coverage run --parallel-mode --branch --source=config,portal,workwear --omit='*/migrations/*' )
+  python_command+=( -m coverage run --parallel-mode --branch --source=config,directories,portal,tasks,workwear --omit='*/migrations/*' )
 fi
 
 new_password() { python -c 'import secrets; print(secrets.token_urlsafe(48))'; }

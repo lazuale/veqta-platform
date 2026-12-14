@@ -50,9 +50,19 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "portal.apps.PortalConfig",
+    "directories.apps.DirectoriesConfig",
+    "tasks.apps.TasksConfig",
     "workwear.apps.WorkwearConfig",
 ]
 VEQTA_APPLICATIONS = (
+    {
+        "key": "tasks",
+        "icon": "list-checks",
+        "label": "Задачи",
+        "description": "Регистрация, выполнение и история задач департамента.",
+        "url_name": "tasks:index",
+        "permission": "tasks.view_task",
+    },
     {
         "key": "workwear",
         "icon": "shirt",
