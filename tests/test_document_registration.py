@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TransactionTestCase
 
 from directories.models import Direction, Organization
@@ -143,6 +144,26 @@ class DocumentRegistrationTests(TransactionTestCase):
         output = StringIO()
         call_command("document_registrations", stdout=output)
         self.assertNotIn(str(operation.pk), output.getvalue())
+
+    def test_operator_abandon_releases_path_without_removing_intent(self):
+        staged, operation = self.prepare()
+        with patch(
+            "documents.management.commands.document_registrations.storage_roots",
+            return_value=(self.archive, self.staging),
+        ):
+            with self.assertRaises(CommandError):
+                call_command("document_registrations", "--abandon", str(operation.pk), "--reason", "Утрата")
+            staged.path.unlink()
+            call_command("document_registrations", "--abandon", str(operation.pk), "--reason", "Утрата")
+            with self.assertRaises(CommandError):
+                call_command("document_registrations", "--resume", str(operation.pk))
+        operation.refresh_from_db()
+        self.assertIsNotNone(operation.abandoned_at)
+        self.assertIsNone(operation.document_id)
+        _, new_operation = self.prepare()
+        self.assertEqual(new_operation.relative_path, operation.relative_path)
+        self.finish(new_operation)
+        self.assertEqual(DocumentRegistration.objects.count(), 2)
 
     def test_cleanup_keeps_staging_when_registered_original_is_missing(self):
         staged, operation = self.prepare()

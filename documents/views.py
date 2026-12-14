@@ -170,6 +170,9 @@ def register(request):
 
 
 def _resume_original(existing, payload, replacement, archive, staging, form, *, context=None, resume=None):
+    if existing.abandoned_at is not None:
+        form.add_error(None, "Регистрация прекращена оператором. Откройте новую форму.")
+        return {"status": 409}
     if existing.payload != payload:
         form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
         return {"status": 409}
@@ -245,6 +248,10 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
         # начальным SELECT и нашим эксклюзивным созданием файла.
         existing = DocumentRegistration.objects.filter(pk=key).first()
         if existing is not None:
+            if existing.abandoned_at is not None:
+                staged.path.unlink()
+                form.add_error(None, "Регистрация прекращена оператором. Откройте новую форму.")
+                return {"status": 409}
             if existing.document_id is None:
                 form.add_error(None, f"Операция {key} требует операторской проверки.")
                 return {"status": 409}

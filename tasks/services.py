@@ -330,7 +330,9 @@ def apply_command(
     if task.version != version:
         raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
     if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED} and (
-        task.document_registrations.filter(registration__document__isnull=True).exists()
+        task.document_registrations.filter(
+             registration__document__isnull=True, registration__abandoned_at__isnull=True,
+         ).exists()
     ):
         raise TaskConflict("Сначала завершите регистрацию прикрепляемого оригинала.")
     if kind == TaskEvent.Kind.COMPLETED and ids:

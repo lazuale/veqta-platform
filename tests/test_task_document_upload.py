@@ -1,4 +1,5 @@
 from datetime import date
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -148,6 +150,70 @@ class TaskDocumentUploadTests(TransactionTestCase):
             version=self.task.version, command_key=uuid4(), text="Готово",
         )
 
+
+    def test_operator_abandon_only_missing_files_and_unlock_task(self):
+        ticket = self.ticket()
+        with patch("config.task_documents._publish_registration", side_effect=OSError("interrupted")):
+            self.assertEqual(self.post(ticket).status_code, 503)
+        intent = TaskDocumentRegistration.objects.get()
+        registration = intent.registration
+        staged = self.staging / f"{intent.pk.hex}.part"
+        destination = self.archive / registration.relative_path
+        staged.write_bytes(b"damaged")
+        with self.assertRaises(CommandError):
+            call_command("task_document_registrations", "--abandon", str(intent.pk), "--reason", "Утрата")
+        self.assertEqual(staged.read_bytes(), b"damaged")
+        staged.unlink()
+        destination.write_bytes(b"other")
+        with self.assertRaises(CommandError):
+            call_command("task_document_registrations", "--abandon", str(intent.pk), "--reason", "Утрата")
+        self.assertEqual(destination.read_bytes(), b"other")
+        destination.unlink()
+        with self.assertRaises(TaskConflict):
+            apply_command(
+                task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
+                version=1, command_key=uuid4(), text="Готово",
+            )
+        command = ("--abandon", str(intent.pk), "--reason", "Утрата")
+        call_command("task_document_registrations", *command)
+        registration.refresh_from_db()
+        abandoned_at = registration.abandoned_at
+        self.assertIsNotNone(abandoned_at)
+        self.assertEqual(registration.abandon_reason, "Утрата")
+        call_command("task_document_registrations", *command)
+        registration.refresh_from_db()
+        self.assertEqual(registration.abandoned_at, abandoned_at)
+        self.assertIsNone(registration.document_id)
+        with self.assertRaises(CommandError):
+            call_command("task_document_registrations", "--resume", str(intent.pk))
+        self.assertEqual(self.post(ticket).status_code, 409)
+        self.assertFalse(list(self.staging.iterdir()))
+        output = StringIO()
+        call_command("task_document_registrations", stdout=output)
+        self.assertNotIn(str(intent.pk), output.getvalue())
+        # Новый UUID может зарегистрировать те же байты и занять прежний путь.
+        self.assertEqual(self.post(self.ticket()).status_code, 302)
+        self.assertEqual(Document.objects.get().relative_path, registration.relative_path)
+        self.task.refresh_from_db()
+        apply_command(
+            task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
+            version=self.task.version, command_key=uuid4(), text="Готово",
+        )
+        call_command("document_reconcile", hash=True)
+
+    def test_operator_reports_committed_registration_with_failed_cleanup(self):
+        with patch.object(Path, "unlink", side_effect=OSError("cleanup interrupted")):
+            self.assertEqual(self.post(self.ticket()).status_code, 302)
+            intent = TaskDocumentRegistration.objects.get()
+            self.assertIsNotNone(intent.registration.document_id)
+            with self.assertRaisesMessage(CommandError, "staging требует проверки"):
+                call_command("task_document_registrations", "--resume", str(intent.pk))
+        self.assertTrue((self.staging / f"{intent.pk.hex}.part").exists())
+        call_command("task_document_registrations", "--resume", str(intent.pk))
+        self.assertEqual(self.task.document_links.count(), 1)
+        self.assertEqual(self.task.events.filter(kind="document_attached").count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
+        call_command("document_reconcile", hash=True)
 
     def batch_ticket(self):
         response = self.client.get(reverse("task_document_register_batch", args=[self.task.pk]))

@@ -27,6 +27,7 @@ from documents.queries import registry_documents
 from documents.reclassification import pending_movements
 from documents.registration import (
     RegistrationConflict,
+    _abandon_registration,
     _cleanup_registration,
     _prepare_registration,
     _publish_registration,
@@ -261,7 +262,7 @@ def prepare_task_original(*, actor, document, staged, context, organization_ids,
         )
 
 
-def finish_task_original(key, context=None):
+def finish_task_original(key, context=None, *, require_cleanup=False):
     """Восстанавливает документ, связь и историю одной транзакцией PostgreSQL."""
     archive, staging = storage_roots()
     intent = TaskDocumentRegistration.objects.filter(pk=key).first()
@@ -298,8 +299,21 @@ def finish_task_original(key, context=None):
             task.save(update_fields=["version"])
     _cleanup_registration(
         document, staging / f"{key.hex}.part", archive, already_registered=already_registered,
+        require_cleanup=require_cleanup,
     )
     return document
+
+
+def abandon_task_original(key, reason):
+    """Снимает блокировку задачи, сохраняя техническую историю намерения."""
+    archive, staging = storage_roots()
+    intent = TaskDocumentRegistration.objects.filter(pk=key).first()
+    if intent is None:
+        raise RegistrationConflict("Идентификатор не относится к регистрации из задачи.")
+    with transaction.atomic(durable=True):
+        Task.objects.select_for_update().get(pk=intent.task_id)
+        registration = DocumentRegistration.objects.select_for_update().get(pk=key)
+        _abandon_registration(registration, reason, archive, staging)
 
 
 def register_task_original(**kwargs):

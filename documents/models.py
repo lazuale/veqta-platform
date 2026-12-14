@@ -162,6 +162,8 @@ class DocumentRegistration(models.Model):
     relative_path = models.CharField(max_length=512, validators=[validate_archive_path])
     payload = models.JSONField()
     created_at = models.DateTimeField(default=timezone.now, editable=False)
+    abandoned_at = models.DateTimeField(null=True, blank=True, editable=False)
+    abandon_reason = models.CharField(max_length=2000, blank=True, editable=False)
     document = models.OneToOneField(
         "documents.Document", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -170,8 +172,13 @@ class DocumentRegistration(models.Model):
         default_permissions = ()
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.UniqueConstraint(
-                Lower("relative_path"), condition=Q(document__isnull=True),
+                Lower("relative_path"), condition=Q(document__isnull=True, abandoned_at__isnull=True),
                 name="documents_pending_path_ci_uq",
+            ),
+            models.CheckConstraint(
+                condition=Q(abandoned_at__isnull=True, abandon_reason="")
+                | Q(abandoned_at__isnull=False, document__isnull=True, abandon_reason__regex=r"\S"),
+                name="documents_registration_abandon_ck",
             ),
         ]
 

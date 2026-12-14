@@ -11,6 +11,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import Q, Value
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from directories.models import Organization
 
@@ -25,6 +26,7 @@ from .models import (
 from .naming import build_archive_path
 from .storage import (
     StagedFile,
+    archive_original_path,
     prepare_archive_directory,
     publish_staged_file,
     storage_roots,
@@ -55,7 +57,7 @@ def _check_duplicates(sha256: str, confirmed_ids: tuple[int, ...]) -> None:
     # Сначала pending, потом Document: завершение переносит намерение
     # в зарегистрированный документ атомарно.
     if DocumentRegistration.objects.filter(
-        document__isnull=True, payload__sha256=sha256,
+        document__isnull=True, abandoned_at__isnull=True, payload__sha256=sha256,
     ).exists():
         raise ValidationError(
             "Оригинал с таким SHA-256 ещё регистрируется. Повторите после завершения или восстановления."
@@ -95,7 +97,7 @@ def _path_taken(relative_path: str, archive_root: Path) -> bool:
         source_ci=Lower("source_path"), target_ci=Lower("target_path"),
     ).filter(Q(source_ci=path) | Q(target_ci=path)).exists():
         return True
-    if DocumentRegistration.objects.filter(document__isnull=True).alias(
+    if DocumentRegistration.objects.filter(document__isnull=True, abandoned_at__isnull=True).alias(
         path_ci=Lower("relative_path")
     ).filter(path_ci=path).exists():
         return True
@@ -209,7 +211,7 @@ def _prepare_registration(
 
 
 def finish_registration(
-    key: UUID, *, archive_root: Path, staging_root: Path
+    key: UUID, *, archive_root: Path, staging_root: Path, require_cleanup=False,
 ) -> Document:
     """Повторяемая публикация и регистрация; staging удаляется после COMMIT."""
     if not isinstance(key, UUID):
@@ -229,12 +231,51 @@ def finish_registration(
             document = operation.document
         else:
             document = _publish_registration(operation, archive_root, staging_root)
-    _cleanup_registration(document, staged_path, archive_root, already_registered=already_registered)
+    _cleanup_registration(
+        document, staged_path, archive_root, already_registered=already_registered,
+        require_cleanup=require_cleanup,
+    )
     return document
+
+
+def abandon_registration(key, reason, *, archive_root, staging_root):
+    """Операторский отказ от обычной регистрации без сохранившихся файлов."""
+    with transaction.atomic(durable=True):
+        operation = DocumentRegistration.objects.select_for_update().get(pk=key)
+        if hasattr(operation, "task_intent"):
+            raise RegistrationConflict("Используйте task_document_registrations --abandon UUID.")
+        _abandon_registration(operation, reason, archive_root, staging_root)
+
+
+def _abandon_registration(operation, reason, archive_root, staging_root):
+    """Только под блокировкой намерения; не удаляет и не перемещает файлы."""
+    reason = reason.strip()
+    if not reason or len(reason) > 2000:
+        raise ValidationError("Укажите причину отказа (до 2000 символов).")
+    if operation.document_id is not None or DocumentMovement.objects.filter(
+        replacement_registration=operation,
+    ).exists():
+        raise RegistrationConflict("Проведённую регистрацию или связанную замену нельзя отменить.")
+    if operation.abandoned_at is not None:
+        if operation.abandon_reason != reason:
+            raise RegistrationConflict("Отказ уже зафиксирован с другой причиной.")
+        return
+    destination = archive_original_path(archive_root, operation.relative_path)
+    for path in (staging_root / f"{operation.pk.hex}.part", destination):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise RegistrationConflict("Файл существует. Сначала сохраните и проверьте его; отказ запрещён.")
+    operation.abandoned_at = timezone.now()
+    operation.abandon_reason = reason
+    operation.save(update_fields=["abandoned_at", "abandon_reason"])
 
 
 def _publish_registration(operation, archive_root, staging_root):
     """Публикация нового документа внутри транзакции вызывающего сервиса."""
+    if operation.abandoned_at is not None:
+        raise RegistrationConflict("Регистрация прекращена оператором. Откройте новую форму.")
     staged_path = staging_root / f"{operation.pk.hex}.part"
     fields = operation.payload.copy()
     organization_ids = fields.pop("organization_ids")
@@ -256,10 +297,14 @@ def _publish_registration(operation, archive_root, staging_root):
     return document
 
 
-def _cleanup_registration(document, staged_path, archive_root, *, already_registered):
+def _cleanup_registration(document, staged_path, archive_root, *, already_registered, require_cleanup=False):
     # При исключении COMMIT этот код не выполняется, даже если исход неизвестен.
     try:
-        if staged_path.exists() or staged_path.is_symlink():
+        try:
+            staged_path.lstat()
+        except FileNotFoundError:
+            return
+        else:
             destination = archive_root / document.relative_path
             if (
                 staged_path.is_symlink()
@@ -272,5 +317,13 @@ def _cleanup_registration(document, staged_path, archive_root, *, already_regist
                     destination, StagedFile(staged_path, document.size_bytes, document.sha256)
                 )
             staged_path.unlink(missing_ok=True)
-    except OSError:
+            if require_cleanup:
+                try:
+                    staged_path.lstat()
+                except FileNotFoundError:
+                    return
+                raise OSError("Staging всё ещё существует.")
+    except OSError as error:
+        if require_cleanup:
+            raise OSError("Документ зарегистрирован, но staging требует проверки.") from error
         logger.warning("Staging регистрации %s требует повторной очистки", staged_path.stem, exc_info=True)

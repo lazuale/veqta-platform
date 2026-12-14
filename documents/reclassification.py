@@ -285,9 +285,8 @@ def finish_reclassification(key):
                 staged_path = staging / f"{registration.pk.hex}.part"
                 _cleanup_registration(
                     registration.document, staged_path, archive, already_registered=True,
+                    require_cleanup=True,
                 )
-                if staged_path.exists() or staged_path.is_symlink():
-                    raise OSError("Staging нового оригинала требует очистки.")
             operation.completed = True
             operation.save(update_fields=["completed"])
     return document

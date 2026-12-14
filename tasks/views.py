@@ -195,7 +195,9 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "can_attach": can_attach,
             "can_register_document": can_attach and request.user.has_perm("documents.add_document"),
             "pending_document_registrations": (
-                task.document_registrations.filter(registration__document__isnull=True)
+                task.document_registrations.filter(
+                     registration__document__isnull=True, registration__abandoned_at__isnull=True,
+                 )
                 if show_documents else ()
             ),
             "can_detach": can_attach and manage,

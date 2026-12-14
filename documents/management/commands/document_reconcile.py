@@ -30,7 +30,7 @@ class Command(BaseCommand):
                 "id", "relative_path", "size_bytes", "sha256", "is_deleted",
             ).iterator())
             operations = list(DocumentRegistration.objects.values(
-                "id", "relative_path", "payload", "document_id"
+                "id", "relative_path", "payload", "document_id", "abandoned_at"
             ).iterator())
             archive_files = self.inventory(archive, nested=True)
             staged_files = self.inventory(staging, nested=False)
@@ -48,6 +48,10 @@ class Command(BaseCommand):
                 relative = operation["relative_path"]
                 key = str(operation["id"])
                 name = f'{operation["id"].hex}.part'
+                if operation["abandoned_at"] is not None:
+                    # Прекращённое намерение не резервирует путь и не
+                    # скрывает повторно появившийся бесхозный файл.
+                    continue
                 expected_staging.add(name)
                 if operation["document_id"] is not None:
                     if name in staged_files:
