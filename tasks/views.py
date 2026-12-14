@@ -15,8 +15,14 @@ from .forms import TaskCommandForm, TaskFilterForm, TaskRegistrationForm
 from .models import Task, TaskEvent, TaskPriority, TaskStatus
 from .queries import registry_tasks, task_card
 from .services import (
-    TaskConflict, apply_command, can_assign, can_claim, can_complete, can_take,
-    eligible_assignees, register_task,
+    TaskConflict,
+    apply_command,
+    can_assign,
+    can_claim,
+    can_complete,
+    can_take,
+    eligible_assignees,
+    register_task,
 )
 
 
