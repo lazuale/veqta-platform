@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,6 +13,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import close_old_connections, connections
 from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -266,6 +269,71 @@ class TaskDocumentUploadTests(TransactionTestCase):
         self.task.refresh_from_db()
         self.assertEqual(self.task.version, 4)
         self.assertEqual(Document.objects.get(original_filename="third.txt").title, "Уточнение")
+        self.assertFalse(list(self.staging.iterdir()))
+        call_command("document_reconcile", hash=True)
+
+    def test_batch_cannot_change_role_after_first_intent(self):
+        ticket = self.batch_ticket()
+        self.assertEqual(self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"first"),
+        }).status_code, 200)
+        # Второй файл ещё не принят: нет подтверждения дубликата, которое
+        # раньше случайно защищало только частный сценарий повтора.
+        response = self.batch_post(ticket, role="result", **{
+            "form-1-original": SimpleUploadedFile("second.txt", b"second"),
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(DocumentRegistration.objects.count(), 1)
+        self.assertEqual(self.task.document_links.count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
+        self.assertEqual(self.batch_post(ticket, **{
+            "form-1-original": SimpleUploadedFile("second.txt", b"second"),
+        }).status_code, 200)
+        self.assertEqual(DocumentRegistration.objects.count(), 2)
+        self.assertEqual(self.task.document_links.filter(role="material").count(), 2)
+        self.assertEqual(self.task.events.filter(kind="document_attached").count(), 2)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.version, 3)
+        call_command("document_reconcile", hash=True)
+
+    def test_concurrent_registration_and_completion_accept_only_one(self):
+        ticket = self.ticket()
+        barrier = Barrier(2)
+
+        def upload():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                return self.post(ticket).status_code
+            finally:
+                connections.close_all()
+
+        def complete():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                apply_command(
+                    task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
+                    version=1, command_key=uuid4(), text="Готово",
+                )
+                return True
+            except TaskConflict:
+                return False
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            upload_future = pool.submit(upload)
+            complete_future = pool.submit(complete)
+            uploaded, completed = upload_future.result(timeout=30), complete_future.result(timeout=30)
+        self.assertIn((uploaded, completed), [(302, False), (409, True)])
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.version, 2)
+        self.assertEqual(self.task.status, TaskStatus.COMPLETED if completed else TaskStatus.IN_PROGRESS)
+        self.assertEqual(self.task.events.filter(kind="completed").count(), int(completed))
+        self.assertEqual(self.task.events.filter(kind="document_attached").count(), int(not completed))
+        self.assertEqual(self.task.document_links.count(), int(not completed))
+        self.assertEqual(DocumentRegistration.objects.count(), int(not completed))
         self.assertFalse(list(self.staging.iterdir()))
         call_command("document_reconcile", hash=True)
 

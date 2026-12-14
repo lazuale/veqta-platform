@@ -245,11 +245,13 @@ def prepare_task_original(*, actor, document, staged, context, organization_ids,
         if keys:
             if UUID(staged.path.stem) not in keys:
                 raise RegistrationConflict("Оригинал не относится к этой группе.")
-            expected_version += TaskDocumentRegistration.objects.filter(
-                pk__in=keys, task=task, task_version=context["version"],
-                registration__document__isnull=False,
+            batch_intents = TaskDocumentRegistration.objects.filter(pk__in=keys)
+            if batch_intents.exclude(
+                task=task, task_version=context["version"], role=context["role"],
                 registration__payload__registered_by_id=actor.pk,
-            ).count()
+            ).exists():
+                raise RegistrationConflict("Назначение или контекст группы уже зафиксированы. Откройте новую форму.")
+            expected_version += batch_intents.filter(registration__document__isnull=False).count()
         if task.version != expected_version or context["role"] not in DocumentRole.values:
             raise RegistrationConflict("Задача изменилась. Откройте актуальную карточку.")
         document.registered_by = actor
