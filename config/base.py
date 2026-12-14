@@ -54,9 +54,19 @@ INSTALLED_APPS = [
     "portal.apps.PortalConfig",
     "directories.apps.DirectoriesConfig",
     "accounts.apps.AccountsConfig",
+    "tasks.apps.TasksConfig",
 ]
 AUTH_USER_MODEL = "accounts.User"
-VEQTA_APPLICATIONS = ()
+VEQTA_APPLICATIONS = (
+    {
+        "key": "tasks",
+        "icon": "list-checks",
+        "label": "Задачи",
+        "description": "Регистрация, выполнение и история задач департамента.",
+        "url_name": "tasks:index",
+        "permission": "tasks.view_task",
+    },
+)
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",

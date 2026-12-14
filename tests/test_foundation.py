@@ -21,7 +21,7 @@ class FoundationTests(TestCase):
     def test_foundation_is_independent(self):
         self.assertEqual(User._meta.label, "accounts.User")
         self.assertFalse(apps.is_installed("workwear"))
-        self.assertFalse(apps.is_installed("tasks"))
+        self.assertFalse(apps.is_installed("documents"))
         self.assertNotIn("requests_enabled", {field.name for field in Organization._meta.fields})
 
     def test_organization_identity_and_unknown_external_id(self):

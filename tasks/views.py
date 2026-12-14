@@ -1,0 +1,167 @@
+from urllib.parse import urlencode
+from uuid import uuid4
+
+from django.contrib.auth.decorators import login_required, permission_required
+from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
+
+from .forms import TaskCommandForm, TaskFilterForm, TaskRegistrationForm
+from .models import Task, TaskEvent, TaskPriority, TaskStatus
+from .queries import registry_tasks, task_card
+from .services import TaskConflict, apply_command, can_complete, register_task
+
+
+def registry_query(request):
+    allowed = {*TaskFilterForm.base_fields, "page"}
+    params = {name: value for name, value in request.GET.items() if name in allowed}
+    return "?" + urlencode(params) if any(params.values()) else ""
+
+
+@never_cache
+@login_required
+@permission_required("tasks.view_task", raise_exception=True)
+@require_safe
+def index(request):
+    form = TaskFilterForm(request.GET)
+    tasks = (
+        registry_tasks(form.cleaned_data, request.user) if form.is_valid() else Task.objects.none()
+    )
+    page = Paginator(tasks, 25).get_page(request.GET.get("page"))
+    now = timezone.now()
+    rows = [{"task": task, "overdue": task.is_overdue(now)} for task in page]
+    return render(
+        request,
+        "tasks/index.html",
+        {
+            "form": form,
+            "page": page,
+            "rows": rows,
+            "registry_query": registry_query(request),
+        },
+    )
+
+
+@never_cache
+@login_required
+@permission_required(("tasks.view_task", "tasks.add_task"), raise_exception=True)
+@require_http_methods(["GET", "HEAD", "POST"])
+def register(request):
+    form = TaskRegistrationForm(request.POST if request.method == "POST" else None)
+    if form.is_valid():
+        try:
+            task = register_task(actor=request.user, **form.cleaned_data)
+        except TaskConflict as error:
+            form.add_error(None, str(error))
+        else:
+            return redirect(reverse("tasks:detail", args=[task.pk]) + registry_query(request))
+    return render(
+        request,
+        "tasks/register.html",
+        {
+            "form": form,
+            "back_url": reverse("tasks:index") + registry_query(request),
+            "show_result": form["status"].value() == TaskStatus.COMPLETED or bool(form["result"].errors),
+            "show_context": any(
+                form[name].value() or form[name].errors
+                for name in ("organizations", "period_start", "period_end", "due_at")
+            )
+            or form["priority"].value() not in (TaskPriority.NORMAL, str(TaskPriority.NORMAL)),
+        },
+        status=400 if form.is_bound else 200,
+    )
+
+
+def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=""):
+    query = registry_query(request)
+
+    def action(kind, available):
+        if not available:
+            return None
+        form = (
+            failed_form
+            if kind == failed_kind
+            else TaskCommandForm(
+                kind=kind,
+                initial={"version": task.version},
+                auto_id=f"id_{kind}_%s",
+            )
+        )
+        return {"form": form, "url": reverse("tasks:command", args=[task.pk, kind]) + query}
+
+    take = action(TaskEvent.Kind.TAKEN, task.status == TaskStatus.NEW)
+    complete = action(
+        TaskEvent.Kind.COMPLETED,
+        task.status == TaskStatus.IN_PROGRESS and can_complete(request.user, task),
+    )
+    comment = action(TaskEvent.Kind.COMMENT, True)
+    events = task.events.select_related("actor")
+    result = (
+        events.filter(kind=TaskEvent.Kind.COMPLETED).first()
+        if task.status == TaskStatus.COMPLETED
+        else None
+    )
+    status = 409 if conflict else 400 if failed_form is not None else 200
+    return render(
+        request,
+        "tasks/detail.html",
+        {
+            "task": task,
+            "take": take,
+            "complete": complete,
+            "comment": comment,
+            "back_url": reverse("tasks:index") + query,
+            "overdue": task.is_overdue(timezone.now()),
+            "result": result,
+            "history": Paginator(events, 25).get_page(request.GET.get("history")),
+            "conflict": conflict,
+            "unsaved_text": (
+                failed_form["text"].value()
+                if failed_kind == TaskEvent.Kind.COMPLETED and complete is None
+                else ""
+            ),
+        },
+        status=status,
+    )
+
+
+@never_cache
+@login_required
+@permission_required("tasks.view_task", raise_exception=True)
+@require_safe
+def detail(request, pk):
+    return _render_card(request, get_object_or_404(task_card(), pk=pk))
+
+
+@never_cache
+@login_required
+@permission_required("tasks.view_task", raise_exception=True)
+@require_POST
+def command(request, pk, kind):
+    if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT}:
+        raise Http404
+    form = TaskCommandForm(kind=kind, data=request.POST, auto_id=f"id_{kind}_%s")
+    conflict = ""
+    if form.is_valid():
+        try:
+            task = apply_command(task_id=pk, actor=request.user, kind=kind, **form.cleaned_data)
+        except Task.DoesNotExist as error:
+            raise Http404 from error
+        except TaskConflict as error:
+            conflict = str(error)
+        else:
+            return redirect(reverse("tasks:detail", args=[task.pk]) + registry_query(request))
+    task = get_object_or_404(task_card(), pk=pk)
+    if kind == TaskEvent.Kind.COMPLETED and not can_complete(request.user, task):
+        raise PermissionDenied
+    if conflict:
+        data = request.POST.copy()
+        data["version"] = task.version
+        data["command_key"] = uuid4()
+        form = TaskCommandForm(kind=kind, data=data, auto_id=f"id_{kind}_%s")
+    return _render_card(request, task, failed_kind=kind, failed_form=form, conflict=conflict)

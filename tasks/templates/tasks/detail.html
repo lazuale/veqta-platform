@@ -1,0 +1,118 @@
+{% extends "portal/app_shell.html" %}
+{% block title %}{{ task.title }} — VEQTA{% endblock %}
+{% block content %}
+<div hx-history="false">
+    <a class="d-inline-flex align-items-center gap-2 small mb-3 link-offset-2" href="{{ back_url }}">
+        <span data-vq-icon="back" aria-hidden="true"></span> К задачам
+    </a>
+    {% if conflict or unsaved_text %}
+        <div class="alert alert-warning" role="alert">
+            {% if conflict %}{{ conflict }}{% endif %}
+            {% if unsaved_text %}
+                <p class="mt-2 mb-0 text-break"><strong>Введённый текст</strong><br>{{ unsaved_text|linebreaksbr }}</p>
+            {% endif %}
+        </div>
+    {% endif %}
+    <header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+        <div class="flex-grow-1 text-break">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <span class="small text-body-secondary">З-{{ task.pk }}</span>
+                {% include "tasks/status.html" %}
+            </div>
+            <h1 class="h3 mb-0">{{ task.title }}</h1>
+        </div>
+        {% if take %}
+            <form method="post" action="{{ take.url }}">
+                {% include "tasks/command_fields.html" with action=take %}
+                <button class="btn btn-primary" type="submit">Принять в работу</button>
+            </form>
+        {% endif %}
+    </header>
+    <div class="row g-3">
+        <div class="col-lg-8 d-grid gap-3 align-content-start">
+            <section class="card">
+                <div class="card-body p-3 p-md-4">
+                    <h2 class="h6">Содержание и основание</h2>
+                    <p class="text-break mb-0">{{ task.description|linebreaksbr }}</p>
+                </div>
+            </section>
+            {% if result %}
+                <section class="card">
+                    <div class="card-body p-3 p-md-4">
+                        <h2 class="h6">Результат</h2>
+                        <p class="text-break mb-2">{{ result.text|linebreaksbr }}</p>
+                        <p class="small text-body-secondary text-break mb-0">{{ result.actor }} · {{ result.created_at|date:"d.m.Y H:i" }}</p>
+                    </div>
+                </section>
+            {% elif complete %}
+                <section class="card" aria-label="Завершение задачи">
+                    <form class="card-body p-3 p-md-4" method="post" action="{{ complete.url }}">
+                        {% include "tasks/command_fields.html" with action=complete %}
+                        <button class="btn btn-primary mt-3" type="submit">Завершить</button>
+                    </form>
+                </section>
+            {% endif %}
+            <section class="card" id="history">
+                <div class="card-body p-3 p-md-4">
+                    <h2 class="h6">Хронология</h2>
+                    <ol class="list-group list-group-flush">
+                        {% for event in history %}
+                            <li class="list-group-item px-0 text-break">
+                                <div class="small text-body-secondary">{{ event.created_at|date:"d.m.Y H:i" }} · {{ event.actor }}</div>
+                                <div class="fw-semibold">{{ event.get_kind_display }}</div>
+                                {% if event.text and event.pk != result.pk %}<p class="mb-0">{{ event.text|linebreaksbr }}</p>{% endif %}
+                            </li>
+                        {% endfor %}
+                    </ol>
+                    {% if history.has_other_pages %}
+                        <nav class="d-flex flex-wrap gap-2 align-items-center mt-3" aria-label="Страницы хронологии">
+                            {% if history.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring history=history.previous_page_number %}#history">Более поздние</a>{% endif %}
+                            <span class="small text-body-secondary">{{ history.number }} из {{ history.paginator.num_pages }}</span>
+                            {% if history.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring history=history.next_page_number %}#history">Более ранние</a>{% endif %}
+                        </nav>
+                    {% endif %}
+                    <details class="border-top pt-3 mt-3" {% if comment.form.is_bound %}open{% endif %}>
+                        <summary class="fw-semibold">Добавить комментарий</summary>
+                        <form class="mt-3" method="post" action="{{ comment.url }}">
+                            {% include "tasks/command_fields.html" with action=comment %}
+                            <button class="btn btn-outline-primary mt-3" type="submit">Добавить</button>
+                        </form>
+                    </details>
+                </div>
+            </section>
+        </div>
+        <aside class="col-lg-4">
+            <section class="card">
+                <div class="card-body p-3 p-md-4">
+                    <h2 class="h6 mb-3">Сведения о работе</h2>
+                    <dl class="mb-0 text-break">
+                        <dt class="small text-body-secondary">Ответственный</dt>
+                        <dd class="mb-3">{{ task.assignee|default_if_none:"Не назначен" }}</dd>
+                        <dt class="small text-body-secondary">Срок исполнения</dt>
+                        <dd class="mb-3">
+                            {% if overdue %}<span class="d-block text-danger-emphasis fw-semibold">Просрочено</span>{% endif %}
+                            {{ task.due_at|date:"d.m.Y H:i"|default:"Без срока" }}
+                        </dd>
+                        <dt class="small text-body-secondary">Приоритет</dt>
+                        <dd class="mb-3">{{ task.get_priority_display }}</dd>
+                        <dt class="small text-body-secondary">Направление</dt>
+                        <dd class="mb-3">{{ task.direction }}</dd>
+                        {% if task.organizations.all %}
+                            <dt class="small text-body-secondary">Организации</dt>
+                            <dd class="mb-3">{{ task.organizations.all|join:", " }}</dd>
+                        {% endif %}
+                        {% if task.period_start %}
+                            <dt class="small text-body-secondary">Отчётный период</dt>
+                            <dd class="mb-3">
+                                {{ task.period_start|date:"d.m.Y" }}{% if task.period_start != task.period_end %} — {{ task.period_end|date:"d.m.Y" }}{% endif %}
+                            </dd>
+                        {% endif %}
+                        <dt class="small text-body-secondary">Регистрация</dt>
+                        <dd class="mb-0">{{ task.created_by }} · {{ task.created_at|date:"d.m.Y H:i" }}</dd>
+                    </dl>
+                </div>
+            </section>
+        </aside>
+    </div>
+</div>
+{% endblock %}

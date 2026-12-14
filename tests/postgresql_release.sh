@@ -30,6 +30,12 @@ DJANGO_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(64))'
 export DJANGO_TRUST_PROXY=0 DJANGO_SECURE_COOKIES=0
 python manage.py check
 python manage.py makemigrations --check --dry-run
+# Фундамент уже установлен, как в фактическом DEV; предметная миграция аддитивна.
+python manage.py migrate accounts --noinput
+python manage.py migrate admin --noinput
+python manage.py migrate sessions --noinput
+python -m scripts.database_access --protect-migrations
+python manage.py shell -c 'from django.contrib.auth import get_user_model; from directories.models import Direction; get_user_model().objects.create_superuser(username="foundation-probe", password=None); Direction.objects.create(code="waybills", name="Путевые листы")'
 python manage.py migrate --noinput
 python -m scripts.database_access --protect-migrations
 python -m scripts.database_access
@@ -40,10 +46,32 @@ python manage.py test tests --settings=tests.settings --keepdb --noinput --verbo
 
 export DB_PASSWORD=$runtime_password DB_USER=svc_platform_dev DJANGO_SETTINGS_MODULE=config.settings
 python manage.py check
-python manage.py shell -c 'from django.contrib.auth import get_user_model; assert get_user_model()._meta.label == "accounts.User"; assert not get_user_model().objects.exists(); print("Runtime ORM: PASS")'
+python manage.py shell <<'PY'
+from uuid import uuid4
+from django.contrib.auth import get_user_model
+from directories.models import Direction
+from tasks.models import TaskStatus, TaskEvent
+from tasks.services import register_task, apply_command
+
+User = get_user_model()
+assert User._meta.label == "accounts.User"
+actor = User.objects.get(username="foundation-probe")
+task = register_task(
+    actor=actor, registration_key=uuid4(), status=TaskStatus.IN_PROGRESS,
+    result="", organizations=[], title="Проверка Runtime", description="Текстовое основание",
+    direction=Direction.objects.get(code="waybills"),
+    period_start=None, period_end=None, due_at=None, priority=1,
+)
+apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.COMPLETED,
+              version=task.version, command_key=uuid4(), text="Выполнено")
+task.refresh_from_db()
+assert task.status == TaskStatus.COMPLETED
+assert task.events.count() == 3
+print("Аддитивная миграция и Runtime Tasks: PASS")
+PY
 runtime_sql() { PGPASSWORD="$runtime_password" psql -X -w -h "$DB_HOST" -U svc_platform_dev -d veqta_dev -v ON_ERROR_STOP=1 "$@"; }
 runtime_sql -c 'SELECT count(*) FROM accounts_user'
-for statement in 'SELECT * FROM django_migrations' 'CREATE TABLE denied_probe (id int)' 'TRUNCATE accounts_user'; do
+for statement in 'SELECT * FROM django_migrations' 'CREATE TABLE denied_probe (id int)' 'TRUNCATE accounts_user' 'UPDATE tasks_taskevent SET text = text' 'DELETE FROM tasks_taskevent' 'TRUNCATE tasks_taskevent'; do
     if runtime_sql -c "$statement"; then
         echo "FAIL: Runtime: $statement" >&2
         exit 1
@@ -72,4 +100,6 @@ pg_restore --exit-on-error --no-owner --role=svc_platform_dev_migrator -d veqta_
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT name FROM directories_organization WHERE external_id='restore-probe'")" = 'Проверка восстановления'
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM django_migrations")" = "$(psql -XAtw -d veqta_dev -c "SELECT count(*) FROM django_migrations")"
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.django_migrations','SELECT')")" = f
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 3
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_taskevent','UPDATE, DELETE, TRUNCATE')")" = f
 echo 'Восстановление фундамента: PASS'
