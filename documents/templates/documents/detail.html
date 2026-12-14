@@ -11,7 +11,10 @@
         {% if perms.documents.change_document and not pending and not document.is_deleted %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:reclassify' document.pk %}">Изменить классификацию</a>
         {% endif %}
-        {% if perms.documents.change_document and not pending %}
+        {% if perms.documents.add_document and perms.documents.change_document and not pending and not document.is_deleted and not document.replaced_by_id %}
+            <a class="btn btn-outline-secondary" href="{% url 'documents:replace' document.pk %}">Заменить оригинал</a>
+        {% endif %}
+        {% if perms.documents.change_document and not pending and not document.replaced_by_id and not document.replaces %}
             {% if document.is_deleted %}
                 <a class="btn btn-primary" href="{% url 'documents:restore' document.pk %}">Восстановить</a>
             {% else %}
@@ -21,13 +24,21 @@
         {% if not document.is_deleted %}<a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>{% endif %}
     </div>
 </header>
+{% if document.replaced_by_id %}
+    <div class="alert alert-secondary" role="status">
+        Оригинал заменён. Следующий документ: <a href="{% url 'documents:detail' document.replaced_by_id %}">№ {{ document.replaced_by_id }} — {{ document.replaced_by.title }}</a>.
+    </div>
+{% endif %}
+{% if document.replaces %}
+    <p class="small text-body-secondary">Взамен документа <a href="{% url 'documents:detail' document.replaces.pk %}">№ {{ document.replaces.pk }} — {{ document.replaces.title }}</a>.</p>
+{% endif %}
 {% if document.is_deleted %}
     <div class="alert alert-secondary" role="status">Документ удалён. Оригинал сохранён в служебном хранилище.</div>
 {% endif %}
 {% if pending %}
     <div class="alert alert-warning" role="status">
         {% if pending.kind == "reclassified" %}Изменение классификации ещё не завершено.{% else %}Перемещение оригинала ещё не завершено.{% endif %}
-        {% if pending.applied %}Новые реквизиты сохранены; прежний путь требует очистки.
+        {% if pending.applied %}{% if pending.kind == "replaced" %}Замена зарегистрирована; прежние ссылки требуют очистки.{% else %}Новые реквизиты сохранены; прежний путь требует очистки.{% endif %}
         {% else %}Пока действуют исходные реквизиты.{% endif %}
         Операция {{ pending.pk }}. Обратитесь к администратору.
     </div>

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import Client, TransactionTestCase, override_settings
@@ -492,3 +493,97 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertEqual(DocumentEvent.objects.count(), 3)
         self.assertFalse(list(self.staging.iterdir()))
         call_command("document_reconcile", hash=True, stdout=StringIO())
+
+
+    def replacement_form(self):
+        self.actor.user_permissions.add(Permission.objects.get(
+            content_type__app_label="documents", codename="add_document",
+        ))
+        self.client.force_login(self.actor)
+        url = reverse("documents:replace", args=[self.document.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["form"]["title"].value(), self.document.title)
+        return url, {
+            "registration_key": response.context["form"]["registration_key"].value(),
+            "document_type": self.kind.pk, "direction": self.direction.pk,
+            "title": self.document.title, "organization_scope": "common",
+            "document_date": "2026-12-14", "reason": "Исправление файла",
+        }
+
+    def post_replacement(self, url, fields, content=b"corrected"):
+        return self.client.post(url, {
+            **fields, "original": SimpleUploadedFile("corrected.txt", content),
+        })
+
+    def test_http_replacement_and_retry(self):
+        url, fields = self.replacement_form()
+        self.assertEqual(self.post_replacement(url, fields, b"original").status_code, 400)
+        self.assertEqual(self.post_replacement(url, {**fields, "reason": " "}).status_code, 400)
+        response = self.post_replacement(url, fields)
+        self.assertEqual(response.status_code, 302)
+        self.document.refresh_from_db()
+        new = self.document.replaced_by
+        self.assertEqual(response.url, reverse("documents:detail", args=[new.pk]))
+        self.assertEqual(self.post_replacement(url, fields).url, response.url)
+        self.assertEqual(self.post_replacement(url, {**fields, "reason": "Иная"}).status_code, 409)
+        self.assertEqual(self.post_replacement(url, fields, b"changed").status_code, 409)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertEqual(DocumentEvent.objects.count(), 3)
+        self.assertFalse(list(self.staging.iterdir()))
+        old_detail = self.client.get(reverse("documents:detail", args=[self.document.pk]))
+        self.assertContains(old_detail, "Оригинал заменён")
+        self.assertNotContains(old_detail, "Заменить оригинал")
+        self.assertNotContains(old_detail, "Удалить")
+        self.assertContains(self.client.get(response.url), "Взамен документа")
+        self.assertContains(self.client.get(reverse("documents:index")), "Заменён")
+        self.assertRedirects(self.client.get(url), reverse("documents:detail", args=[self.document.pk]))
+
+    def test_http_replacement_duplicate_confirmation_bound_to_action(self):
+        url, fields = self.replacement_form()
+        other = self.metadata("Другой отчёт")
+        other.original_filename = "other.txt"
+        other.registered_by = self.actor
+        operation = prepare_archive_registration(other, stage_upload(self.staging, [b"corrected"]))
+        other = finish_registration(operation.pk, archive_root=self.archive, staging_root=self.staging)
+        conflict = self.post_replacement(url, fields)
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(list(conflict.context["duplicates"]), [other])
+        fields["confirmation"] = conflict.context["confirmation"]
+        self.assertEqual(self.post_replacement(url, {**fields, "reason": "Иная"}).status_code, 400)
+        self.assertFalse(list(self.staging.iterdir()))
+        self.assertEqual(self.post_replacement(url, fields).status_code, 302)
+        self.assertEqual(Document.objects.count(), 3)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_http_replacement_stale_form_and_permissions(self):
+        self.client.force_login(self.actor)
+        url = reverse("documents:replace", args=[self.document.pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        url, fields = self.replacement_form()
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.actor)
+        self.assertEqual(csrf.post(url, fields).status_code, 403)
+        self.assertEqual(self.post_replacement(
+            reverse("documents:register"), fields,
+        ).status_code, 400)
+        finish_reclassification(self.prepare().pk)
+        self.assertEqual(self.post_replacement(url, fields).status_code, 409)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_http_replacement_retry_after_cleanup_failure(self):
+        url, fields = self.replacement_form()
+        with patch(
+            "documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted"),
+        ):
+            self.assertEqual(self.post_replacement(url, fields).status_code, 503)
+        self.document.refresh_from_db()
+        new = self.document.replaced_by
+        self.assertTrue(new)
+        detail = reverse("documents:detail", args=[new.pk])
+        self.assertContains(self.client.get(detail), "Перемещение оригинала ещё не завершено")
+        self.assertNotContains(self.client.get(detail), "Заменить оригинал")
+        self.assertEqual(self.post_replacement(url, fields).url, detail)
+        self.assertEqual(DocumentEvent.objects.count(), 3)
+        self.assertFalse(list(self.staging.iterdir()))

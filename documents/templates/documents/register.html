@@ -1,9 +1,16 @@
 {% extends "portal/app_shell.html" %}
-{% block title %}Регистрация документа — VEQTA{% endblock %}
+{% block title %}{% if source %}Замена оригинала{% else %}Регистрация документа{% endif %} — VEQTA{% endblock %}
 {% block content %}
 <header class="mb-3">
-    <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
-    <h1 class="h3 mt-2">Добавить документ</h1>
+    {% if source %}
+        <a class="small link-secondary" href="{% url 'documents:detail' source.pk %}">Документ № {{ source.pk }}</a>
+        <h1 class="h3 mt-2">Заменить оригинал</h1>
+        <p class="fw-semibold text-break mb-1">{{ source.title }}</p>
+        <p class="text-body-secondary">Прежний оригинал сохранится с отметкой «Заменён». Новый получит собственный номер.</p>
+    {% else %}
+        <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
+        <h1 class="h3 mt-2">Добавить документ</h1>
+    {% endif %}
 </header>
 <form method="post" enctype="multipart/form-data" class="card" hx-history="false">
     <div class="card-body">
@@ -14,16 +21,17 @@
         {% else %}
             {{ form.confirmation }}
         {% endif %}
+        {% if form.registration_key.errors %}<div class="alert alert-danger" role="alert">{{ form.registration_key.errors }}</div>{% endif %}
         {% if form.non_field_errors %}
             <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>
         {% endif %}
         {% if duplicates %}
             <div class="alert alert-warning" role="alert">
                 <h2 class="h6">Найдены оригиналы с таким же содержимым</h2>
-                <p>Откройте существующий документ либо повторно выберите тот же файл и сохраните отдельный оригинал.</p>
+                <p>{% if source %}Проверьте совпадение. Для подтверждённой замены повторно выберите тот же файл и сохраните новый самостоятельный оригинал.{% else %}Откройте существующий документ либо повторно выберите тот же файл и сохраните отдельный оригинал.{% endif %}</p>
                 <ul class="mb-0">
                     {% for document in duplicates %}
-                        <li><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}{% if document.is_deleted %} (удалён){% endif %}</a></li>
+                        <li><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}{% if document.is_deleted %} (удалён){% elif document.replaced_by_id %} (заменён){% endif %}</a></li>
                     {% endfor %}
                 </ul>
             </div>
@@ -38,8 +46,12 @@
         {% endfor %}
     </div>
     <div class="card-footer d-flex justify-content-end gap-2">
-        <a class="btn btn-outline-secondary" href="{% url 'documents:index' %}">Отмена</a>
-        <button class="btn btn-primary" type="submit">{% if duplicates or form.confirmation.value %}Сохранить отдельный оригинал{% else %}Зарегистрировать{% endif %}</button>
+        {% if source %}
+            <a class="btn btn-outline-secondary" href="{% url 'documents:detail' source.pk %}">Отмена</a>
+        {% else %}
+            <a class="btn btn-outline-secondary" href="{% url 'documents:index' %}">Отмена</a>
+        {% endif %}
+        <button class="btn btn-primary" type="submit">{% if source %}{% if duplicates or form.confirmation.value %}Подтвердить замену{% else %}Заменить{% endif %}{% elif duplicates or form.confirmation.value %}Сохранить отдельный оригинал{% else %}Зарегистрировать{% endif %}</button>
     </div>
 </form>
 {% endblock %}

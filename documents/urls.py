@@ -12,6 +12,7 @@ urlpatterns = [
     path("<int:pk>/", views.detail, name="detail"),
     path("<int:pk>/download/", views.download, name="download"),
     path("<int:pk>/reclassify/", views.reclassify, name="reclassify"),
+    path("<int:pk>/replace/", views.replace_original, name="replace"),
     path("<int:pk>/delete/", views.lifecycle, {"kind": "deleted"}, name="delete"),
     path("<int:pk>/restore/", views.lifecycle, {"kind": "restored"}, name="restore"),
 ]

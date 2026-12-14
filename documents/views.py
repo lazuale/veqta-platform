@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError
 from django.db.models import Q
+from django.forms.models import model_to_dict
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
@@ -25,14 +26,17 @@ from .forms import (
     DocumentMetadataForm,
     DocumentReclassificationForm,
     DocumentRegistrationForm,
+    DocumentReplacementForm,
 )
 from .models import Document, DocumentMovement, DocumentRegistration
 from .reclassification import (
     ReclassificationConflict,
     classification_snapshot,
     finish_reclassification,
+    pending_movements,
     prepare_lifecycle_movement,
     prepare_reclassification,
+    prepare_replacement,
 )
 from .registration import (
     DuplicateOriginals,
@@ -90,11 +94,11 @@ def index(request, *, deleted=False):
 def detail(request, pk):
     document = get_object_or_404(
         Document.objects.select_related(
-            "direction", "document_type", "registered_by"
+            "direction", "document_type", "registered_by", "replaced_by", "replaces"
         ).prefetch_related("organizations", "events__actor"),
         pk=pk,
     )
-    pending = DocumentMovement.objects.filter(document=document, completed=False).first()
+    pending = pending_movements(document).first()
     return render(request, "documents/detail.html", {"document": document, "pending": pending})
 
 
@@ -133,13 +137,14 @@ logger = logging.getLogger(__name__)
 REGISTRATION_SALT = "documents.registration"
 CONFIRMATION_SALT = "documents.duplicate"
 RECLASSIFICATION_SALT = "documents.reclassification"
+REPLACEMENT_SALT = "documents.replacement"
 LIFECYCLE_SALT = "documents.lifecycle"
 TICKET_MAX_AGE = 3600
 
 
-def _registration_response(request, form, *, duplicates=(), confirmation="", status=200):
+def _registration_response(request, form, *, duplicates=(), confirmation="", status=200, source=None):
     return render(request, "documents/register.html", {
-        "form": form, "duplicates": duplicates, "confirmation": confirmation,
+        "form": form, "duplicates": duplicates, "confirmation": confirmation, "source": source,
     }, status=status)
 
 
@@ -182,7 +187,29 @@ def register(request):
     )
 
 
-def _submit_original(actor, form, key):
+def _resume_original(existing, payload, replacement, archive, staging, form):
+    if existing.payload != payload:
+        form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
+        return {"status": 409}
+    movement = DocumentMovement.objects.filter(replacement_registration=existing).first()
+    if replacement is None:
+        if movement is not None:
+            form.add_error(None, "Идентификатор относится к замене оригинала.")
+            return {"status": 409}
+        result = finish_registration(existing.pk, archive_root=archive, staging_root=staging)
+        return {"status": 302, "document_id": result.pk}
+    if (
+        movement is None or movement.document_id != replacement["document_id"]
+        or movement.reason != replacement["reason"] or movement.actor_id != payload["registered_by_id"]
+    ):
+        form.add_error(None, "Идентификатор относится к другой операции.")
+        return {"status": 409}
+    finish_reclassification(movement.pk)
+    existing.refresh_from_db(fields=["document"])
+    return {"status": 302, "document_id": existing.document_id}
+
+
+def _submit_original(actor, form, key, *, replacement=None):
     """Единственный HTTP-протокол одного оригинала, включая повтор и дубликаты."""
     data = form.cleaned_data
     original = data["original"]
@@ -203,7 +230,10 @@ def _submit_original(actor, form, key):
                 decision = signing.loads(
                     data["confirmation"], salt=CONFIRMATION_SALT, max_age=TICKET_MAX_AGE,
                 )
-                if decision["key"] != key.hex or decision["payload"] != payload:
+                if (
+                    decision["key"] != key.hex or decision["payload"] != payload
+                    or decision.get("replacement") != replacement
+                ):
                     raise signing.BadSignature("Wrong original or metadata")
                 confirmed = tuple(decision["ids"])
             except (signing.BadSignature, KeyError, TypeError, ValueError):
@@ -212,11 +242,7 @@ def _submit_original(actor, form, key):
 
         existing = DocumentRegistration.objects.filter(pk=key).first()
         if existing is not None:
-            if existing.payload != payload:
-                form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
-                return {"status": 409}
-            result = finish_registration(key, archive_root=archive, staging_root=staging)
-            return {"status": 302, "document_id": result.pk}
+            return _resume_original(existing, payload, replacement, archive, staging, form)
 
         try:
             staged = stage_upload(staging, [content], key=key)
@@ -232,22 +258,30 @@ def _submit_original(actor, form, key):
                 form.add_error(None, f"Операция {key} требует операторской проверки.")
                 return {"status": 409}
             staged.path.unlink()
-            if existing.payload != payload:
-                form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
-                return {"status": 409}
-            return {"status": 302, "document_id": existing.document_id}
+            return _resume_original(existing, payload, replacement, archive, staging, form)
 
         try:
-            result = register_employee_original(
-                actor=actor, document=document, staged=staged,
-                organization_ids=organization_ids, confirmed_duplicate_ids=confirmed,
-            )
+            if replacement is None:
+                result = register_employee_original(
+                    actor=actor, document=document, staged=staged,
+                    organization_ids=organization_ids, confirmed_duplicate_ids=confirmed,
+                )
+            else:
+                movement = prepare_replacement(
+                    actor=actor, metadata=document, staged=staged,
+                    organization_ids=organization_ids, confirmed_duplicate_ids=confirmed,
+                    **replacement,
+                )
+                result = finish_reclassification(movement.pk).replaced_by
         except DuplicateOriginals as conflict:
             # Это исключение возникает до создания намерения. Только наш
             # эксклюзивно созданный staging можно удалить без риска COMMIT.
             staged.path.unlink()
             confirmation = signing.dumps(
-                {"key": key.hex, "payload": payload, "ids": conflict.document_ids},
+                {
+                    "key": key.hex, "payload": payload, "ids": conflict.document_ids,
+                    "replacement": replacement,
+                },
                 salt=CONFIRMATION_SALT,
             )
             duplicates = Document.objects.filter(pk__in=conflict.document_ids)
@@ -257,8 +291,15 @@ def _submit_original(actor, form, key):
             # При наличии намерения или ошибке БД не удаляем staging.
             if not DocumentRegistration.objects.filter(pk=key).exists():
                 staged.path.unlink()
+            elif replacement is not None:
+                logger.exception("Замена %s требует восстановления", key)
+                form.add_error(None, f"Операция {key} не завершена. Обратитесь к администратору.")
+                return {"status": 503}
             raise
         return {"status": 302, "document_id": result.pk}
+    except ReclassificationConflict as error:
+        form.add_error(None, error.messages)
+        return {"status": 409}
     except ValidationError as error:
         form.add_error(None, error.messages)
         return {"status": 400}
@@ -367,7 +408,7 @@ def reclassify(request, pk):
         pk=pk,
     )
     if request.method == "GET":
-        if document.is_deleted or DocumentMovement.objects.filter(document=document, completed=False).exists():
+        if document.is_deleted or pending_movements(document).exists():
             return redirect("documents:detail", pk=pk)
         version = signing.dumps(
             {"actor": request.user.pk, "document": pk, "snapshot": classification_snapshot(document)},
@@ -433,9 +474,10 @@ def lifecycle(request, pk, *, kind):
     )
     deleting = kind == DocumentMovement.Kind.DELETED
     if request.method == "GET":
-        if document.is_deleted == deleting or DocumentMovement.objects.filter(
-            document=document, completed=False,
-        ).exists():
+        if (
+            document.is_deleted == deleting or pending_movements(document).exists()
+            or document.replaced_by_id or Document.objects.filter(replaced_by=document).exists()
+        ):
             return redirect("documents:detail", pk=pk)
         version = signing.dumps(
             {
@@ -495,3 +537,57 @@ def lifecycle(request, pk, *, kind):
         )
         return response(503)
     return redirect("documents:detail", pk=pk)
+
+
+@never_cache
+@login_required
+@permission_required(
+    ("documents.view_document", "documents.add_document", "documents.change_document"), raise_exception=True,
+)
+@require_http_methods(["GET", "POST"])
+def replace_original(request, pk):
+    source = get_object_or_404(
+        Document.objects.prefetch_related("organizations"), pk=pk,
+    )
+    if request.method == "GET":
+        if source.is_deleted or source.replaced_by_id or pending_movements(source).exists():
+            return redirect("documents:detail", pk=pk)
+        ticket = signing.dumps(
+            {
+                "actor": request.user.pk, "document": pk, "key": uuid4().hex,
+                "snapshot": classification_snapshot(source),
+            },
+            salt=REPLACEMENT_SALT,
+        )
+        initial = model_to_dict(source, fields=DocumentMetadataForm.Meta.fields)
+        form = DocumentReplacementForm(initial={**initial, "registration_key": ticket})
+        return _registration_response(request, form, source=source)
+
+    form = DocumentReplacementForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return _registration_response(request, form, source=source, status=400)
+    if len(request.FILES.getlist("original")) != 1:
+        form.add_error("original", "Выберите один исправленный оригинал.")
+        return _registration_response(request, form, source=source, status=400)
+    try:
+        ticket = signing.loads(
+            form.cleaned_data["registration_key"], salt=REPLACEMENT_SALT, max_age=TICKET_MAX_AGE,
+        )
+        if ticket["actor"] != request.user.pk or ticket["document"] != pk:
+            raise signing.BadSignature("Wrong document or actor")
+        key = UUID(ticket["key"])
+        replacement = {
+            "document_id": pk, "reason": form.cleaned_data["reason"],
+            "expected_snapshot": ticket["snapshot"],
+        }
+    except (signing.BadSignature, KeyError, TypeError, ValueError):
+        form.add_error(None, "Форма устарела. Откройте актуальную карточку.")
+        return _registration_response(request, form, source=source, status=400)
+
+    result = _submit_original(request.user, form, key, replacement=replacement)
+    if result["status"] == 302:
+        return redirect("documents:detail", pk=result["document_id"])
+    return _registration_response(
+        request, form, source=source, duplicates=result.get("duplicates", ()),
+        confirmation=result.get("confirmation", ""), status=result["status"],
+    )

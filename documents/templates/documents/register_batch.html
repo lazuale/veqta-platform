@@ -39,7 +39,7 @@
                     <div class="alert alert-warning" role="alert">
                         <p>Совпадает содержимое. Можно открыть существующий оригинал или повторно выбрать тот же файл в этой позиции для отдельной регистрации.</p>
                         {% for document in row.result.duplicates %}
-                            <div><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}{% if document.is_deleted %} (удалён){% endif %}</a></div>
+                            <div><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}{% if document.is_deleted %} (удалён){% elif document.replaced_by_id %} (заменён){% endif %}</a></div>
                         {% endfor %}
                     </div>
                 {% endif %}

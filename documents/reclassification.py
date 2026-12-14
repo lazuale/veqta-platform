@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Q
 
 from directories.models import Organization
 
@@ -72,8 +73,14 @@ def _assign(document, payload):
         setattr(document, name, value)
 
 
+def pending_movements(document):
+    return DocumentMovement.objects.filter(completed=False).filter(
+        Q(document=document) | Q(replacement_registration__document=document),
+    )
+
+
 def _check_movement(document, staging, expected_snapshot):
-    if DocumentMovement.objects.filter(document=document, completed=False).exists():
+    if pending_movements(document).exists():
         raise ReclassificationConflict("Предыдущее перемещение оригинала ещё не завершено.")
     if expected_snapshot is not None and classification_snapshot(document) != expected_snapshot:
         raise ReclassificationConflict("Документ уже изменён. Откройте актуальную карточку.")

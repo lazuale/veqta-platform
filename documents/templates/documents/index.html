@@ -51,6 +51,7 @@
                             <tr>
                                 <td class="ps-3 text-break">
                                     <a class="fw-semibold link-offset-2" href="{% url 'documents:detail' document.pk %}">{{ document.title }}</a>
+                                    {% if document.replaced_by_id %}<span class="badge text-bg-secondary">Заменён</span>{% endif %}
                                     <div class="small text-body-secondary">{{ document.document_type }} · {{ document.original_filename }}</div>
                                 </td>
                                 <td class="small text-break">

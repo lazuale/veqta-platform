@@ -116,6 +116,13 @@ class DocumentRegistrationForm(DocumentMetadataForm):
         return original
 
 
+class DocumentReplacementForm(DocumentRegistrationForm):
+    reason = forms.CharField(
+        label="Причина замены", max_length=2000,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 4}),
+    )
+
+
 BATCH_MAX_FILES = 3
 CONTEXT_FIELDS = (
     "direction", "organization_scope", "organizations",
