@@ -142,3 +142,50 @@ def publish_staged_file(
     # Проверяем чтение именно по опубликованному пути до фиксации БД.
     verify_original(destination, staged)
     return destination
+
+
+def archive_original_path(root: Path, relative: str) -> Path:
+    validate_archive_path(relative)
+    path = root / relative
+    if _directory(path.parent) != path.parent or path.parent.stat().st_dev != root.stat().st_dev:
+        raise ValueError("Недопустимый путь оригинала.")
+    return path
+
+
+def link_archive_original(root: Path, source: str, target: str, metadata: StagedFile) -> None:
+    """Без перезаписи; исходный путь сохраняется до фиксации PostgreSQL."""
+    old = archive_original_path(root, source)
+    new = archive_original_path(root, target)
+    if old.is_symlink() or not old.is_file():
+        raise OSError("Исходный оригинал недоступен.")
+    verify_original(old, metadata)
+    if old == new:
+        return
+    try:
+        os.link(old, new)
+    except FileExistsError:
+        if new.is_symlink() or not new.is_file() or not old.samefile(new):
+            raise
+    _sync_directory(new.parent)
+    verify_original(new, metadata)
+
+
+def remove_previous_archive_link(root: Path, source: str, target: str, metadata: StagedFile) -> None:
+    """Только после COMMIT; не удаляет последний экземпляр или чужой файл."""
+    old = archive_original_path(root, source)
+    new = archive_original_path(root, target)
+    if new.is_symlink() or not new.is_file():
+        raise OSError("Новый путь оригинала недоступен.")
+    verify_original(new, metadata)
+    if old == new:
+        return
+    try:
+        old.lstat()
+    except FileNotFoundError:
+        # Повтор после удаления ссылки, но до COMMIT отметки очистки.
+        _sync_directory(old.parent)
+        return
+    if old.is_symlink() or not old.is_file() or not old.samefile(new):
+        raise OSError("Прежний путь не соответствует оригиналу.")
+    old.unlink()
+    _sync_directory(old.parent)

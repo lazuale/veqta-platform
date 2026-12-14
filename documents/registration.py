@@ -9,12 +9,19 @@ from uuid import UUID
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
-from django.db.models import Value
+from django.db.models import Q, Value
 from django.db.models.functions import Lower
 
 from directories.models import Organization
 
-from .models import ArchivePolicy, Document, DocumentEvent, DocumentRegistration, OrganizationScope
+from .models import (
+    ArchivePolicy,
+    Document,
+    DocumentEvent,
+    DocumentReclassification,
+    DocumentRegistration,
+    OrganizationScope,
+)
 from .naming import build_archive_path
 from .storage import (
     StagedFile,
@@ -80,6 +87,10 @@ def register_employee_original(
 def _path_taken(relative_path: str, archive_root: Path) -> bool:
     # Проверяем pending до Document: переход между ними атомарный.
     path = Lower(Value(relative_path))
+    if DocumentReclassification.objects.filter(completed=False).alias(
+        source_ci=Lower("source_path"), target_ci=Lower("target_path"),
+    ).filter(Q(source_ci=path) | Q(target_ci=path)).exists():
+        return True
     if DocumentRegistration.objects.filter(document__isnull=True).alias(
         path_ci=Lower("relative_path")
     ).filter(path_ci=path).exists():
@@ -93,7 +104,7 @@ def _path_taken(relative_path: str, archive_root: Path) -> bool:
     return True
 
 
-def _reserve_path(document, key, organizations, archive_root):
+def _reserve_path(document, key, organizations, archive_root, *, current_path=None):
     # Один административный каталог на направление; конкурентные регистрации
     # в нём сериализуются штатной блокировкой строки политики.
     try:
@@ -114,7 +125,7 @@ def _reserve_path(document, key, organizations, archive_root):
             unc_root=settings.DOCUMENTS_UNC_ROOT, collision_key=suffix,
         )
         prepare_archive_directory(archive_root, relative)
-        if not _path_taken(relative, archive_root):
+        if relative == current_path or not _path_taken(relative, archive_root):
             return relative
     raise ValidationError("Не удалось зарезервировать имя оригинала.")
 

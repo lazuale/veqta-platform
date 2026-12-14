@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
-from documents.models import Document, DocumentRegistration
+from documents.models import Document, DocumentReclassification, DocumentRegistration
 from documents.storage import StagedFile, storage_roots, verify_original
 from documents.validators import validate_archive_path
 
@@ -62,6 +62,22 @@ class Command(BaseCommand):
                     archive_files[relative], staged_files[name]
                 ):
                     self.issue("PENDING_CONFLICT", f"{key} {relative}")
+            for operation in DocumentReclassification.objects.filter(
+                completed=False
+            ).select_related("document").iterator():
+                source, target = operation.source_path, operation.target_path
+                expected_archive.update((source, target))
+                self.issue("RECLASSIFICATION_PENDING", str(operation.pk))
+                metadata = {
+                    "size_bytes": operation.document.size_bytes,
+                    "sha256": operation.document.sha256,
+                }
+                self.check_file(archive, source, archive_files, metadata, required=not operation.applied)
+                self.check_file(archive, target, archive_files, metadata, required=operation.applied)
+                if source in archive_files and target in archive_files and not os.path.samestat(
+                    archive_files[source], archive_files[target]
+                ):
+                    self.issue("RECLASSIFICATION_CONFLICT", str(operation.pk))
             for relative in sorted(archive_files.keys() - expected_archive):
                 self.issue("UNTRACKED_ARCHIVE", relative)
             for name in sorted(staged_files.keys() - expected_staging):

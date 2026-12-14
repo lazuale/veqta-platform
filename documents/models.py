@@ -124,6 +124,7 @@ class DocumentOrganization(models.Model):
 class DocumentEvent(models.Model):
     class Kind(models.TextChoices):
         REGISTERED = "registered", "Документ зарегистрирован"
+        RECLASSIFIED = "reclassified", "Классификация изменена"
 
     document = models.ForeignKey("documents.Document", on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -136,7 +137,7 @@ class DocumentEvent(models.Model):
         ordering: ClassVar[list[str]] = ["-pk"]
         default_permissions = ()
         constraints: ClassVar[list[models.BaseConstraint]] = [
-            models.CheckConstraint(condition=Q(kind="registered"), name="documents_event_kind_ck"),
+            models.CheckConstraint(condition=Q(kind__in=["registered", "reclassified"]), name="documents_event_kind_ck"),
             models.UniqueConstraint(fields=["document"], condition=Q(kind="registered"), name="documents_event_registration_uq"),
         ]
 
@@ -158,5 +159,36 @@ class DocumentRegistration(models.Model):
             models.UniqueConstraint(
                 Lower("relative_path"), condition=Q(document__isnull=True),
                 name="documents_pending_path_ci_uq",
+            ),
+        ]
+
+
+class DocumentReclassification(models.Model):
+    """Намерение изменить реквизиты и путь существующего оригинала."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    document = models.ForeignKey(Document, on_delete=models.PROTECT, related_name="+")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    source_path = models.CharField(max_length=512, validators=[validate_archive_path])
+    target_path = models.CharField(max_length=512, validators=[validate_archive_path])
+    payload = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    applied = models.BooleanField(default=False)
+    completed = models.BooleanField(default=False)
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["document"], condition=Q(completed=False),
+                name="documents_reclass_document_uq",
+            ),
+            models.UniqueConstraint(
+                Lower("target_path"), condition=Q(completed=False),
+                name="documents_reclass_target_uq",
+            ),
+            models.CheckConstraint(
+                condition=Q(completed=False) | Q(applied=True),
+                name="documents_reclass_state_ck",
             ),
         ]
