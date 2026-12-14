@@ -48,9 +48,11 @@ class DocumentRegistrationTests(TransactionTestCase):
         destination = self.archive / operation.relative_path
         self.assertFalse(Document.objects.exists())
         self.assertFalse(destination.exists())
-        with patch("documents.registration.DocumentEvent.objects.create", side_effect=OSError):
-            with self.assertRaises(OSError):
-                self.finish(operation)
+        with (
+            patch("documents.registration.DocumentEvent.objects.create", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self.finish(operation)
         self.assertFalse(Document.objects.exists())
         self.assertFalse(DocumentEvent.objects.exists())
         operation.refresh_from_db()

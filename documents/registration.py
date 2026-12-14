@@ -63,7 +63,7 @@ def finish_registration(
 ) -> Document:
     """Повторяемая публикация и регистрация; staging удаляется после COMMIT."""
     if not isinstance(key, UUID):
-        raise ValueError("Требуется UUID регистрации.")
+        raise TypeError("Требуется UUID регистрации.")
     if not staging_root.is_absolute():
         raise ValueError("Требуется абсолютный путь к staging.")
     staged_path = staging_root / f"{key.hex}.part"
