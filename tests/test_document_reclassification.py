@@ -33,7 +33,11 @@ from documents.reclassification import (
     prepare_reclassification,
     prepare_replacement,
 )
-from documents.registration import finish_registration, prepare_archive_registration, register_employee_original
+from documents.registration import (
+    finish_registration,
+    prepare_archive_registration,
+    register_employee_original,
+)
 from documents.storage import stage_upload
 
 
