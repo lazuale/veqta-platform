@@ -34,6 +34,17 @@
                     <button class="btn btn-primary" type="submit" name="status" value="in_progress">Зарегистрировать и взять в работу</button>
                     <button class="btn btn-outline-secondary" type="submit" name="status" value="new">Оставить без ответственного</button>
                 </div>
+                <details class="border-top pt-3" {% if show_wait %}open{% endif %}>
+                    <summary class="fw-semibold">Исходящий запрос — ожидание ответа</summary>
+                    <div class="mt-3">{% include "tasks/field.html" with field=form.wait_reason %}</div>
+                    <datalist id="wait-reasons">
+    <option value="Ожидаем ответ на запрос"></option>
+    <option value="Повторный запрос отправлен"></option>
+    <option value="Ожидаем исправление данных"></option>
+</datalist>
+                    <div class="mt-3">{% include "tasks/field.html" with field=form.wait_until %}</div>
+                    <button class="btn btn-outline-primary mt-3" type="submit" name="status" value="waiting">Зарегистрировать в ожидании</button>
+                </details>
                 <details class="border-top pt-3" {% if show_result %}open{% endif %}>
                     <summary class="fw-semibold">Работа уже выполнена</summary>
                     <div class="mt-3">{% include "tasks/field.html" with field=form.result %}</div>

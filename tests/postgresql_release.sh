@@ -36,7 +36,23 @@ python manage.py migrate admin --noinput
 python manage.py migrate sessions --noinput
 python -m scripts.database_access --protect-migrations
 python manage.py shell -c 'from django.contrib.auth import get_user_model; from directories.models import Direction; get_user_model().objects.create_superuser(username="foundation-probe", password=None); Direction.objects.create(code="waybills", name="Путевые листы")'
+python manage.py migrate tasks 0001 --noinput
+# Воспроизводим существующую задачу G03a до расширения схемы.
+python manage.py shell <<'PY'
+from uuid import uuid4
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+old_apps = MigrationExecutor(connection).loader.project_state([("tasks", "0001_initial")]).apps
+User = old_apps.get_model("accounts", "User")
+Direction = old_apps.get_model("directories", "Direction")
+Task = old_apps.get_model("tasks", "Task")
+Event = old_apps.get_model("tasks", "TaskEvent")
+actor = User.objects.get(username="foundation-probe")
+task = Task.objects.create(title="Прежняя задача", description="Основание", direction=Direction.objects.get(code="waybills"), created_by=actor, registration_key=uuid4())
+Event.objects.create(task=task, actor=actor, kind="registered")
+PY
 python manage.py migrate --noinput
+python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "new" and t.wait_until is None and t.wait_reason == "" and t.events.count() == 1; print("Данные G03a сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
 python -m scripts.database_access
 python manage.py migrate --check
@@ -100,6 +116,6 @@ pg_restore --exit-on-error --no-owner --role=svc_platform_dev_migrator -d veqta_
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT name FROM directories_organization WHERE external_id='restore-probe'")" = 'Проверка восстановления'
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM django_migrations")" = "$(psql -XAtw -d veqta_dev -c "SELECT count(*) FROM django_migrations")"
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.django_migrations','SELECT')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 3
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 4
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_taskevent','UPDATE, DELETE, TRUNCATE')")" = f
 echo 'Восстановление фундамента: PASS'

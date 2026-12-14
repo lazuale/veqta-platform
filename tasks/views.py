@@ -34,7 +34,7 @@ def index(request):
     )
     page = Paginator(tasks, 25).get_page(request.GET.get("page"))
     now = timezone.now()
-    rows = [{"task": task, "overdue": task.is_overdue(now)} for task in page]
+    rows = [{"task": task, "overdue": task.is_overdue(now), "wait_due": task.is_wait_due(now)} for task in page]
     return render(
         request,
         "tasks/index.html",
@@ -67,6 +67,7 @@ def register(request):
             "form": form,
             "back_url": reverse("tasks:index") + registry_query(request),
             "show_result": form["status"].value() == TaskStatus.COMPLETED or bool(form["result"].errors),
+            "show_wait": form["status"].value() == TaskStatus.WAITING or bool(form["wait_reason"].errors or form["wait_until"].errors),
             "show_context": any(
                 form[name].value() or form[name].errors
                 for name in ("organizations", "period_start", "period_end", "due_at")
@@ -97,8 +98,10 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     take = action(TaskEvent.Kind.TAKEN, task.status == TaskStatus.NEW)
     complete = action(
         TaskEvent.Kind.COMPLETED,
-        task.status == TaskStatus.IN_PROGRESS and can_complete(request.user, task),
+        task.status in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING} and can_complete(request.user, task),
     )
+    wait = action(TaskEvent.Kind.WAITING, task.status in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING} and can_complete(request.user, task))
+    resume = action(TaskEvent.Kind.RESUMED, task.status == TaskStatus.WAITING and can_complete(request.user, task))
     comment = action(TaskEvent.Kind.COMMENT, True)
     events = task.events.select_related("actor")
     result = (
@@ -115,6 +118,9 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "take": take,
             "complete": complete,
             "comment": comment,
+            "wait": wait,
+            "resume": resume,
+            "wait_due": task.is_wait_due(timezone.now()),
             "back_url": reverse("tasks:index") + query,
             "overdue": task.is_overdue(timezone.now()),
             "result": result,
@@ -122,7 +128,8 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "conflict": conflict,
             "unsaved_text": (
                 failed_form["text"].value()
-                if failed_kind == TaskEvent.Kind.COMPLETED and complete is None
+                if (failed_kind == TaskEvent.Kind.COMPLETED and complete is None)
+                or (failed_kind == TaskEvent.Kind.WAITING and wait is None)
                 else ""
             ),
         },
@@ -143,7 +150,7 @@ def detail(request, pk):
 @permission_required("tasks.view_task", raise_exception=True)
 @require_POST
 def command(request, pk, kind):
-    if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT}:
+    if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED}:
         raise Http404
     form = TaskCommandForm(kind=kind, data=request.POST, auto_id=f"id_{kind}_%s")
     conflict = ""
@@ -157,7 +164,7 @@ def command(request, pk, kind):
         else:
             return redirect(reverse("tasks:detail", args=[task.pk]) + registry_query(request))
     task = get_object_or_404(task_card(), pk=pk)
-    if kind == TaskEvent.Kind.COMPLETED and not can_complete(request.user, task):
+    if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED} and not can_complete(request.user, task):
         raise PermissionDenied
     if conflict:
         data = request.POST.copy()

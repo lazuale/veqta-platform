@@ -61,7 +61,7 @@
                             </div>
                             {% include "tasks/registry_context.html" %}
                             <div class="small mt-1">{{ task.assignee|default_if_none:"Ответственный не назначен" }}</div>
-                            {% if task.due_at %}<div class="small">{% include "tasks/deadline.html" %}</div>{% endif %}
+                            {% if task.due_at or task.wait_until %}<div class="small">{% include "tasks/deadline.html" %}</div>{% endif %}
                         </li>
                     {% endwith %}
                 {% endfor %}

@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 from uuid import uuid4
 
@@ -8,9 +9,11 @@ from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, close_old_connections, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from directories.models import Direction, Organization
 from tasks.models import Task, TaskEvent, TaskPriority, TaskStatus
+from tasks.queries import registry_tasks
 from tasks.services import TaskConflict, apply_command, register_task
 
 User = get_user_model()
@@ -129,6 +132,77 @@ class TaskTests(TestCase):
         denied = User.objects.create_user(username="denied")
         self.client.force_login(denied)
         self.assertEqual(self.client.get(reverse("tasks:index")).status_code, 403)
+
+    def test_waiting_registration_and_attention(self):
+        now = timezone.now()
+        fields = registration(self.actor, self.direction, status=TaskStatus.WAITING,
+                              wait_reason="Ожидаем ответ", wait_until=now + timedelta(hours=1),
+                              due_at=now - timedelta(hours=1))
+        task = register_task(**fields)
+        self.assertEqual(register_task(**fields).pk, task.pk)
+        self.assertEqual(task.events.count(), 1)
+        self.assertTrue(task.is_overdue(now))
+        self.assertFalse(task.is_wait_due(now))
+        self.assertTrue(task.is_wait_due(now + timedelta(hours=2)))
+        self.assertEqual(task.status, TaskStatus.WAITING)
+        self.assertEqual(list(registry_tasks({"scope": "attention"}, self.actor)), [task])
+        self.assertFalse(registry_tasks({"scope": "attention"}, self.other).exists())
+        with self.assertRaises(TaskConflict):
+            register_task(**(fields | {"wait_until": now + timedelta(hours=2)}))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Task.objects.filter(pk=task.pk).update(wait_reason="")
+
+    def test_wait_extend_resume_and_complete(self):
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
+        deadline = timezone.now() + timedelta(hours=1)
+        cmd = {"task_id": task.pk, "actor": self.actor, "kind": TaskEvent.Kind.WAITING,
+               "version": 1, "command_key": uuid4(), "text": "Запрос отправлен", "wait_until": deadline}
+        with self.assertRaises(PermissionDenied):
+            apply_command(**(cmd | {"actor": self.other}))
+        apply_command(**cmd)
+        apply_command(**cmd)
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.WAITING)
+        self.assertEqual(task.wait_until, deadline)
+        with self.assertRaises(TaskConflict):
+            apply_command(**(cmd | {"wait_until": deadline + timedelta(hours=1)}))
+        apply_command(**(cmd | {"version": 2, "command_key": uuid4(), "text": "Повторный запрос",
+                                "wait_until": deadline + timedelta(hours=2)}))
+        apply_command(task_id=task.pk, actor=self.actor, kind=TaskEvent.Kind.RESUMED,
+                      version=3, command_key=uuid4())
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+        self.assertIsNone(task.wait_until)
+        self.assertEqual(task.wait_reason, "")
+        apply_command(**(cmd | {"version": 4, "command_key": uuid4()}))
+        apply_command(task_id=task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
+                      version=5, command_key=uuid4(), text="Ответ получен")
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.COMPLETED)
+        self.assertIsNone(task.wait_until)
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.WAITING).count(), 3)
+
+    def test_wait_http(self):
+        self.client.force_login(self.actor)
+        response = self.client.post(reverse("tasks:register"), {
+            "registration_key": uuid4(), "title": "Исходящий запрос", "description": "Основание",
+            "direction": self.direction.pk, "status": "waiting", "priority": 1,
+            "wait_reason": "Ожидаем ответ", "wait_until": "2099-01-01T10:00",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Task.objects.filter(status=TaskStatus.WAITING).exists())
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
+        response = self.client.post(reverse("tasks:command", args=[task.pk, "waiting"]), {
+            "version": 1, "command_key": uuid4(), "text": "Ожидаем ответ",
+            "wait_until": "2099-01-01T10:00",
+        })
+        self.assertEqual(response.status_code, 302)
+        response = self.client.get(reverse("tasks:detail", args=[task.pk]))
+        self.assertContains(response, "Ожидаем ответ")
+        self.assertContains(response, "Продолжить работу")
+        self.assertEqual(self.client.post(reverse("tasks:command", args=[task.pk, "resumed"]), {
+            "version": 2, "command_key": uuid4()
+        }).status_code, 302)
 
 
 class ConcurrentTakeTests(TransactionTestCase):

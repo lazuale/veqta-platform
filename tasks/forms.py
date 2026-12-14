@@ -11,10 +11,7 @@ from .models import Task, TaskEvent, TaskStatus
 class TaskRegistrationForm(forms.ModelForm):
     registration_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     status = forms.ChoiceField(
-        choices=[
-            (status.value, status.label)
-            for status in (TaskStatus.NEW, TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED)
-        ],
+        choices=TaskStatus.choices,
         widget=forms.HiddenInput,
     )
     result = forms.CharField(
@@ -22,6 +19,13 @@ class TaskRegistrationForm(forms.ModelForm):
         required=False,
         widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
     )
+
+    wait_reason = forms.CharField(
+        label="Причина ожидания", required=False,
+        widget=forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"}),
+    )
+    wait_until = forms.DateTimeField(label="Следующий контроль", required=False,
+                                    widget=forms.DateTimeInput(attrs={"class": "form-control", "type": "datetime-local"}, format="%Y-%m-%dT%H:%M"))
 
     class Meta:
         model = Task
@@ -68,6 +72,13 @@ class TaskRegistrationForm(forms.ModelForm):
             self.add_error("result", "Укажите фактический результат работы.")
         elif data.get("status") != TaskStatus.COMPLETED and data.get("result"):
             self.add_error("result", "Для сохранения результата выберите регистрацию выполненной работы.")
+        if data.get("status") == TaskStatus.WAITING:
+            if not data.get("wait_reason"):
+                self.add_error("wait_reason", "Укажите причину ожидания.")
+            if not data.get("wait_until"):
+                self.add_error("wait_until", "Укажите момент следующего контроля.")
+        elif data.get("wait_reason") or data.get("wait_until"):
+            self.add_error("wait_reason", "Для сохранения ожидания выберите регистрацию исходящего запроса.")
         return data
 
 
@@ -81,7 +92,7 @@ class TaskFilterForm(forms.Form):
     scope = forms.ChoiceField(
         label="Выборка",
         required=False,
-        choices=[("", "Все задачи"), ("mine", "Мои задачи"), ("unassigned", "Без ответственного")],
+        choices=[("", "Все задачи"), ("mine", "Мои задачи"), ("unassigned", "Без ответственного"), ("attention", "Требует внимания (мои)")],
         widget=forms.Select(attrs={"class": "form-select"}),
     )
     state = forms.ChoiceField(
@@ -105,8 +116,16 @@ class TaskCommandForm(forms.Form):
 
     def __init__(self, *, kind, **kwargs):
         super().__init__(**kwargs)
-        if kind != TaskEvent.Kind.TAKEN:
-            label = "Фактический результат" if kind == TaskEvent.Kind.COMPLETED else "Комментарий"
+        if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED}:
+            label = {TaskEvent.Kind.COMPLETED: "Фактический результат", TaskEvent.Kind.WAITING: "Причина ожидания / продления"}.get(kind, "Комментарий")
             self.fields["text"] = forms.CharField(
                 label=label, widget=forms.Textarea(attrs={"class": "form-control", "rows": 3})
+            )
+
+        if kind == TaskEvent.Kind.WAITING:
+            self.fields["text"].widget = forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"})
+            self.fields["wait_until"] = forms.DateTimeField(
+                label="Следующий контроль", widget=forms.DateTimeInput(
+                    attrs={"class": "form-control", "type": "datetime-local"}, format="%Y-%m-%dT%H:%M"
+                )
             )

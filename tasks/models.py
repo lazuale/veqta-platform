@@ -4,11 +4,13 @@ from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 
 class TaskStatus(models.TextChoices):
     NEW = "new", "Новая"
     IN_PROGRESS = "in_progress", "В работе"
+    WAITING = "waiting", "Ожидание"
     COMPLETED = "completed", "Завершена"
 
 
@@ -34,6 +36,8 @@ class Task(models.Model):
     period_start = models.DateField("Период с", null=True, blank=True)
     period_end = models.DateField("Период по", null=True, blank=True)
     due_at = models.DateTimeField("Срок исполнения", null=True, blank=True)
+    wait_until = models.DateTimeField("Следующий контроль", null=True, blank=True)
+    wait_reason = models.TextField("Причина ожидания", blank=True)
     priority = models.PositiveSmallIntegerField(
         "Приоритет", choices=TaskPriority, default=TaskPriority.NORMAL
     )
@@ -66,6 +70,7 @@ class Task(models.Model):
             models.CheckConstraint(
                 condition=Q(status=TaskStatus.NEW)
                 | Q(status=TaskStatus.IN_PROGRESS)
+                | Q(status=TaskStatus.WAITING)
                 | Q(status=TaskStatus.COMPLETED),
                 name="tasks_task_status_valid",
             ),
@@ -76,7 +81,7 @@ class Task(models.Model):
                 condition=Q(status=TaskStatus.NEW, assignee__isnull=True)
                 | (
                     Q(assignee__isnull=False)
-                    & (Q(status=TaskStatus.IN_PROGRESS) | Q(status=TaskStatus.COMPLETED))
+                    & Q(status__in=[TaskStatus.IN_PROGRESS, TaskStatus.WAITING, TaskStatus.COMPLETED])
                 ),
                 name="tasks_task_assignee_by_status",
             ),
@@ -88,6 +93,11 @@ class Task(models.Model):
                     period_end__isnull=False,
                 ),
                 name="tasks_task_period_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(status=TaskStatus.WAITING, wait_until__isnull=False, wait_reason__regex=r"\S")
+                | (~Q(status=TaskStatus.WAITING) & Q(wait_until__isnull=True, wait_reason="")),
+                name="tasks_task_wait_valid",
             ),
             models.CheckConstraint(condition=Q(version__gte=1), name="tasks_task_version_positive"),
             models.UniqueConstraint(
@@ -102,6 +112,10 @@ class Task(models.Model):
         return (
             self.status != TaskStatus.COMPLETED and self.due_at is not None and self.due_at <= now
         )
+
+
+    def is_wait_due(self, now):
+        return self.status == TaskStatus.WAITING and self.wait_until <= now
 
 
 class TaskOrganization(models.Model):
@@ -123,6 +137,8 @@ class TaskEvent(models.Model):
         TAKEN = "taken", "Задача принята в работу"
         COMPLETED = "completed", "Задача завершена"
         COMMENT = "comment", "Комментарий"
+        WAITING = "waiting", "Назначен следующий контроль"
+        RESUMED = "resumed", "Работа продолжена"
 
     task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -140,11 +156,11 @@ class TaskEvent(models.Model):
                 condition=Q(kind="registered")
                 | Q(kind="taken")
                 | Q(kind="completed")
-                | Q(kind="comment"),
+                | Q(kind="comment") | Q(kind="waiting") | Q(kind="resumed"),
                 name="tasks_event_kind_valid",
             ),
             models.CheckConstraint(
-                condition=Q(kind="registered") | Q(kind="taken") | Q(text__regex=r"\S"),
+                condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(text__regex=r"\S"),
                 name="tasks_event_text_present",
             ),
             models.UniqueConstraint(
@@ -154,3 +170,8 @@ class TaskEvent(models.Model):
                 fields=["task"], condition=Q(kind="registered"), name="tasks_event_registration_unique"
             ),
         ]
+
+    @property
+    def control_at(self):
+        value = self.details.get("wait_until")
+        return parse_datetime(value) if value else None
