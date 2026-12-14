@@ -237,7 +237,7 @@ class DocumentMovement(models.Model):
                 name="documents_movement_replacement_ck",
             ),
             models.CheckConstraint(
-                condition=Q(completed=False) | Q(applied=True),
+                condition=Q(completed=False) | Q(applied=True) | Q(kind="replaced"),
                 name="documents_reclass_state_ck",
             ),
         ]

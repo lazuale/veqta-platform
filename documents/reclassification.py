@@ -19,6 +19,7 @@ from .models import (
 )
 from .naming import replaced_archive_path
 from .registration import (
+    _abandon_registration,
     _check_duplicates,
     _cleanup_registration,
     _path_taken,
@@ -217,6 +218,40 @@ def _movement_roots(operation, archive):
     return archive, archive
 
 
+def abandon_replacement(key, reason):
+    """Прекращает только неприменённую замену, не теряя исходный оригинал."""
+    archive, staging = storage_roots()
+    document_id = DocumentMovement.objects.values_list("document_id", flat=True).get(pk=key)
+    with transaction.atomic(durable=True):
+        document = Document.objects.select_for_update().get(pk=document_id)
+        operation = DocumentMovement.objects.select_for_update().get(pk=key)
+        if operation.kind != DocumentMovement.Kind.REPLACED or operation.applied:
+            raise ReclassificationConflict("Прекратить можно только неприменённую замену.")
+        registration = DocumentRegistration.objects.select_for_update().get(
+            pk=operation.replacement_registration_id,
+        )
+        if operation.completed:
+            if registration.abandoned_at is None:
+                raise ReclassificationConflict("Нарушено состояние прекращённой замены.")
+            _abandon_registration(registration, reason, archive, staging, replacement=operation.pk)
+            return
+        if (
+            document.is_deleted or document.replaced_by_id
+            or document.relative_path != operation.source_path
+        ):
+            raise ReclassificationConflict("Исходный документ изменился после резервирования.")
+        _abandon_registration(registration, reason, archive, staging, replacement=operation.pk)
+        # При откате БД могла остаться дополнительная ссылка на старые
+        # байты. Удалять её можно лишь после проверки исходного оригинала
+        # и samefile; отсутствие ссылки тоже допустимо при повторе.
+        metadata = StagedFile(archive / operation.source_path, document.size_bytes, document.sha256)
+        remove_previous_archive_link(
+            archive, operation.target_path, operation.source_path, metadata,
+        )
+        operation.completed = True
+        operation.save(update_fields=["completed"])
+
+
 def finish_reclassification(key):
     """Единое завершение перемещения и отдельная очистка старой ссылки."""
     archive, staging = storage_roots()
@@ -225,6 +260,8 @@ def finish_reclassification(key):
         document = Document.objects.select_for_update().get(pk=document_id)
         operation = DocumentMovement.objects.select_for_update().get(pk=key)
         if operation.completed:
+            if not operation.applied:
+                raise ReclassificationConflict("Замена прекращена оператором. Откройте новую форму.")
             return document
         if not operation.applied:
             if document.relative_path != operation.source_path or document.is_deleted != operation.source_deleted:
@@ -269,6 +306,8 @@ def finish_reclassification(key):
     with transaction.atomic(durable=True):
         document = Document.objects.select_for_update().get(pk=document_id)
         operation = DocumentMovement.objects.select_for_update().get(pk=key)
+        if operation.completed and not operation.applied:
+            raise ReclassificationConflict("Замена прекращена оператором.")
         if not operation.completed:
             if (
                 not operation.applied or document.relative_path != operation.target_path

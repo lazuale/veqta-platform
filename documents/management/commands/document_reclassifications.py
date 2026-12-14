@@ -8,17 +8,22 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
 from documents.models import DocumentMovement
-from documents.reclassification import finish_reclassification
+from documents.reclassification import abandon_replacement, finish_reclassification
 
 
 class Command(BaseCommand):
-    help = "Показать незавершённые перемещения оригиналов или повторить одно по UUID."
+    help = "Показать или повторить перемещение; прекратить неприменённую замену."
 
     def add_arguments(self, parser):
-        parser.add_argument("--resume", type=UUID, metavar="UUID")
+        actions = parser.add_mutually_exclusive_group()
+        actions.add_argument("--resume", type=UUID, metavar="UUID")
+        actions.add_argument("--abandon", type=UUID, metavar="UUID")
+        parser.add_argument("--reason")
 
     def handle(self, *args, **options):
-        key = options["resume"]
+        key = options["resume"] or options["abandon"]
+        if bool(options["abandon"]) != bool(options["reason"]):
+            raise CommandError("--abandon требует --reason; для --resume причина не нужна.")
         if key is None:
             for operation in DocumentMovement.objects.filter(completed=False).iterator():
                 self.stdout.write(
@@ -27,6 +32,10 @@ class Command(BaseCommand):
                 )
             return
         try:
+            if options["abandon"]:
+                abandon_replacement(key, options["reason"])
+                self.stdout.write(self.style.SUCCESS(f"Замена {key} прекращена; исходный оригинал сохранён."))
+                return
             document = finish_reclassification(key)
         except DocumentMovement.DoesNotExist as error:
             raise CommandError("Перемещение оригинала не найдено.") from error

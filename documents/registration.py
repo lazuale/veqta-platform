@@ -247,14 +247,14 @@ def abandon_registration(key, reason, *, archive_root, staging_root):
         _abandon_registration(operation, reason, archive_root, staging_root)
 
 
-def _abandon_registration(operation, reason, archive_root, staging_root):
+def _abandon_registration(operation, reason, archive_root, staging_root, *, replacement=None):
     """Только под блокировкой намерения; не удаляет и не перемещает файлы."""
     reason = reason.strip()
     if not reason or len(reason) > 2000:
         raise ValidationError("Укажите причину отказа (до 2000 символов).")
     if operation.document_id is not None or DocumentMovement.objects.filter(
         replacement_registration=operation,
-    ).exists():
+    ).exclude(pk=replacement).exists():
         raise RegistrationConflict("Проведённую регистрацию или связанную замену нельзя отменить.")
     if operation.abandoned_at is not None:
         if operation.abandon_reason != reason:

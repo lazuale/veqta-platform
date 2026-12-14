@@ -478,6 +478,52 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertEqual(DocumentEvent.objects.count(), 3)
         call_command("document_reconcile", hash=True, stdout=StringIO())
 
+    def test_abandon_unapplied_replacement_preserves_old_original(self):
+        movement = self.replacement()
+        registration = movement.replacement_registration
+        staged = self.staging / f"{registration.pk.hex}.part"
+        target = self.archive / movement.target_path
+        command = ("--abandon", str(movement.pk), "--reason", "Новый оригинал утрачен")
+        # Пока новый файл существует, даже оператор не может прекратить замену.
+        with self.assertRaises(CommandError):
+            call_command("document_reclassifications", *command)
+        self.assertEqual(staged.read_bytes(), b"corrected original")
+        staged.unlink()
+        # Неудавшаяся публикация старого префикса не должна уничтожить чужой файл.
+        target.write_bytes(b"other")
+        with self.assertRaises(CommandError):
+            call_command("document_reclassifications", *command)
+        self.assertEqual(target.read_bytes(), b"other")
+        registration.refresh_from_db()
+        self.assertIsNone(registration.abandoned_at)
+        target.unlink()
+        # Воспроизводим промежуточную ссылку, оставшуюся после отката БД.
+        target.hardlink_to(self.old)
+        self.assertTrue(target.samefile(self.old))
+        call_command("document_reclassifications", *command)
+        call_command("document_reclassifications", *command)
+        movement.refresh_from_db()
+        registration.refresh_from_db()
+        self.document.refresh_from_db()
+        self.assertTrue(movement.completed)
+        self.assertFalse(movement.applied)
+        self.assertIsNotNone(registration.abandoned_at)
+        self.assertIsNone(registration.document_id)
+        self.assertIsNone(self.document.replaced_by_id)
+        self.assertEqual(self.old.read_bytes(), b"original")
+        self.assertFalse(target.exists())
+        self.assertEqual(self.document.events.count(), 1)
+        with self.assertRaises(CommandError):
+            call_command("document_reclassifications", "--resume", str(movement.pk))
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+        # Старый документ не заблокирован: новая полноценная замена допустима.
+        new_movement = self.replacement()
+        old = finish_reclassification(new_movement.pk)
+        self.assertIsNotNone(old.replaced_by_id)
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+        with self.assertRaises(CommandError):
+            call_command("document_reclassifications", "--abandon", str(new_movement.pk), "--reason", "Нельзя")
+
     def test_replacement_cleanup_failure_is_resumable(self):
         movement = self.replacement()
         with (
