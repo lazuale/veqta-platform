@@ -436,18 +436,19 @@ const escapeText = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 const icons = {"menu": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-menu\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" /> </svg>", "bell": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-bell\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M10.268 21a2 2 0 0 0 3.464 0\" /> <path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\" /> </svg>", "layout-dashboard": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-layout-dashboard\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\" /> <rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\" /> </svg>", "list-checks": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-list-checks\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M13 5h8\" /> <path d=\"M13 12h8\" /> <path d=\"M13 19h8\" /> <path d=\"m3 17 2 2 4-4\" /> <path d=\"m3 7 2 2 4-4\" /> </svg>", "folder-open": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-folder-open\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\" /> </svg>", "chart-no-axes-column": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-chart-no-axes-column\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M5 21v-6\" /> <path d=\"M12 21V3\" /> <path d=\"M19 21V9\" /> </svg>", "shirt": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-shirt\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23\" /> </svg>", "sliders-horizontal": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-sliders-horizontal\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M10 5H3\" /> <path d=\"M12 19H3\" /> <path d=\"M14 3v4\" /> <path d=\"M16 17v4\" /> <path d=\"M21 12h-9\" /> <path d=\"M21 19h-5\" /> <path d=\"M21 5h-7\" /> <path d=\"M8 10v4\" /> <path d=\"M8 12H3\" /> </svg>", "plus": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-plus\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M5 12h14\" /> <path d=\"M12 5v14\" /> </svg>", "clock-3": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-clock-3\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 6v6h4\" /> </svg>", "arrow-right": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-arrow-right\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M5 12h14\" /> <path d=\"m12 5 7 7-7 7\" /> </svg>", "file-text": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-file-text\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" /> <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" /> <path d=\"M10 9H8\" /> <path d=\"M16 13H8\" /> <path d=\"M16 17H8\" /> </svg>", "calendar-clock": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-calendar-clock\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"M16 2v3\" /> <path d=\"M17 15.5v1.7l1 .625\" /> <path d=\"M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935\" /> <path d=\"M3 9h9.873\" /> <path d=\"M8 2v3\" /> <circle cx=\"17\" cy=\"17\" r=\"5\" /> </svg>", "arrow-left": "<svg class=\"reference-icon\" aria-hidden=\"true\" focusable=\"false\" class=\"lucide lucide-arrow-left\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" > <path d=\"m12 19-7-7 7-7\" /> <path d=\"M19 12H5\" /> </svg>"};
 const icon = name => icons[name] || "";
 const status = {
-  new: ["К принятию", "info"], active: ["В работе", "primary"],
+  new: ["Новая", "info"], active: ["В работе", "primary"],
   waiting: ["Ожидание", "warning"], done: ["Завершена", "success"], cancelled: ["Отменена", "secondary"]
 };
 const departments = {analysis: "Аналитики", fuel: "Учёт ГСМ", timesheet: "Табель"};
 /* Справочники демонстрационные. Идентификаторы и предметные реквизиты хранятся отдельно. */
 const subjects = {
-  waybill:"Путевые листы", fuel:"ГСМ", time:"Табель", equipment:"Оборудование",
-  logistics:"Перевозки", mstroi:"МСтрой"
+  waybill:"Путевые листы", fuel:"ГСМ", logistics:"Эксплуатация техники", equipment:"Оборудование",
+  workwear:"Спецодежда", time:"Персонал", meals:"Питание", production:"Производственные показатели",
+  admin:"Организационная деятельность", reference:"Справочные материалы"
 };
 const operations = {
   "waybill-fix": {label:"Исправить путевой лист", subject:"waybill", activity:"Корректировка", unit:"ПЛ", result:"Исправления внесены в 1С."},
-  "mixed-fix": {label:"Корректировка ПЛ и табеля", subject:"time,waybill", activity:"Корректировка", result:"Путевые листы исправлены в 1С, актуальные данные использованы для корректировки табеля."},
+  "mixed-fix": {label:"Корректировка ПЛ и табеля", subject:"waybill", activity:"Корректировка", result:"Путевые листы исправлены в 1С, актуальные данные использованы для корректировки табеля."},
   "time-fix": {label:"Корректировка табеля", subject:"time", activity:"Корректировка", result:"Изменения внесены в табель."},
   "error-report": {label:"Разослать отчёт об ошибках", subject:"waybill", activity:"Подготовка", result:"Отчёт направлен."},
   "waybill-check": {label:"Проверить путевой лист", subject:"waybill", activity:"Проверка", unit:"ПЛ"},
@@ -455,7 +456,7 @@ const operations = {
   "time-check": {label:"Сверить табель", subject:"time", activity:"Сверка"},
   "equipment-case": {label:"Уточнить обращение по оборудованию", subject:"equipment", activity:"Проверка"},
   "transport-check": {label:"Сверить данные перевозки", subject:"logistics", activity:"Сверка"},
-  "mstroi-check": {label:"Проверить сведения в МСтрой", subject:"mstroi", activity:"Проверка"}
+  "mstroi-check": {label:"Проверить сведения в МСтрой", subject:"production", activity:"Проверка"}
 };
 const waitReasons = {memo:"Ожидается служебная записка",fix:"Ожидается исправление в 1С",info:"Ожидается предоставление сведений",approval:"Ожидается согласование",other:"Другая причина"};
 const resultFor = operation => operations[operation]?.result || (operations[operation]?.activity === "Сверка" ? "Сверка выполнена." : operations[operation]?.activity === "Проверка" ? "Проверка выполнена." : "");
@@ -463,12 +464,13 @@ const subjectKeys = value => String(value || "").split(",").filter(key => Object
 const subjectText = value => subjectKeys(value).map(key => subjects[key]).join(" · ");
 const sameSubject = (left,right) => subjectKeys(left).some(key => subjectKeys(right).includes(key));
 const documentTypes = {
-  memo:"Служебная записка", reply:"Ответ участка", export:"Выгрузка", act:"Акт сверки", other:"Другой документ"
+  request:"Запрос", reply:"Ответ", order:"Поручение", report:"Отчёт", reconciliation:"Сверка",
+  registry:"Реестр", export:"Выгрузка", act:"Акт", application:"Заявка", memo:"Служебная записка",
+  instruction:"Инструкция", regulation:"Регламент", certificate:"Справка", photo:"Фото", other:"Другой документ"
 };
 const organizations = {"":"Не указана", "Организация А":"Организация А", "Организация Б":"Организация Б"};
 const units = {"":"Не указан", "Северный":"Северный", "Южный":"Южный"};
-const factsLabels = {subject:"Предмет", object:"Объект", organization:"Организация", unit:"Участок",
-  period:"Период данных", initiator:"Инициатор"};
+const factsLabels = {subject:"Направление", object:"Объект", organization:"Организации", unit:"Участок", period:"Начало периода", periodEnd:"Конец периода", initiator:"Инициатор"};
 const periodFormat = new Intl.DateTimeFormat("ru-RU", {month:"long",year:"numeric",timeZone:"UTC"});
 const periodText = value => /^\d{4}-\d{2}$/.test(value || "") ? periodFormat.format(new Date(value + "-01T00:00:00Z")) : value;
 const factValue = (key, value) => key === "subject" ? subjectText(value) : key === "period" ? periodText(value) : value;
@@ -486,15 +488,55 @@ function displayName(label, values, showSubject = false) {
   return [label, showSubject && subjectText(values.subject), object, values.organization, values.unit,
     periodText(values.period)].filter(Boolean).join(" · ");
 }
-function exampleStoredFile(document, edition, slot, file) {
-  const stem = document.title.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 72) || "Документ";
-  const ext = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0].toLowerCase() || "";
-  return {...file, storedName:[stem, document.id, "v" + String(edition).padStart(2,"0"), String(slot + 1).padStart(2,"0")].join("_") + ext};
+function exampleStoredFile(record, edition, slot, file, used = []) {
+  const clean = value => String(value || "").normalize("NFC").replace(/[<>:"/\\|?*\u0000-\u001f]/g," ").replace(/\s+/g," ").trim().replace(/[. ]+$/g,"");
+  const period = archivePeriod(record);
+  const title = clean(record.title) || "Документ";
+  const type = documentTypes[record.category] || "";
+  const stem = [period.label, type && !title.toLocaleLowerCase("ru").startsWith(type.toLocaleLowerCase("ru")) ? type : "", title].filter(Boolean).join(" — ").slice(0,175).replace(/[. ]+$/g,"");
+  const ext = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || "";
+  const candidate = stem + ext;
+  const reserved = new Set(used.map(s => s.toLocaleLowerCase("ru")));
+  const storedName = reserved.has(candidate.toLocaleLowerCase("ru")) ? stem + " — " + record.id + ext : candidate;
+  return {...file, storedName};
+}
+function archivePeriod(record) {
+  const f=record.facts || {};
+  const start=f.period || record.date || today, finish=f.periodEnd || start;
+  const sameMonth=start.slice(0,7)===finish.slice(0,7) && start.length>=7;
+  const year=finish.slice(0,4);
+  const label=start===finish ? start : start+"_"+finish;
+  return {year,month:sameMonth ? finish.slice(5,7) : "",label};
+}
+function archiveSegments(record) {
+  const f=record.facts || {}, key=subjectKeys(f.subject)[0] || "admin";
+  const index=Object.keys(subjects).indexOf(key);
+  const direction=String(index+1).padStart(2,"0")+". "+subjects[key];
+  const orgs=String(f.organization||"").split(",").filter(Boolean);
+  const organization=orgs.length>1 ? "Межорганизационные" : orgs[0] || "Общие";
+  const period=archivePeriod(record);
+  const monthNames=["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+  const month=index<8 && period.month ? period.month+". "+monthNames[Number(period.month)-1] : "";
+  return [direction,organization,period.year,month].filter(Boolean);
+}
+function archiveName(record) {
+  const name=record.editions[0].files[0]?.storedName || record.title;
+  return (record.replacementId ? "[ЗАМЕНЁН] " : "")+name;
+}
+function reserveNames(record) {
+  const folder=archiveSegments(record).join("/");
+  return data.documents.filter(doc=>doc.id!==record.id && archiveSegments(doc).join("/")===folder).map(archiveName);
+}
+function archivePath(record) {
+  return (record.void ? "Служебное хранилище / " : "Архив департамента / ")+archiveSegments(record).join(" / ");
+}
+function documentStatus(record) {
+  return record.void ? ["Удалён","danger"] : record.replacementId ? ["Заменён","secondary"] : ["Актуальный","success"];
 }
 const findDocument = id => data.documents.find(record => record.id === id);
 const findTask = id => data.tasks.find(record => record.id === id);
 const linkedEdition = (record, ref) => record?.editions.find(edition => edition.number === ref.edition);
-const visibleLink = ref => access(findDocument(ref.id), true) && linkedEdition(findDocument(ref.id), ref);
+const visibleLink = ref => Boolean(findDocument(ref.id));
 
 const directions = {in: "Входящий", out: "Исходящий", internal: "Внутренний"};
 const people = {
@@ -517,22 +559,22 @@ const dateFormat = new Intl.DateTimeFormat("ru-RU", {day: "numeric", month: "sho
 const dated = value => value ? dateFormat.format(new Date(value.slice(0, 10) + "T12:00")) : "—";
 
 const task = (id, title, state, owner, extra = {}) => ({
-  id, title, state, owner, dept: people[owner]?.dept ?? "analysis", priority: false,
+  id, title, state, owner, dept: people[owner]?.dept ?? "analysis", priority: "normal", deleted:false, description:"",
   due: "", dueBy: "", check: "", reason: "", reasonCode:"", reasonNote:"", result: "", source: "", context: "", facts: {}, operation: "", docs: [], relatedFrom: "", rev: 1,
   timeline: [{text: "Работа зарегистрирована", actor: owner || "lead", time: "2026-12-11T09:00"}],
   ...extra
 });
 const exampleFile = name => ({name, size: "Демонстрационный файл"});
 const documentRecord = (id, title, direction, files, extra = {}) => ({
-  id, title, direction, context: "", facts: {}, category: "", number: "", date: today, restricted: false, void: false,
+  id, title, direction, context: "", facts: {}, category: "", number: "", date: today, void: false, replacementId:"",
   rev: 1, editions: [{number: 1, files: files.map(exampleFile)}],
-  timeline: [{text: "Комплект зарегистрирован", actor: "day", time: "2026-12-11T11:00"}], ...extra
+  timeline: [{text: "Документ зарегистрирован", actor: "day", time: "2026-12-11T11:00"}], ...extra
 });
 const notification = (text, id) => ({text, id, read: false});
 
 function resetData(dataset) {
   const documents = [
-    documentRecord("Д-0108", "Служебная записка на корректировку ПЛ и табеля", "in", ["Служебная записка.pdf"], {category:"memo",facts:{subject:"time,waybill",unit:"Северный"},date:"2026-12-11"}),
+    documentRecord("Д-0108", "Служебная записка на корректировку ПЛ и табеля", "in", ["Служебная записка.pdf"], {category:"memo",facts:{subject:"waybill",unit:"Северный"},date:"2026-12-11"}),
     documentRecord("Д-0107", "Служебная записка по исправлению путевых листов", "in",
       ["Служебная записка.pdf", "Перечень путевых листов.xlsx"],
       {number: "СЗ-34", category:"memo", facts:{subject:"waybill",object:"000284",unit:"Северный"}, date: "2026-12-11"}),
@@ -546,7 +588,7 @@ function resetData(dataset) {
       ["Реестр.pdf"], {context: "Регулярная рассылка"})
   ];
   const tasks = [
-    task("З-0218","Корректировка ПЛ и табеля · Северный","active","day",{operation:"mixed-fix",source:"Служебная записка",facts:{subject:"time,waybill",unit:"Северный"},docs:[{id:"Д-0108",edition:1,role:"basis"}]}),
+    task("З-0218","Корректировка ПЛ и табеля · Северный","active","day",{operation:"mixed-fix",source:"Служебная записка",facts:{subject:"waybill",unit:"Северный"},docs:[{id:"Д-0108",edition:1,role:"basis"}]}),
     task("З-0217", "Уточнить расхождение в путевых листах", "waiting", "day",
       {source: "Запрос с участка", facts:{subject:"waybill",object:"000284",unit:"Северный"}, operation:"waybill-fix", reason: "Ждём служебную записку от участка Северный", check: "2026-12-12T10:30", priority: true}),
     task("З-0216", "Сверить заправки по реестру участка", "active", "day",
@@ -604,9 +646,37 @@ function resetData(dataset) {
   } else {
     delete people.stress;
   }
-  return dataset === "empty"
-    ? {tasks: [], documents: [], workwear: [], notifications: {}, nextTask: 5001, nextDoc: 7001}
-    : {tasks, documents, workwear, notifications, nextTask: 5001, nextDoc: 7001};
+  if (dataset === "empty") return {tasks: [],documents: [],workwear: [],notifications:{},nextTask:5001,nextDoc:7001};
+  const records=[], remap=new Map(), reserved=new Map();
+  for (const doc of documents) {
+    doc.facts.subject=subjectKeys(doc.facts.subject)[0] || (doc.category==="export" || doc.category==="act" ? "fuel" : "waybill");
+    if (doc.restricted) { delete doc.restricted; doc.title="Основание для корректировки табеля"; }
+    doc.category ||= "other";
+    const refs=[];
+    for (const [index,file] of doc.editions[0].files.entries()) {
+      const row={...doc,id:index ? doc.id+"-"+(index+1) : doc.id,title:index ? file.name.replace(/\.[^.]+$/,"") : doc.title,facts:{...doc.facts},timeline:doc.timeline.slice(),editions:[{number:1,files:[]}]};
+      const folder=archiveSegments(row).join("/");
+      const names=reserved.get(folder)||new Set();
+      const generated=exampleStoredFile(row,1,0,file,[]);
+      if (names.has(generated.storedName.toLocaleLowerCase("ru"))) {
+        const ext=generated.storedName.match(/\.[a-z0-9]{1,10}$/i)?.[0]||"";
+        generated.storedName=generated.storedName.slice(0,generated.storedName.length-ext.length)+" — "+row.id+ext;
+      }
+      names.add(generated.storedName.toLocaleLowerCase("ru"));reserved.set(folder,names);
+      row.editions[0].files=[generated];records.push(row);refs.push(row.id);
+    }
+    remap.set(doc.id,refs);
+  }
+  for(const entry of tasks) {
+    entry.priority=entry.priority===true ? "critical" : entry.priority || "normal";
+    entry.facts.subject=subjectKeys(entry.facts.subject)[0] || (entry.title.toLowerCase().includes("топлив") || entry.title.toLowerCase().includes("заправ") ? "fuel" : entry.title.toLowerCase().includes("табел") ? "time" : "waybill");
+    entry.description=entry.source+": "+entry.title;
+    entry.source=entry.source==="Поручение отделу" ? "Поручение" : entry.source;
+    entry.docs=entry.docs.flatMap(ref=>(remap.get(ref.id)||[ref.id]).map(id=>({...ref,id,edition:1,role:ref.role||(entry.state==="done"?"result":"basis")})));
+    if(entry.state==="done"){entry.completedAt=entry.timeline.at(-1).time;entry.completedBy=entry.owner;}
+    if(entry.state==="waiting"&&!entry.reason)entry.reason="Ожидаем сведения от участка";
+  }
+  return {tasks,documents:records,workwear,notifications,nextTask:5001,nextDoc:7001};
 }
 
 let data = resetData("standard");
@@ -618,37 +688,33 @@ const canEdit = () => persona !== "reader";
 const canManage = () => persona === "lead" || persona === "deputy";
 const canSeeManagement = () => canManage() || persona === "shiftLead";
 const canAssign = () => canManage() || persona === "shiftLead";
-const canArchive = () => persona === "lead";
-const access = (record, history = false) => Boolean(record
-  && (!record.restricted || ["lead","timesheet"].includes(persona))
-  && (!record.void || (history && canArchive())));
-const editableDocument = record => canEdit() && access(record) && !record.void;
-const openState = entry => !["done", "cancelled"].includes(entry.state);
+const canArchive = canEdit;
+const access = record => Boolean(record);
+const editableDocument = record => canEdit() && Boolean(record) && !record.void;
+const openState = entry => !entry.deleted && !["done","cancelled"].includes(entry.state);
+const priorityLabels = {normal:"Обычный",high:"Высокий",critical:"Критический"};
+const priorityRank = entry => ({normal:0,high:1,critical:2}[entry.priority] || 0);
+
 const overdue = entry => openState(entry) && entry.due && entry.due <= now;
 const checkDue = entry => entry.state === "waiting" && entry.check && entry.check <= now;
-const ready = entry => entry.state === "new" && entry.dept && entry.dept === people[persona].dept;
-const shiftRoles = new Set(["day","night","shiftLead"]);
-const canTake = entry => canEdit() && (ready(entry)
-  || (openState(entry) && entry.owner !== persona && shiftRoles.has(entry.owner) && shiftRoles.has(persona)));
+const ready = entry => openState(entry) && entry.state === "new" && !entry.owner;
+const canTake = entry => canEdit() && openState(entry) && (entry.owner !== persona || entry.state === "new");
 const owns = entry => canEdit() && entry.owner === persona;
 const coordinates = entry => canManage() || (persona === "shiftLead" && entry.dept === "analysis");
-const managementDeadline = entry => ["lead","deputy"].includes(entry.dueBy || (entry.due && entry.assignedBy));
-const mixedReady = entry => entry.operation !== "mixed-fix" || (entry.dept === "timesheet" && entry.timeline.some(event => event.plCorrected));
-const memoTask = id => findDocument(id)?.category === "memo" ? data.tasks.find(row => row.docs.some(ref => ref.id === id && (ref.role || "basis") === "basis")) : null;
-function taskPermission(key, entry) {
+function taskPermission(key,entry) {
   if (!entry || !canEdit()) return false;
+  const responsible = owns(entry) || canManage();
+  if (entry.deleted) return key === "restore-task" && responsible;
   if (key === "take") return canTake(entry);
-  if (key === "reopen") return entry.state === "done" && (canManage() || owns(entry));
-  if (key === "follow") return entry.state === "done" || owns(entry);
+  if (["comment","link","unlink"].includes(key)) return true;
+  if (key === "delete-task") return responsible;
+  if (key === "reopen") return ["done","cancelled"].includes(entry.state) && (responsible || persona === "shiftLead");
   if (!openState(entry)) return false;
-  if (key === "transfer") return entry.state !== "new" && (owns(entry) || coordinates(entry));
-  if (key === "priority") return owns(entry) || coordinates(entry);
-  if (key === "due") return canManage() || (owns(entry) && !managementDeadline(entry));
-  if (key === "cancel") return canManage() || owns(entry);
-  if (!owns(entry) || entry.state === "new") return false;
-  if (key === "finish") return mixedReady(entry) && ["active","waiting"].includes(entry.state);
-  if (key === "answer") return entry.state === "waiting";
-  return true;
+  if (["edit-task","priority","due","cancel","transfer"].includes(key)) return responsible;
+  if (key === "wait") return responsible && Boolean(entry.owner);
+  if (key === "answer") return responsible && entry.state === "waiting";
+  if (key === "finish") return responsible && Boolean(entry.owner);
+  return false;
 }
 const own = entry => openState(entry) && entry.owner === persona;
 const roleName = owner => people[owner]?.name || "";
@@ -658,12 +724,12 @@ const route = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1
 const path = values => "#" + new URLSearchParams(Object.entries(values).filter(([, value]) => value !== ""));
 const to = values => { location.hash = path(values); };
 const scopes = {
-  flow: "Общий поток", mine: "Моя работа", person: "Поручения сотруднику", department: "Поручения отделу",
-  waiting: "В ожидании", check: "Требует внимания", overdue: "Просрочено", priority: "В приоритете", age:"По возрасту"
+  flow:"Все задачи",mine:"Моя работа",waiting:"В ожидании",check:"Истёкшее ожидание",overdue:"Просрочено",
+  priority:"Высокий и критический",critical:"Критические",unassigned:"Без ответственного",age:"По возрасту",trash:"Удалённые"
 };
 const currentNotices = () => data.notifications[persona] || [];
 function notify(recipient, text, id) {
-  if (!recipient) return;
+  if (!recipient || recipient === persona) return;
   data.notifications[recipient] ??= [];
   data.notifications[recipient].unshift(notification(text,id));
 }
@@ -707,22 +773,21 @@ const options = (values, selected = "") => Object.entries(values).map(([key, tex
 ).join("");
 
 function taskMatches(entry, params) {
-  const predicates = {
-    mine: own, person: row => row.source === "Поручение сотруднику",
-    department: row => row.state === "new", waiting: row => row.state === "waiting",
-    check: checkDue, overdue, priority: row => row.priority && openState(row), age:openState
-  };
-  const selectScope = Object.hasOwn(predicates, params.scope) ? predicates[params.scope] : undefined;
-  return (!selectScope || selectScope(entry))
-    && (!params.state || params.state === entry.state)
-    && (!params.dept || params.dept === entry.dept)
-    && (!params.person || params.person === entry.owner)
-    && (!params.due || (params.due === "yes" ? entry.due : !entry.due))
-    && (!params.priority || entry.priority)
-    && (!params.control || checkDue(entry))
-    && (!params.operation || entry.operation === params.operation)
-    && (!params.subject || subjectKeys(entry.facts.subject).includes(params.subject))
-    && contains(params.q, entry.title, entry.id, entry.source, entry.context, contextText(entry.facts), operations[entry.operation]?.activity, roleName(entry.owner), departments[entry.dept]);
+  if ((params.scope==="trash") !== Boolean(entry.deleted)) return false;
+  const predicates={mine:own,waiting:row=>row.state==="waiting",check:checkDue,overdue,
+    priority:row=>priorityRank(row)>0&&openState(row),critical:row=>row.priority==="critical"&&openState(row),
+    unassigned:row=>!row.owner&&openState(row),age:openState};
+  const test=predicates[params.scope];
+  const eventTime=params.event==="completed" ? entry.completedAt : entry.timeline[0].time;
+  return (!test||test(entry)) && (!params.state||params.state===entry.state)
+    && (!params.dept||params.dept===entry.dept) && (!params.person||params.person===entry.owner)
+    && (!params.due||(params.due==="yes"?entry.due:!entry.due))
+    && (!params.priority||entry.priority===params.priority) && (!params.control||checkDue(entry))
+    && (!params.subject||entry.facts.subject===params.subject)
+    && (!params.org||String(entry.facts.organization||"").split(",").includes(params.org))
+    && (!params.from||(eventTime&&eventTime.slice(0,10)>=params.from))
+    && (!params.to||(eventTime&&eventTime.slice(0,10)<=params.to))
+    && contains(params.q,entry.title,entry.description,entry.id,entry.source,contextText(entry.facts),roleName(entry.owner));
 }
 function deadline(entry) {
   const due = entry.due
@@ -738,46 +803,41 @@ function taskRows(entries) {
     <thead><tr><th scope="col" class="record-main">Работа</th><th scope="col">Ответственный</th>
     <th scope="col">Состояние</th><th scope="col">Следующее действие</th></tr></thead>
     <tbody>${entries.map(entry => `<tr><td>${recordLink("task", entry)}
-    <div class="text-body-secondary tiny mt-1">${entry.id} · ${escapeText(entry.source || departments[entry.dept])}${entry.priority ? " · Приоритет" : ""}</div></td>
-    <td class="small">${escapeText(roleName(entry.owner) || departments[entry.dept])}</td>
+    <div class="text-body-secondary tiny mt-1">${entry.id} · ${escapeText(entry.source || departments[entry.dept])}${priorityRank(entry) ? " · "+priorityLabels[entry.priority] : ""}</div></td>
+    <td class="small">${escapeText(roleName(entry.owner) || "Не назначен")}</td>
     <td>${badge(...status[entry.state])}</td><td class="small">${deadline(entry)}</td></tr>`).join("")}</tbody>
     </table><ul class="list-group list-group-flush record-list d-md-none">
       ${entries.map(entry => `<li class="list-group-item break-value">
         <div class="d-flex flex-wrap justify-content-between gap-1 align-items-start">
-          <span class="text-body-secondary tiny">${entry.id}${entry.priority ? " · Приоритет" : ""}</span>${badge(...status[entry.state])}
+          <span class="text-body-secondary tiny">${entry.id}${priorityRank(entry) ? " · "+priorityLabels[entry.priority] : ""}</span>${badge(...status[entry.state])}
         </div><div class="mt-1">${recordLink("task", entry)}</div>
-        <div class="text-body-secondary small mt-1">${escapeText(roleName(entry.owner) || departments[entry.dept])}</div>
+        <div class="text-body-secondary small mt-1">${escapeText(roleName(entry.owner) || "Не назначен")}</div>
         ${entry.due || (entry.state === "waiting" && entry.check) ? `<div class="small mt-1">${deadline(entry)}</div>` : ""}
       </li>`).join("")}</ul>`;
 }
 
-function summary(entries,personal,base = {}) {
-  const personalScope = {person:persona};
-  const cards = personal ? [
+function summary(entries, personal, base={}) {
+  const cards=personal ? [
     ["mine","Моя работа",own,{}],
-    ["check","Требует внимания",row => own(row) && checkDue(row),personalScope],
-    ["overdue","Мои просроченные",row => own(row) && overdue(row),personalScope],
-    ...(people[persona].dept ? [["department","К принятию моим отделом",ready,{dept:people[persona].dept}]] : [])
+    ["check","Истекло ожидание",row=>own(row)&&checkDue(row),{person:persona}],
+    ["overdue","Мои просроченные",row=>own(row)&&overdue(row),{person:persona}],
+    ["unassigned","Без ответственного",row=>openState(row)&&!row.owner,{}]
   ] : [
-    ["flow","Активная работа",openState,{active:"1"}],
-    ["check","Контроль наступил",checkDue,{}],
+    ["flow","Открытые задачи",openState,{active:"1"}],
+    ["check","Истекло ожидание",checkDue,{}],
     ["overdue","Просрочено",overdue,{}],
-    ["department","К принятию",row => row.state === "new",{}],
-    ["priority","Приоритетные",row => row.priority && openState(row),{}]
+    ["unassigned","Без ответственного",row=>openState(row)&&!row.owner,{}],
+    ["critical","Критические",row=>openState(row)&&row.priority==="critical",{}]
   ];
-  return `<div class="summary mb-4">${cards.map(([scope,label,test,filters]) => `<a class="panel"
-    href="${path({view:"tasks",scope,...base,...filters})}">
-      <span class="summary-label">${label}</span>
-      <strong class="${scope === "overdue" ? "text-danger-emphasis" : scope === "check" ? "control-clock" : ""}">${entries.filter(test).length}</strong>
-    </a>`).join("")}</div>`;
+  return `<div class="summary mb-4">${cards.map(([scope,label,test,filters])=>`<a class="panel" href="${path({view:"tasks",scope,...base,...filters})}"><span class="summary-label">${label}</span><strong class="${scope==="overdue"?"text-danger-emphasis":scope==="check"?"control-clock":""}">${entries.filter(row=>!row.deleted&&test(row)).length}</strong></a>`).join("")}</div>`;
 }
 const nearest = entry => [entry.due,entry.state === "waiting" ? entry.check : ""].filter(Boolean).sort()[0] || "9999";
 function compareWork(left,right) {
   return Number(Boolean(overdue(right) || checkDue(right))) - Number(Boolean(overdue(left) || checkDue(left)))
-    || Number(right.priority) - Number(left.priority) || nearest(left).localeCompare(nearest(right));
+    || priorityRank(right) - priorityRank(left) || nearest(left).localeCompare(nearest(right));
 }
 function controlPanel(tasks,base = {},personal = false) {
-  const entries = tasks.filter(row => row.state === "waiting").sort((a,b) => nearest(a).localeCompare(nearest(b))).slice(0,4);
+  const entries = tasks.filter(row => !row.deleted && row.state === "waiting").sort((a,b) => nearest(a).localeCompare(nearest(b))).slice(0,4);
   return `<aside class="panel h-auto">
     <div class="px-3 py-3 border-bottom"><h2 class="h6 mb-0">${personal ? "Мои ожидания" : "На контроле"}</h2></div>
     ${entries.length ? `<ul class="list-group list-group-flush record-list">${entries.map(entry =>
@@ -831,72 +891,61 @@ function searchBox(params, placeholder) {
     <input class="form-control" type="search" id="search-query" name="q" value="${escapeText(params.q)}" placeholder="${placeholder}"></div>`;
 }
 function taskRegistry(params) {
-  const entries = data.tasks.filter(entry => taskMatches(entry, params) && (!params.active || openState(entry)));
-  if (params.scope === "age") entries.sort((a,b) => a.timeline[0].time.localeCompare(b.timeline[0].time));
-  const page = pageNumber(params, entries.length);
-  const [scope, label] = Object.hasOwn(scopes, params.scope) ? [params.scope, scopes[params.scope]] : ["flow", scopes.flow];
-  const activeFilters = [["state", "Состояние"], ["dept", "Отдел"], ["person", "Ответственный"], ["due", "Наличие срока"],
-    ["priority", "Приоритет"], ["control", "Контроль"], ["active", "Активная работа"], ["operation","Операция"], ["subject","Предмет"]].filter(([key]) => params[key]);
-  $("#filter-fields").innerHTML = `<form id="extra-filters">
-    ${selectField("dept", "Отдел", {"": "Все", ...departments}, params.dept)}
-    ${selectField("person", "Ответственный", {"": "Все", ...Object.fromEntries(Object.entries(people).filter(([id]) => id !== "reader").map(([id, person]) => [id, person.name]))}, params.person)}
-    ${selectField("due", "Конечный срок", {"": "Любой", yes: "Со сроком", no: "Без срока"}, params.due)}
-    ${selectField("priority", "Приоритет", {"": "Любой", yes: "В приоритете"}, params.priority)}
-    ${selectField("control", "Контроль", {"": "Любой", yes: "Наступил"}, params.control)}
-    ${selectField("subject","Предмет",{"":"Все",...subjects},params.subject)}
-    ${selectField("operation","Операция",{"":"Все",...Object.fromEntries(Object.entries(operations).map(([id,item]) => [id,item.label]))},params.operation)}
+  const entries=data.tasks.filter(entry=>taskMatches(entry,params)&&(!params.active||openState(entry)));
+  entries.sort(params.scope==="age"?(a,b)=>a.timeline[0].time.localeCompare(b.timeline[0].time):compareWork);
+  const page=pageNumber(params,entries.length), scope=Object.hasOwn(scopes,params.scope)?params.scope:"flow";
+  const activeFilters=[["state","Состояние"],["dept","Отдел"],["person","Ответственный"],["due","Наличие срока"],["priority","Приоритет"],["control","Контроль"],["active","Открытые задачи"],["subject","Направление"],["org","Организация"],["from","С даты"],["to","По дату"]].filter(([key])=>params[key]);
+  $("#filter-fields").innerHTML=`<form id="extra-filters">
+    ${selectField("dept","Отдел",{"":"Все",...departments},params.dept)}
+    ${selectField("person","Ответственный",{"":"Все",...Object.fromEntries(Object.entries(people).filter(([id])=>id!=="reader").map(([id,person])=>[id,person.name]))},params.person)}
+    ${selectField("due","Срок исполнения",{"":"Любой",yes:"Со сроком",no:"Без срока"},params.due)}
+    ${selectField("priority","Приоритет",{"":"Любой",...priorityLabels},params.priority)}
+    ${selectField("control","Срок ожидания",{"":"Любой",yes:"Истёк"},params.control)}
+    ${selectField("subject","Направление",{"":"Все",...subjects},params.subject)}
+    ${selectField("org","Организация",{"":"Все",...Object.fromEntries(Object.entries(organizations).slice(1))},params.org)}
     <button class="btn btn-primary" type="submit">Применить фильтры</button></form>`;
-  return heading("Задачи", label, canEdit() ? primary("Зарегистрировать", "register", "", "plus") : "")
-    + `<div class="panel">
-      <form class="controls p-3 border-bottom" id="task-search">
-        ${searchBox(params, "Поиск по задаче, контексту или номеру")}
-        <label class="visually-hidden" for="scope">Выборка</label>
-        <select class="form-select w-auto" id="scope" name="scope">${options(scopes, scope)}</select>
-        <label class="visually-hidden" for="state">Состояние</label>
-        <select class="form-select w-auto" id="state" name="state">${options({"": "Все состояния", ...Object.fromEntries(Object.entries(status).map(([key, value]) => [key, value[0]]))}, params.state)}</select>
-        <button class="btn btn-outline-secondary" type="submit">Найти</button>
-        <button class="btn btn-outline-secondary" type="button" data-bs-toggle="offcanvas" data-bs-target="#filters"
-                aria-controls="filters">${icon("sliders-horizontal")} Фильтры</button>
-      </form>
-      ${activeFilters.length || params.q ? `<div class="d-flex flex-wrap align-items-center gap-2 px-3 py-2 border-bottom">
-        ${activeFilters.map(([key, title]) => `<a class="btn btn-sm btn-outline-secondary" href="${path({...params, [key]: "", page: ""})}" aria-label="Сбросить фильтр «${title}»">${title} ×</a>`).join("")}
-        <a class="small" href="#view=tasks">Сбросить всё</a></div>` : ""}
-      ${taskRows(listPage(entries, page))}
-      ${paginator(params, page, entries.length, "Страницы задач")}
-    </div><div class="mt-3"><a class="small" href="#view=regular">Регулярные задачи ${icon("arrow-right")}</a></div>`;
+  return heading("Задачи",scopes[scope],canEdit()?primary("Зарегистрировать","register","","plus"):"")
+    + `<div class="panel"><form class="controls p-3 border-bottom" id="task-search">
+      ${searchBox(params,"Поиск по задаче, основанию или номеру")}
+      <label class="visually-hidden" for="scope">Выборка</label><select class="form-select w-auto" id="scope" name="scope">${options(scopes,scope)}</select>
+      <label class="visually-hidden" for="state">Состояние</label><select class="form-select w-auto" id="state" name="state">${options({"":"Все состояния",...Object.fromEntries(Object.entries(status).map(([key,value])=>[key,value[0]]))},params.state)}</select>
+      <button class="btn btn-outline-secondary" type="submit">Найти</button>
+      <button class="btn btn-outline-secondary" type="button" data-bs-toggle="offcanvas" data-bs-target="#filters" aria-controls="filters">${icon("sliders-horizontal")} Фильтры</button>
+      </form>${activeFilters.length||params.q?`<div class="d-flex flex-wrap align-items-center gap-2 px-3 py-2 border-bottom">
+      ${activeFilters.map(([key,title])=>`<a class="btn btn-sm btn-outline-secondary" href="${path({...params,[key]:"",page:""})}">${title} ×</a>`).join("")}<a class="small" href="#view=tasks">Сбросить всё</a></div>`:""}
+      ${taskRows(listPage(entries,page))}${paginator(params,page,entries.length,"Страницы задач")}</div>`;
 }
 function documentsRegistry(params) {
-  const entries = data.documents.filter(entry => access(entry,params.archived === "yes")
-    && (params.archived === "yes" ? entry.void : !entry.void)
-    && (!params.direction || entry.direction === params.direction)
-    && (!params.category || entry.category === params.category)
-    && contains(params.q, entry.title, entry.id, entry.context, contextText(entry.facts), entry.number, entry.date));
-  const page = pageNumber(params, entries.length);
-  const cards = listPage(entries, page);
-  return heading("Документы", "Реестр комплектов и редакций", canEdit() ? primary("Зарегистрировать документ", "register-doc", "", "plus") : "")
-    + `<div class="panel"><form class="controls p-3 border-bottom" id="document-search">
-      ${searchBox(params, "Название, номер, дата или контекст")}
-      <label class="visually-hidden" for="direction">Направление</label>
-      <select class="form-select w-auto" id="direction" name="direction">${options({"": "Все направления", ...directions}, params.direction)}</select>
-      <label class="visually-hidden" for="category">Вид документа</label>
-      <select class="form-select w-auto" id="category" name="category">${options({"":"Все виды",...documentTypes},params.category)}</select>
-      ${canArchive() ? `<label class="visually-hidden" for="archived">Актуальность реестра</label>
-      <select class="form-select w-auto" id="archived" name="archived">${options({"": "Действующие", yes: "Аннулированные"}, params.archived)}</select>` : ""}
-      <button class="btn btn-outline-secondary" type="submit">Найти</button>
-      ${params.q || params.direction || params.category || params.archived ? '<a class="btn btn-link" href="#view=documents">Сбросить</a>' : ""}
-    </form>
-    ${cards.length ? `<table class="table table-hover reference-table d-none d-md-table"><caption class="visually-hidden">Документы</caption>
-      <thead><tr><th scope="col" class="record-main">Комплект</th><th scope="col">Направление</th>
-      <th scope="col">Дата документа</th><th scope="col">Редакция / файлы</th></tr></thead>
-      <tbody>${cards.map(entry => `<tr><td>${recordLink("document", entry)}
-        <div class="text-body-secondary small">${entry.id}${entry.number ? " · " + escapeText(entry.number) : ""}${entry.context ? " · " + escapeText(entry.context) : ""}</div>
-        </td><td class="small">${directions[entry.direction]}</td><td class="small">${dated(entry.date)}</td>
-        <td class="small">${latest(entry).number} / ${latest(entry).files.length}</td></tr>`).join("")}</tbody></table>
-      <ul class="list-group list-group-flush record-list d-md-none">
-        ${cards.map(entry => `<li class="list-group-item break-value">${recordLink("document", entry)}
-          <div class="text-body-secondary small">${entry.id} · ${directions[entry.direction]} · ${dated(entry.date)} · файлов ${latest(entry).files.length}</div></li>`).join("")}
-      </ul>` : empty("Комплекты по этой выборке отсутствуют.")}
-    ${paginator(params, page, entries.length, "Страницы документов")}</div>`;
+  const archive=data.documents.filter(entry=>!entry.void);
+  const folder=String(params.folder||"").split("/").filter(Boolean);
+  const matchesFolder=entry=>folder.every((part,index)=>archiveSegments(entry)[index]===part);
+  const entries=data.documents.filter(entry=>(params.archived==="yes"?entry.void:!entry.void)
+    && (!params.subject||entry.facts.subject===params.subject)
+    && (!params.org||String(entry.facts.organization||"").split(",").includes(params.org))
+    && (!params.category||entry.category===params.category)
+    && (!params.period||[archivePeriod(entry).label,entry.date].some(value=>String(value||"").includes(params.period)))
+    && (!params.linked||data.tasks.some(task=>task.id===params.linked&&task.docs.some(ref=>ref.id===entry.id)))
+    && matchesFolder(entry)
+    && contains(params.q,entry.title,entry.id,contextText(entry.facts),entry.number,entry.date,archiveName(entry),entry.editions[0].files[0]?.name));
+  const page=pageNumber(params,entries.length), rows=listPage(entries,page);
+  const folders=params.archived==="yes"?[]:[...new Set(archive.filter(matchesFolder).map(entry=>archiveSegments(entry)[folder.length]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ru"));
+  const breadcrumbs=`<nav aria-label="Каталог архива" class="px-3 pt-3"><ol class="breadcrumb mb-2"><li class="breadcrumb-item"><a href="#view=documents">Архив</a></li>${folder.map((part,index)=>`<li class="breadcrumb-item"><a href="${path({view:"documents",folder:folder.slice(0,index+1).join("/")})}">${escapeText(part)}</a></li>`).join("")}</ol></nav>`;
+  return heading("Документы","Единый архив департамента",canEdit()?primary("Добавить документ","register-doc","","plus"):"")
+    + `<div class="panel">${breadcrumbs}<form class="controls p-3 border-bottom" id="document-search">
+      ${searchBox(params,"Название, исходное имя, номер или контекст")}
+      <label class="visually-hidden" for="subject">Направление</label><select class="form-select w-auto" id="subject" name="subject">${options({"":"Все направления",...subjects},params.subject)}</select>
+      <label class="visually-hidden" for="org">Организация</label><select class="form-select w-auto" id="org" name="org">${options({"":"Все организации",...Object.fromEntries(Object.entries(organizations).slice(1))},params.org)}</select>
+      <label class="visually-hidden" for="category">Вид документа</label><select class="form-select w-auto" id="category" name="category">${options({"":"Все виды",...documentTypes},params.category)}</select>
+      <label class="visually-hidden" for="period">Период</label><input class="form-control w-auto" id="period" name="period" type="month" value="${escapeText(params.period||"")}">
+      <label class="visually-hidden" for="archived">Раздел архива</label><select class="form-select w-auto" id="archived" name="archived">${options({"":"Рабочий архив",yes:"Корзина"},params.archived)}</select>
+      <input type="hidden" name="folder" value="${escapeText(params.archived==="yes"?"":params.folder||"")}">
+      <button class="btn btn-outline-secondary" type="submit">Найти</button><a class="btn btn-link" href="#view=documents">Сбросить</a></form>
+      ${folders.length?`<div class="px-3 py-2 border-bottom d-flex flex-wrap gap-2">${folders.map(part=>`<a class="btn btn-sm btn-outline-secondary" href="${path({view:"documents",folder:[...folder,part].join("/")})}">${icon("folder-open")} ${escapeText(part)}</a>`).join("")}</div>`:""}
+      ${rows.length?`<table class="table table-hover reference-table d-none d-md-table"><caption class="visually-hidden">Документы</caption>
+        <thead><tr><th scope="col" class="record-main">Имя файла</th><th scope="col">Каталог</th><th scope="col">Период / дата</th><th scope="col">Состояние</th></tr></thead>
+        <tbody>${rows.map(entry=>`<tr><td><a class="record break-value" href="${path({view:"document",id:entry.id})}">${escapeText(archiveName(entry))}</a><div class="tiny text-body-secondary">${escapeText(entry.id+" · "+entry.editions[0].files[0].name)}</div></td><td class="small break-value">${escapeText(archiveSegments(entry).join(" / "))}</td><td class="small">${escapeText(archivePeriod(entry).label)}</td><td>${badge(...documentStatus(entry))}</td></tr>`).join("")}</tbody></table>
+        <ul class="list-group list-group-flush record-list d-md-none">${rows.map(entry=>`<li class="list-group-item break-value">${badge(...documentStatus(entry))}<div class="mt-1">${recordLink("document",{...entry,title:archiveName(entry)})}</div><div class="small text-body-secondary">${escapeText(archiveSegments(entry).join(" / "))}</div></li>`).join("")}</ul>`:empty("Документы по этой выборке отсутствуют.")}
+      ${paginator(params,page,entries.length,"Страницы документов")}</div>`;
 }
 function back(view, label) {
   const destination = detailReturns.get(detailKey(view,route().id)) || directoryReturn[view];
@@ -929,130 +978,85 @@ function timeline(events,params) {
     </nav>` : ""}`;
 }
 function taskDocuments(entry,role) {
-  const links = entry.docs.filter(ref => visibleLink(ref) && (ref.role || "basis") === role);
-  return links.length ? `<ul class="list-group list-group-flush">${links.map(ref => {
-    const record = findDocument(ref.id);
-    return `<li class="list-group-item px-0 break-value">${icon("file-text")}
-      <a href="${path({view:"document",id:record.id,edition:ref.edition})}">${escapeText(record.title)}</a>
-      <span class="small text-body-secondary"> · редакция ${ref.edition}</span></li>`;
-  }).join("")}</ul>` : "";
+  const links=entry.docs.filter(ref=>visibleLink(ref)&&(ref.role||"basis")===role);
+  return links.length?`<ul class="list-group list-group-flush">${links.map(ref=>{
+    const record=findDocument(ref.id);
+    return `<li class="list-group-item px-0 break-value">${icon("file-text")} <a href="${path({view:"document",id:record.id})}">${escapeText(record.title)}</a> ${record.void||record.replacementId?badge(...documentStatus(record)):""}</li>`;
+  }).join("")}</ul>`:"";
 }
 function taskDetail(params) {
-  const entry = findTask(params.id);
-  if (!entry) return unavailable();
-  const editable = owns(entry) && openState(entry);
-  const basis = taskDocuments(entry,"basis");
-  const results = taskDocuments(entry,"result");
-  let primaryAction = "";
-  if (canTake(entry)) primaryAction = primary(entry.state === "new" ? "Принять в работу" : "Продолжить работу","take",entry.id);
-  if (taskPermission("answer",entry)) primaryAction = primary("Зафиксировать ответ","answer",entry.id);
-  if (taskPermission("finish",entry) && entry.state !== "waiting") primaryAction = primary("Завершить","finish",entry.id);
-  if (taskPermission("reopen",entry)) primaryAction = primary("Открыть повторно","reopen",entry.id);
-  const actions = [
-    taskPermission("wait",entry) && action(entry.state === "waiting" ? "Повторить запрос / контроль" : "Поставить запрос на контроль","wait",entry.id),
-    entry.state === "waiting" && taskPermission("finish",entry) && action("Завершить","finish",entry.id),
-    taskPermission("transfer",entry) && action("Передать","transfer",entry.id),
-    taskPermission("due",entry) && action("Изменить срок","due",entry.id),
-    taskPermission("priority",entry) && action("Изменить приоритет","priority",entry.id),
-    taskPermission("comment",entry) && action("Комментарий","comment",entry.id),
-    taskPermission("cancel",entry) && action("Отменить задачу","cancel",entry.id,"btn-outline-danger"),
-    taskPermission("follow",entry) && action("Начать связанную работу","register-follow",entry.id)
+  const entry=findTask(params.id);
+  if(!entry)return unavailable();
+  let primaryAction="";
+  if(taskPermission("take",entry))primaryAction=primary(entry.owner&&entry.owner!==persona?"Принять на себя":"Принять в работу","take",entry.id);
+  if(taskPermission("answer",entry))primaryAction=primary("Продолжить работу","answer",entry.id);
+  if(taskPermission("finish",entry)&&entry.state!=="waiting")primaryAction=primary("Завершить","finish",entry.id);
+  if(taskPermission("reopen",entry))primaryAction=primary("Возобновить","reopen",entry.id);
+  if(taskPermission("restore-task",entry))primaryAction=primary("Восстановить","restore-task",entry.id);
+  const actions=[
+    taskPermission("edit-task",entry)&&action("Изменить содержание","edit-task",entry.id),
+    taskPermission("wait",entry)&&action(entry.state==="waiting"?"Продлить ожидание":"Перейти в ожидание","wait",entry.id),
+    entry.state==="waiting"&&taskPermission("finish",entry)&&action("Завершить","finish",entry.id),
+    taskPermission("transfer",entry)&&action("Передать сотруднику","transfer",entry.id),
+    taskPermission("due",entry)&&action("Изменить срок","due",entry.id),
+    taskPermission("priority",entry)&&action("Изменить приоритет","priority",entry.id),
+    taskPermission("comment",entry)&&action("Комментарий","comment",entry.id),
+    taskPermission("link",entry)&&action("Добавить документ","link",entry.id),
+    entry.docs.length&&taskPermission("unlink",entry)&&action("Исключить связь","unlink",entry.id),
+    taskPermission("cancel",entry)&&action("Отменить","cancel",entry.id,"btn-outline-danger"),
+    taskPermission("delete-task",entry)&&action("Удалить ошибочную задачу","delete-task",entry.id,"btn-outline-danger")
   ].filter(Boolean).join(" ");
-  const related = [findTask(entry.relatedFrom),...data.tasks.filter(row => row.relatedFrom === entry.id)].filter(Boolean);
-  return back("task","К задачам") + heading(entry.title,entry.id+" · "+entry.source,primaryAction)
-    + `<div class="row g-3">
-      <div class="col-lg-8">
-        ${entry.state === "waiting" ? panel("Ожидание ответа",
-          `<p class="break-value mb-2">${escapeText(entry.reason || "Ответ ожидается")}</p>
-          <p class="mb-0 control-clock">${icon("calendar-clock")} Следующий контроль ${timeText(entry.check)}</p>`) : ""}
-        ${entry.state !== "cancelled" && (entry.result || results)
-          ? panel("Последний результат",(entry.result ? `<p class="break-value mb-2">${escapeText(entry.result)}</p>` : "") + results) : ""}
-        ${panel("Основания",basis || '<p class="mb-0 text-body-secondary">Доступных оснований нет.</p>',
-          editable ? action("Добавить основание","link",entry.id) : "")}
-        ${related.length ? panel("Связанные работы",`<ul class="list-group list-group-flush">${related.map(row =>
-          `<li class="list-group-item px-0">${recordLink("task",row)}</li>`).join("")}</ul>`) : ""}
-        <div id="history-panel" tabindex="-1">${panel("Хронология",timeline(entry.timeline,params))}</div>
-      </div>
-      <div class="col-lg-4">
-        ${panel("Сведения о работе",facts([
-          ["Состояние",badge(...status[entry.state])],
-          ["Ответственный",escapeText(roleName(entry.owner) || "Не назначен")],
-          ["Текущий отдел",escapeText(departments[entry.dept] || "—")],
-          ["Зарегистрирована",timeText(entry.timeline[0].time)],
-          ...(entry.completedBy ? [["Последний исполнитель",escapeText(roleName(entry.completedBy))],["Фактическое завершение",entry.completedAt ? timeText(entry.completedAt) : "Не указано"]] : []),
-          ["Срок исполнения",entry.due ? timeText(entry.due) : "Без срока"],
-          ...(operations[entry.operation] ? [["Вид деятельности",operations[entry.operation].activity]] : []),
-          ...factPairs(entry.facts),
-          ...(entry.context ? [["Контекст",escapeText(entry.context)]] : []),
-          ...(entry.priority ? [["Приоритет","Повышенный"]] : [])
-        ]) + (actions ? `<div class="d-grid gap-2">${actions}</div>` : ""))}
-      </div>
-    </div>`;
-}
-
-
-function documentDetail(params) {
-  const record = data.documents.find(row => row.id === params.id);
-  if (!access(record,true)) return unavailable();
-  const revision = params.edition === undefined ? latest(record)
-    : record.editions.find(entry => String(entry.number) === params.edition);
-  if (!revision) return unavailable();
-  const active = revision === latest(record);
-  const related = data.tasks.filter(entry => entry.docs.some(ref => ref.id === record.id));
-  const editable = editableDocument(record);
-  return back("document", "К документам")
-    + heading(record.title, record.id + " · " + directions[record.direction],
-      editable ? primary("Дополнить комплект", "append", record.id, "plus") : "")
-    + `<div class="row g-3">
-      <div class="col-lg-8">
-        ${panel("Состав комплекта", `<nav class="nav nav-underline mb-3" aria-label="Редакции комплекта">
-          ${record.editions.toReversed().map(edition => `<a href="${path({view: "document", id: record.id, edition: edition.number})}"
-            class="nav-link${edition === revision ? " active" : ""}"${current(edition === revision)}>Редакция ${edition.number}</a>`).join("")}
-          </nav>
-          ${active ? "" : '<p class="alert alert-secondary">Исторический состав комплекта.</p>'}
-          <ul class="list-group list-group-flush">${revision.files.map((file, index) => `<li class="list-group-item px-0">
-            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between">
-              <div class="break-value">${icon("file-text")} <button type="button" class="btn btn-link p-0 text-start break-value"
-                data-command="file" data-id="${record.id}" data-edition="${revision.number}" data-file="${index}">${escapeText(file.name)}</button>
-                <div class="small text-body-secondary">${escapeText(file.size)}</div></div>
-              ${active && editable && revision.files.length > 1 ? `<button type="button" class="btn btn-sm btn-outline-secondary"
-                data-command="exclude" data-id="${record.id}" data-file="${index}" aria-label="${escapeText("Исключить из состава " + file.name)}">Исключить из состава</button>` : ""}
-            </div></li>`).join("")}</ul>`)}
-        ${panel("Связанные работы", related.length ? `<ul class="list-group list-group-flush">
-          ${related.map(entry => `<li class="list-group-item px-0">${recordLink("task", entry)}</li>`).join("")}</ul>`
-          : '<p class="mb-0 text-body-secondary">Связанных работ нет.</p>',
-          editable && !memoTask(record.id) ? action("Создать задачу", "register-linked", record.id, "btn-outline-secondary", "", revision.number) : "")}
-        <div id="history-panel" tabindex="-1">${panel("История изменений",timeline(record.timeline,params))}</div>
-      </div>
-      <div class="col-lg-4">${panel("Реквизиты", facts([
-        ["Вид документа",documentTypes[record.category] || "—"], ["Направление", directions[record.direction]], ["Номер", escapeText(record.number || "—")],
-        ["Дата документа", dated(record.date)], ["Зарегистрирован", timeText(record.timeline[0].time)], ...factPairs(record.facts),
-        ...(record.context ? [["Контекст",escapeText(record.context)]] : []),
-        ["Доступ", record.restricted ? "Ограниченный" : "Для департамента"],
-        ["Состояние", record.void ? "Аннулирован" : "Действующий"]
-      ]) + (editable ? `<div class="d-grid gap-2">
-        ${action("Исправить реквизиты", "edit-doc", record.id)}
-        ${action("Исправить файл", "revision", record.id)}
-        ${canArchive() ? action("Аннулировать", "annul", record.id, "btn-outline-danger") : ""}</div>` : ""))}</div>
-    </div>`;
-}
-function management() {
-  if (!canSeeManagement()) return unavailable();
-  const base = persona === "shiftLead" ? {dept:"analysis"} : {};
-  const scope = data.tasks.filter(entry => !base.dept || entry.dept === base.dept);
-  const entries = scope.filter(openState);
-  const byPerson = Object.entries(people).filter(([key]) => entries.some(entry => entry.owner === key));
-  return heading("Управление", (base.dept ? "Текущая работа аналитиков" : "Текущая работа департамента") + " · 12 декабря 2026 г.",
-    '<a class="btn btn-outline-secondary" href="' + path({view:"tasks",state:"done",...base}) + '">Завершённые работы</a>')
-    + summary(scope,false,base)
+  return back("task","К задачам")+heading(entry.title,entry.id+" · "+entry.source,primaryAction)
     + `<div class="row g-3"><div class="col-lg-8">
-      ${panel("Распределение ответственности", byPerson.length ? `<ul class="list-group list-group-flush">
-        ${byPerson.map(([key, person]) => `<li class="list-group-item px-0 d-flex justify-content-between gap-3">
-          <a class="break-value" href="${path({view:"tasks", person:key, active:"1", ...base})}">${escapeText(person.name)}</a>
-          <span>${entries.filter(entry => entry.owner === key).length}</span></li>`).join("")}</ul>` : empty("Активных назначений пока нет."))}
-      ${panel("Непринятые поручения и передачи", taskRows(entries.filter(entry => entry.state === "new").slice(0, 5)))}
-      ${panel("Дольше всего открыты",taskRows(entries.slice().sort((a,b) => a.timeline[0].time.localeCompare(b.timeline[0].time)).slice(0,5)), `<a class="small" href="${path({view:"tasks",scope:"age",...base})}">Все по возрасту</a>`)}</div>
-      <div class="col-lg-4">${controlPanel(scope,base)}</div></div>`;
+      ${entry.deleted?'<p class="alert alert-secondary">Задача удалена. История и документы сохранены.</p>':""}
+      ${entry.state==="waiting"?panel("Ожидание",`<p class="break-value mb-2">${escapeText(entry.reason)}</p><p class="mb-0 ${checkDue(entry)?"text-danger-emphasis":"control-clock"}">${icon("calendar-clock")} Срок ожидания ${timeText(entry.check)}</p>`):""}
+      ${panel("Содержание и основание",`<p class="break-value mb-3">${escapeText(entry.description)}</p>`+(taskDocuments(entry,"basis")||'<p class="small text-body-secondary mb-0">Документальных оснований нет.</p>'))}
+      ${panel("Материалы",taskDocuments(entry,"materials")||'<p class="text-body-secondary mb-0">Материалов пока нет.</p>')}
+      ${panel("Результат",(entry.result?`<p class="break-value mb-2">${escapeText(entry.result)}</p>`:"")+(taskDocuments(entry,"result")||(!entry.result?'<p class="text-body-secondary mb-0">Результат пока не зафиксирован.</p>':"")))}
+      <div id="history-panel" tabindex="-1">${panel("Хронология",timeline(entry.timeline,params))}</div></div>
+      <div class="col-lg-4">${panel("Сведения о работе",facts([
+        ["Состояние",badge(...status[entry.state])],["Ответственный",escapeText(roleName(entry.owner)||"Не назначен")],
+        ["Зарегистрирована",timeText(entry.timeline[0].time)],["Автор",escapeText(roleName(entry.timeline[0].actor))],
+        ["Срок исполнения",entry.due?timeText(entry.due):"Без срока"],["Приоритет",escapeText(priorityLabels[entry.priority])],
+        ...factPairs(entry.facts),...(entry.completedAt?[["Последнее завершение",timeText(entry.completedAt)],["Завершивший",escapeText(roleName(entry.completedBy))]]:[])
+      ])+(actions?`<div class="d-grid gap-2">${actions}</div>`:""))}</div></div>`;
+}
+function documentDetail(params) {
+  const record=findDocument(params.id);
+  if(!access(record))return unavailable();
+  const file=record.editions[0].files[0], replacement=findDocument(record.replacementId);
+  const related=data.tasks.filter(entry=>entry.docs.some(ref=>ref.id===record.id));
+  const editable=editableDocument(record);
+  const actions=record.void&&canEdit()?action("Восстановить","restore-doc",record.id):editable?[
+    action("Исправить классификацию","edit-doc",record.id),
+    !record.replacementId&&action("Заменить новым документом","revision",record.id),
+    action("Удалить документ","annul",record.id,"btn-outline-danger")
+  ].filter(Boolean).join(" "):"";
+  return back("document","К документам")+heading(record.title,record.id,editable?primary("Создать задачу","register-linked",record.id,"plus"):"")
+    + `<div class="row g-3"><div class="col-lg-8">
+      ${panel("Архивный оригинал",`<div class="mb-2">${badge(...documentStatus(record))}</div>
+        <p class="break-value mb-2">${icon("file-text")} <button type="button" class="btn btn-link p-0 text-start break-value" data-command="file" data-id="${record.id}" data-edition="1" data-file="0">${escapeText(archiveName(record))}</button></p>
+        <div class="small text-body-secondary break-value">Исходное имя: ${escapeText(file.name)}<br>${escapeText(file.size)}</div>
+        <div class="small mt-3 break-value">${icon("folder-open")} ${escapeText(archivePath(record))}</div>
+        ${replacement?`<p class="alert alert-secondary mt-3 mb-0">Заменён документом <a href="${path({view:"document",id:replacement.id})}">${escapeText(replacement.title)}</a>.</p>`:""}`)}
+      ${panel("Связанные задачи",related.length?`<ul class="list-group list-group-flush">${related.map(entry=>`<li class="list-group-item px-0">${recordLink("task",entry)} <span class="small text-body-secondary">${entry.docs.filter(ref=>ref.id===record.id).map(ref=>({basis:"Основание",materials:"Материалы",result:"Результат"}[ref.role||"basis"])).join(", ")}</span></li>`).join("")}</ul>`:'<p class="mb-0 text-body-secondary">Самостоятельный документ.</p>')}
+      <div id="history-panel" tabindex="-1">${panel("История изменений",timeline(record.timeline,params))}</div></div>
+      <div class="col-lg-4">${panel("Реквизиты",facts([["Вид документа",escapeText(documentTypes[record.category]||"—")],["Номер",escapeText(record.number||"—")],["Дата документа",dated(record.date)],["Зарегистрирован",timeText(record.timeline[0].time)],...factPairs(record.facts),["Доступ","Весь департамент"]])+(actions?`<div class="d-grid gap-2">${actions}</div>`:""))}</div></div>`;
+}
+function management(params={}) {
+  if(!canSeeManagement())return unavailable();
+  const scope=data.tasks.filter(entry=>!entry.deleted), entries=scope.filter(openState);
+  const from=params.from||"2026-12-06", to=params.to||today;
+  const inPeriod=value=>value&&value.slice(0,10)>=from&&value.slice(0,10)<=to;
+  const peopleRows=Object.entries(people).filter(([key])=>entries.some(entry=>entry.owner===key));
+  return heading("Управление","Состояние работы департамента · демонстрационные данные")
+    +summary(scope,false)
+    +`<div class="row g-3"><div class="col-lg-8">
+      ${panel("Состояние открытых задач",`<ul class="list-group list-group-flush">${["new","active","waiting"].map(key=>`<li class="list-group-item px-0 d-flex justify-content-between"><a href="${path({view:"tasks",state:key,active:"1"})}">${status[key][0]}</a><strong>${entries.filter(entry=>entry.state===key).length}</strong></li>`).join("")}</ul>`)}
+      ${panel("Распределение ответственности",peopleRows.length?`<ul class="list-group list-group-flush">${peopleRows.map(([key,person])=>`<li class="list-group-item px-0 d-flex justify-content-between gap-3"><a class="break-value" href="${path({view:"tasks",person:key,active:"1"})}">${escapeText(person.name)}</a><span>${entries.filter(entry=>entry.owner===key).length}</span></li>`).join("")}</ul>`:empty("Активных назначений пока нет."))}
+      ${panel("Распределение по направлениям",`<ul class="list-group list-group-flush">${Object.entries(subjects).map(([key,label])=>`<li class="list-group-item px-0 d-flex justify-content-between"><a href="${path({view:"tasks",subject:key,active:"1"})}">${label}</a><span>${entries.filter(entry=>entry.facts.subject===key).length}</span></li>`).join("")}</ul>`)}
+      </div><div class="col-lg-4">${panel("Динамика за период",`<form id="management-period" class="controls mb-3"><label class="small">С<input class="form-control" type="date" name="from" value="${escapeText(from)}" required></label><label class="small">По<input class="form-control" type="date" name="to" value="${escapeText(to)}" required></label><button class="btn btn-outline-secondary" type="submit">Применить</button></form><ul class="list-group list-group-flush"><li class="list-group-item px-0 d-flex justify-content-between"><a href="${path({view:"tasks",from,to,event:"registered"})}">Поступило</a><strong>${scope.filter(entry=>inPeriod(entry.timeline[0].time)).length}</strong></li><li class="list-group-item px-0 d-flex justify-content-between"><a href="${path({view:"tasks",state:"done",from,to,event:"completed"})}">Завершено</a><strong>${scope.filter(entry=>entry.state==="done"&&inPeriod(entry.completedAt)).length}</strong></li></ul>`)}
+      ${controlPanel(scope)}</div></div>`;
 }
 function workwear(params) {
   const entry = data.workwear.find(record => record.id === params.id);
@@ -1066,11 +1070,7 @@ function workwear(params) {
         <a href="${path({view:"request",id:record.id})}">${record.id} · ${record.organization}</a>
         <span class="text-body-secondary">${record.state}</span></li>`).join("")}</ul>` : empty("Заявок пока нет."));
 }
-function regular() {
-  const entries = data.tasks.filter(entry => entry.occurrence);
-  return back("task", "К задачам") + heading("Регулярные задачи", "Сводка по исправлениям · очередное выполнение 12 декабря")
-    + panel("Выпуски сводки", taskRows(entries), canManage() ? action("Пробный запуск (демо)", "schedule", "") : "");
-}
+
 const modalElement = $("#command");
 const modal = bootstrap.Modal.getOrCreateInstance(modalElement);
 const commandForm = $("#command-form");
@@ -1100,53 +1100,29 @@ function showFields(id, show) {
   box.hidden = !show;
   box.disabled = !show;
 }
-function contextFields(prefix, values = {}, work = false) {
-  const labels = Object.fromEntries(Object.entries(operations).map(([id,item]) => [id,item.label]));
-  const name = key => prefix + "-" + key;
-  return (work ? selectField("context-operation", "Операция", {"":"Выберите операцию", ...labels, other:"Другая работа"},
-      values.operation || "", "required")
-    + `<fieldset id="other-work" hidden disabled>${field("title", "Содержание работы", values.title,{required:true})}</fieldset>` : "")
-    + `<div class="row"><div class="col-sm-6">${field(name("object"), "Реквизит документа (если нужен)", values.object)}</div>
-      <div class="col-sm-6">${selectField(name("unit"), "Участок", units, values.unit)}</div></div>
-      <details class="mb-3">
-        <summary class="text-primary mb-2">Дополнительный контекст</summary>
-        <div class="row"><div class="col-sm-6">${selectField(name("organization"), "Организация", organizations, values.organization)}</div>
-          <div class="col-sm-6">${field(name("period"), "Период данных", values.period,{type:"month"})}</div></div>
-        <fieldset id="${name("subject-group")}">${selectField(name("subject"), "Предметы (если применимо)", subjects, subjectKeys(values.subject), "multiple")}</fieldset>
-        <div class="row"><div class="col-sm-6">${field(name("initiator"), "Инициатор обращения", values.initiator)}</div>
-        </div>
-      </details>`;
+function contextFields(prefix, values={}, work=false) {
+  const name=key=>prefix+"-"+key;
+  return (work?field("title","Наименование задачи",values.title||"",{required:true})+textArea("description","Содержание и основание",values.description||"",true):"")
+    +selectField(name("subject"),"Направление",{"":"Выберите направление",...subjects},subjectKeys(values.subject)[0]||"","required")
+    +selectField(name("organization"),"Организации",Object.fromEntries(Object.entries(organizations).slice(1)),String(values.organization||"").split(",").filter(Boolean),"multiple")
+    +`<div class="row"><div class="col-sm-6">${field(name("period"),"Начало периода",values.period,{type:"month"})}</div><div class="col-sm-6">${field(name("periodEnd"),"Конец периода (если несколько месяцев)",values.periodEnd,{type:"month"})}</div></div>
+      <details class="mb-3"><summary class="text-primary mb-2">Дополнительный контекст</summary><div class="row pt-2"><div class="col-sm-6">${field(name("object"),"Номер или объект",values.object)}</div><div class="col-sm-6">${selectField(name("unit"),"Участок",units,values.unit)}</div></div>${field(name("initiator"),"Инициатор",values.initiator)}</details>`;
 }
-function readFacts(form, prefix) {
-  const facts = Object.fromEntries(Object.keys(factsLabels).map(key => [key,formValue(form,prefix+"-"+key)]));
-  facts.subject = form.getAll(prefix+"-subject").filter(key => Object.hasOwn(subjects,key)).sort().join(",");
-  const op = operations[formValue(form,"context-operation")];
-  if (prefix === "context" && op) facts.subject = op.subject;
-  return facts;
+function readFacts(form,prefix) {
+  const values=Object.fromEntries(Object.keys(factsLabels).map(key=>[key,formValue(form,prefix+"-"+key)]));
+  values.organization=form.getAll(prefix+"-organization").filter(Boolean).join(",");
+  return values;
 }
-const shareable = facts => Object.fromEntries(Object.entries(facts || {}).filter(([key]) =>
-  ["subject","object","organization","unit","period"].includes(key)));
+const shareable = facts => Object.fromEntries(Object.entries(facts||{}).filter(([key])=>["subject","object","organization","unit","period","periodEnd"].includes(key)));
 function inheritedFacts(form) {
-  return command.entry && ["link","finish"].includes(command.key)
-    ? shareable(command.entry.facts) : shareable(readFacts(form,"context"));
+  return command.entry && ["link","finish"].includes(command.key) ? shareable(command.entry.facts) : shareable(readFacts(form,"context"));
 }
-function ensureConflictChoice(left, reference) {
-  const document = findDocument(reference?.id);
-  if (!document) return;
-  const differences = contextConflicts(left,document.facts);
-  const conflict = $("#basis-conflict");
-  if (conflict) conflict.innerHTML = differences.length ? `<div class="alert alert-warning mt-2 mb-0">
-    <strong>Контекст отличается</strong>
-    <ul class="mb-2 ps-3">${differences.map(key => `<li>${factsLabels[key]}: ${escapeText(factValue(key,left[key]))} / ${escapeText(factValue(key,document.facts[key]))}</li>`).join("")}</ul>
-    <div class="form-check">
-      <input class="form-check-input" type="checkbox" name="confirm-context" id="confirm-context">
-      <label class="form-check-label" for="confirm-context">Связать как отдельное основание. Контекст работы сохраняется.</label>
-    </div></div>` : "";
-}
+function ensureConflictChoice() {}
+
 function documentLookup() {
   const facts = inheritedFacts(new FormData(commandForm));
   return `<div class="border rounded p-3 mb-3">
-    <label for="document-query" class="form-label">Подобрать комплект</label>
+    <label for="document-query" class="form-label">Подобрать документ</label>
     <div class="input-group">
       <input id="document-query" class="form-control" type="search" placeholder="Номер, название, объект или дата" value="${escapeText(facts.object || "")}">
       <button class="btn btn-outline-secondary" type="button" id="find-document">Найти</button>
@@ -1155,7 +1131,7 @@ function documentLookup() {
       <div class="row pt-2"><div class="col-md-6">${selectField("lookup-org","Организация",{"":"Все", ...Object.fromEntries(Object.entries(organizations).slice(1))})}</div>
         <div class="col-md-6">${selectField("lookup-type","Вид документа",{"":"Все", ...documentTypes})}</div></div>
     </details>
-    <div id="chosen-document" class="small mt-2" role="status">Комплект не выбран.</div>
+    <div id="chosen-document" class="small mt-2" role="status">Документ не выбран.</div>
     <div id="document-options" class="list-group mt-2"></div><div id="basis-conflict"></div>
   </div>`;
 }
@@ -1165,13 +1141,13 @@ function searchDocuments(start = 0) {
   const category = $("#lookup-type").value;
   const facts = inheritedFacts(new FormData(commandForm));
   const matches = data.documents.filter(doc => access(doc) && !doc.void
-    && (!org || doc.facts.organization === org) && (!category || doc.category === category)
+    && (!org || String(doc.facts.organization||"").split(",").includes(org)) && (!category || doc.category === category)
     && contains(query, doc.title, doc.number, doc.id, doc.context, doc.date, contextText(doc.facts)))
     .sort((left,right) => Number(contextMatch(right,facts)) - Number(contextMatch(left,facts)));
   $("#document-options").innerHTML = matches.slice(start, start + 5).map(doc =>
     doc.editions.toReversed().map(edition => `<button type="button" class="list-group-item list-group-item-action text-start break-value"
       data-doc="${doc.id}" data-revision="${edition.number}" aria-pressed="${command.reference?.id === doc.id && command.reference.edition === edition.number}">
-      ${escapeText(doc.title)}<span class="d-block tiny text-body-secondary">${doc.id} · редакция ${edition.number}${doc.number ? " · " + escapeText(doc.number) : ""}</span></button>`).join("")
+      ${escapeText(doc.title)}<span class="d-block tiny text-body-secondary">${doc.id}${doc.number ? " · " + escapeText(doc.number) : ""}</span></button>`).join("")
   ).join("") + (matches.length ? `<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mt-2">
     <span class="small text-body-secondary">${start + 1}–${Math.min(start + 5, matches.length)} из ${matches.length}</span>
     <div class="d-flex flex-wrap gap-2">
@@ -1179,136 +1155,85 @@ function searchDocuments(start = 0) {
       ${matches.length > start + 5 ? `<button type="button" data-more="${start + 5}" class="btn btn-sm btn-outline-secondary">Следующие</button>` : ""}
     </div></div>` : '<div class="text-body-secondary small">Совпадений нет.</div>');
 }
-function documentFields(doc = {}, {standalone = false, editing = false, result = false} = {}) {
-  const nameControl = field("doc-title", "Содержание документа", doc.title || "", {required:true});
-  return selectField("doc-category", "Вид документа", {"":"Выберите вид", ...documentTypes}, doc.category || (editing ? "other" : ""), "required")
-    + (editing ? nameControl : `<fieldset id="other-document" hidden disabled>${nameControl}</fieldset>`)
-    + (standalone || editing ? contextFields("doc", doc.facts || {})
-      : `<p class="form-text" id="shared-document-context"></p>
-        <div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="separate-doc-context" name="separate-doc-context">
-        <label class="form-check-label" for="separate-doc-context">У документа свой контекст</label></div>
-        <fieldset id="separate-doc-fields" hidden disabled>${contextFields("doc")}</fieldset>`)
-    + `<details class="mb-3"${editing ? " open" : ""}><summary class="mb-2 text-primary">Реквизиты документа</summary>
-        ${selectField("direction-field","Направление",directions,doc.direction || (result ? "internal" : "in"))}
-        <div class="row"><div class="col-sm-6">${field("number","Номер документа",doc.number)}</div>
-        <div class="col-sm-6">${field("date","Дата документа",doc.date || "",{type:"date"})}</div></div>
-        ${canArchive() ? selectField("doc-access","Доступ",{department:"Для департамента",restricted:"Ограниченный"},doc.restricted ? "restricted" : "department") : ""}
-      </details>`
-    + (!editing ? field("files","Файлы комплекта","",{type:"file",required:true}) : "");
+function documentFields(doc={}, {standalone=false,editing=false,result=false}={}) {
+  return selectField("doc-category","Вид документа",{"":"Выберите вид",...documentTypes},doc.category||"","required")
+    +field("doc-title","Содержание документа",doc.title||"",{required:true})
+    +(standalone||editing?contextFields("doc",doc.facts||{}):
+      `<p class="form-text" id="shared-document-context"></p><div id="ambiguous-org" class="mb-2" hidden>${selectField("doc-org-choice","Организация документа (у задачи несколько организаций)",{"":"Общие",...Object.fromEntries(Object.entries(organizations).slice(1))},"")}</div>
+      <details class="mb-3"><summary class="text-primary mb-2">Другой предметный контекст</summary><div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="separate-doc-context" name="separate-doc-context"><label class="form-check-label" for="separate-doc-context">Документ относится к другому направлению или периоду</label></div><fieldset id="separate-doc-fields" hidden disabled>${contextFields("doc")}</fieldset></details>`)
+    +`<div class="row"><div class="col-sm-6">${field("number","Номер документа",doc.number)}</div><div class="col-sm-6">${field("date","Дата документа",doc.date||"",{type:"date"})}</div></div>`
+    +(!editing?field("files","Оригинальный файл","",{type:"file",required:true,multiple:false}):"")
+    +'<div class="border rounded p-3 mb-3"><div class="small text-body-secondary">Имя и путь формируются автоматически</div><output id="document-path-preview" class="d-block small break-value mt-2" aria-live="polite"></output></div>';
 }
 function attachmentFields(label, optional, result = false) {
   return `<fieldset class="mb-2 pt-2 border-top">
     ${selectField("basis-mode",label,{...(optional ? {none:"Без документа"} : {"":"Выберите действие"}),
-      existing:"Выбрать существующий",new:"Зарегистрировать новый комплект"},optional ? "none" : "", optional ? "" : "required")}
+      existing:"Выбрать существующий",new:"Зарегистрировать новый документ"},optional ? "none" : "", optional ? "" : "required")}
     <fieldset id="existing-basis" hidden disabled></fieldset>
     <fieldset id="new-basis" hidden disabled>${documentFields({}, {result})}</fieldset>
   </fieldset>`;
 }
 function refreshTitles() {
-  const form = new FormData(commandForm);
-  const workTitle = $("#work-title-preview");
-  if (workTitle) {
-    const op = operations[formValue(form,"context-operation")];
-    workTitle.textContent = displayName(op?.label || formValue(form,"title"),readFacts(form,"context"));
+  const form=new FormData(commandForm);
+  const workTitle=$("#work-title-preview");
+  if(workTitle)workTitle.textContent=formValue(form,"title");
+  const docContext=$("#shared-document-context"), inherited=inheritedFacts(form);
+  if(docContext)docContext.textContent="Контекст задачи: "+(contextText(inherited)||"пока не указан");
+  const ambiguity=$("#ambiguous-org");
+  if(ambiguity)ambiguity.hidden=String(inherited.organization||"").split(",").filter(Boolean).length<2||Boolean($("#separate-doc-context")?.checked);
+  const preview=$("#document-path-preview");
+  if(preview) {
+    const values=documentValues(form,command.key==="register-doc"||command.key==="edit-doc"||formValue(form,"mode")==="doc");
+    const file=form.getAll("files").find(item=>item.name)||command.entry?.editions?.[0]?.files[0];
+    if(values.title&&values.facts.subject&&(values.date||values.facts.period)) {
+      const row={...values,id:"Д-новый"};
+      preview.textContent=archivePath(row)+" / "+exampleStoredFile(row,1,0,file||{name:""},[]).storedName;
+    } else preview.textContent="Укажите недостающие реквизиты.";
   }
-  const docContext = $("#shared-document-context");
-  if (docContext) docContext.textContent = "Контекст работы: " + (contextText(inheritedFacts(form)) || "пока не указан");
 }
 function registrationFields(mode) {
-  command.proposedResult = "";
-  $("#mode-fields").innerHTML = mode === "doc" ? documentFields({}, {standalone:true}) : (
-    contextFields("context", command.defaults, true)
-    + '<output class="d-block fw-semibold mb-3 break-value" id="work-title-preview" aria-live="polite"></output>'
-    + inputDate("due-at","Конечный срок")
-    + (mode === "out" ? waitFields() : "")
-    + (mode === "done" ? textArea("result","Фактический результат") + field("completed-at","Фактическое время результата (если известно)","",{type:"datetime-local"}) : "")
-    + (mode === "department" ? selectField("department","Отдел",persona === "shiftLead" ? {analysis:departments.analysis} : departments) : "")
-    + (mode === "person" ? selectField("assignee","Исполнитель",{"":"Выберите сотрудника",...memberChoices()}, "", "required") : "")
-    + (command.docId
-      ? `<p class="small break-value">Основание: ${escapeText(findDocument(command.docId).title)} · редакция ${command.reference.edition}</p><div id="basis-conflict"></div>`
-      : attachmentFields(mode === "done" ? "Документ" : "Документальное основание",true))
-    + (mode === "done" && !command.docId ? '<fieldset id="registration-doc-role-fields" hidden disabled>'+selectField("registration-doc-role","Назначение документа",{basis:"Основание",result:"Результат"},"basis")+'</fieldset>' : "")
-  );
-  $("#command-save").textContent = mode === "doc" ? "Зарегистрировать документ"
-    : ["department","person"].includes(mode) ? "Зарегистрировать поручение"
-      : mode === "out" ? "Поставить на контроль" : mode === "done" ? "Зарегистрировать выполненную" : "Зарегистрировать и принять";
+  $("#mode-fields").innerHTML=mode==="doc"?documentFields({}, {standalone:true}):
+    contextFields("context",command.defaults,true)
+    +selectField("source","Источник основания",{email:"Общая почта",oral:"Устное поручение",chat:"Чат",other:"Иное основание",document:"Архивный документ"},command.docId?"document":"email")
+    +inputDate("due-at","Срок исполнения")
+    +(mode==="person"?selectField("assignee","Ответственный",{"":"Выберите сотрудника",...memberChoices()},"","required"):"")
+    +(command.docId?`<p class="small break-value">Основание: ${escapeText(findDocument(command.docId).title)}</p>`:attachmentFields("Документальное основание",true));
+  $("#command-save").textContent=mode==="doc"?"Сохранить документ":mode==="new"?"Зарегистрировать":mode==="person"?"Зарегистрировать и назначить":"Зарегистрировать и принять";
   refreshForm();
 }
 function memberChoices(skip = "", department = persona === "shiftLead" ? "analysis" : "") {
   return Object.fromEntries(Object.entries(people).filter(([id,person]) =>
     !["reader","stress",skip].includes(id) && (!department || person.dept === department)).map(([id,person]) => [id,person.name]));
 }
-function waitFields(entry = {}) {
-  const code = entry.reasonCode || (entry.reason ? "other" : "memo");
-  return selectField("reason-code","Причина ожидания",waitReasons,code,"required")
-    + textArea("reason","Уточнение (если необходимо)",entry.reasonCode ? entry.reasonNote : entry.reason)
-    + inputDate("check-at","Следующий контроль",entry.check,true);
+function waitFields(entry={}) {
+  return (entry.state==="waiting"?`<p class="small text-body-secondary break-value">Текущее ожидание: ${escapeText(entry.reason)} · ${timeText(entry.check)}</p>`:"")
+    +textArea("reason",entry.state==="waiting"?"Причина продления":"Причина ожидания","",true)
+    +inputDate("check-at","Срок ожидания / следующего контроля",entry.check,true);
 }
 function waitingValues(form) {
-  const reasonCode = formValue(form,"reason-code"), reasonNote = formValue(form,"reason");
-  return {reasonCode,reasonNote,reason:[waitReasons[reasonCode],reasonNote].filter(Boolean).join(" · "),check:formValue(form,"check-at")};
+  return {reason:formValue(form,"reason"),check:formValue(form,"check-at")};
 }
 function transferFields(entry) {
-  const mixed = entry.operation === "mixed-fix" && entry.dept === "analysis";
-  const limited = persona === "shiftLead" && !owns(entry);
-  const allowDepartment = entry.state === "active" && !limited;
-  const mode = mixed && allowDepartment ? "department" : "person";
-  return selectField("transfer-kind","Кому передать",{person:"Сотруднику",...(allowDepartment ? {department:"Отделу"} : {})},mode)
-    + '<fieldset id="transfer-person">'+selectField("assignee","Новый ответственный",{"":"Выберите сотрудника",...memberChoices(entry.owner,mixed || limited ? "analysis" : "")},"","required")+'</fieldset>'
-    + '<fieldset id="transfer-department" hidden disabled>'+selectField("transfer-dept","Отдел-получатель",mixed ? {timesheet:departments.timesheet} : {"":"Выберите отдел",...departments},mixed ? "timesheet" : "","required")
-    + (mixed ? '<p class="form-text">Передача в табельный учёт подтверждает, что исправления ПЛ выполнены. Для продолжения работы по ПЛ выберите сотрудника.</p>' : "")+'</fieldset>'
-    + textArea("note","Контекст передачи");
+  return selectField("assignee","Новый ответственный",{"":"Выберите сотрудника",...memberChoices(entry.owner,"")},"","required")
+    +textArea("reason","Причина передачи","",true);
 }
 function transferTarget(form,entry) {
-  const dept = formValue(form,"transfer-dept");
-  const owner = dept ? "" : formValue(form,"assignee");
-  return {owner,dept:dept || people[owner]?.dept || "",toDepartment:Boolean(dept),cross:entry.dept !== (dept || people[owner]?.dept || "")};
+  const owner=formValue(form,"assignee");
+  return {owner,dept:people[owner]?.dept||""};
 }
 function transferError(form,entry) {
-  const target = transferTarget(form,entry);
-  if (!target.owner && !target.toDepartment || target.toDepartment && !Object.hasOwn(departments,target.dept) || target.owner && !Object.hasOwn(memberChoices(entry.owner,""),target.owner)) return "Выберите получателя.";
-  if (target.toDepartment && entry.state !== "active") return "Сначала продолжите работу; действующее ожидание не должно теряться.";
-  if (persona === "shiftLead" && !owns(entry) && (target.dept !== "analysis" || target.toDepartment)) return "Передача вне зоны координации недоступна.";
-  if (entry.operation === "mixed-fix" && entry.dept === "analysis" && target.cross && (!target.toDepartment || target.dept !== "timesheet")) return "После исправления ПЛ передайте задачу отделу табельного учёта.";
-  if ((target.cross || (target.toDepartment && entry.operation === "mixed-fix")) && !formValue(form,"note")) return "Укажите содержательный комментарий межотдельской передачи.";
-  return "";
+  return Object.hasOwn(memberChoices(entry.owner,""),formValue(form,"assignee"))?"":"Выберите нового ответственного.";
 }
 function refreshForm() {
-  const operation = $("#context-operation")?.value;
-  showFields("other-work",operation === "other");
-  showFields("context-subject-group",!operations[operation]);
-  const reason = $("#form-reason");
-  if (reason && $("#reason-code")) reason.required = $("#reason-code").value === "other";
-  if (reason && !reason.required) reason.setCustomValidity("");
-  const answer = $("#answer-type");
-  if (answer && $("#form-note")) { const note = $("#form-note"); note.required = answer.value === "partial"; if (!note.required) note.setCustomValidity(""); }
-  const kind = $("#transfer-kind")?.value;
-  if (kind) { showFields("transfer-person",kind === "person"); showFields("transfer-department",kind === "department"); }
-  if (command?.key === "transfer") {
-    const note = $("#form-note");
-    if (note) { note.required = transferTarget(new FormData(commandForm),command.entry).cross; if (!note.required) note.setCustomValidity(""); }
-  }
-  if (command?.key?.startsWith("register") && $("#form-result")) {
-    const result = $("#form-result"), proposal = resultFor(operation);
-    if (result.value === command.proposedResult) result.value = proposal;
-    command.proposedResult = proposal;
-  }
-  const category = $("#doc-category")?.value;
-  showFields("other-document",category === "other");
-  const source = $("#basis-mode")?.value;
-  showFields("new-basis",source === "new");
-  showFields("registration-doc-role-fields",source === "new" || source === "existing");
-  showFields("existing-basis",source === "existing");
-  if (source === "existing" && !$("#document-query")) {
-    $("#existing-basis").innerHTML = documentLookup();
-    searchDocuments();
+  const source=$("#basis-mode")?.value;
+  showFields("new-basis",source==="new");
+  showFields("existing-basis",source==="existing");
+  if(source==="existing"&&!$("#document-query")){
+    $("#existing-basis").innerHTML=documentLookup();searchDocuments();
   }
   showFields("separate-doc-fields",Boolean($("#separate-doc-context")?.checked));
   refreshTitles();
 }
-
-
-
 function commandError(message, review = "") {
   const box = $("#command-error");
   box.hidden = !message;
@@ -1320,160 +1245,99 @@ function commandError(message, review = "") {
   if (message) box.scrollIntoView({block:"nearest"});
 }
 const taskCommands = {
-  take:["Принятие работы","Принять в работу"], transfer:["Передача ответственности","Передать"],
-  answer:["Ответ на запрос","Зафиксировать ответ"], wait:["Контроль исходящего запроса","Сохранить контроль"],
-  finish:["Завершение работы","Завершить"], reopen:["Повторное открытие","Открыть повторно"],
-  cancel:["Отмена задачи","Отменить задачу"], comment:["Рабочий комментарий","Добавить комментарий"],
-  due:["Конечный срок исполнения","Сохранить срок"], link:["Добавление основания","Сохранить основание"],
-  priority:["Приоритет работы","Сохранить приоритет"], schedule:["Выпуск регулярной работы","Запустить выпуск"]
+  take:["Принятие задачи","Принять в работу"], transfer:["Передача ответственности","Передать"],
+  answer:["Возобновление работы","Продолжить работу"], wait:["Ожидание","Сохранить"],
+  finish:["Завершение задачи","Завершить"],reopen:["Возобновление задачи","Возобновить"],
+  cancel:["Отмена задачи","Отменить"],comment:["Рабочий комментарий","Добавить комментарий"],
+  due:["Срок исполнения","Сохранить срок"],link:["Добавление документа","Сохранить связь"],unlink:["Исключение связи","Исключить связь"],
+  priority:["Приоритет","Сохранить приоритет"],"edit-task":["Изменение содержания","Сохранить"],
+  "delete-task":["Удаление ошибочной задачи","Удалить"],"restore-task":["Восстановление задачи","Восстановить"]
 };
 const documentCommands = {
-  append:["Дополнение комплекта","Сохранить дополнение"], revision:["Исправление файла","Сохранить редакцию"],
-  exclude:["Исключение файла из комплекта","Исключить из состава"],
-  "edit-doc":["Исправление реквизитов","Сохранить реквизиты"], annul:["Аннулирование документа","Аннулировать"],
+  revision:["Замена документа","Сохранить новый оригинал"],
+  "edit-doc":["Исправление классификации","Сохранить реквизиты"],
+  annul:["Удаление документа","Удалить"],"restore-doc":["Восстановление документа","Восстановить"],
   file:["Демонстрационный файл",""]
 };
 function openCommand(button) {
-  const {command:key, id, edition, file} = button.dataset;
-  if (!canEdit() && key !== "file") return;
-  const isDocument = Object.hasOwn(documentCommands,key);
-  const isRegistration = key.startsWith("register");
-  const document = findDocument(id);
-  const related = key === "register-follow" ? findTask(id) : undefined;
-  const entry = isDocument ? document : findTask(id);
-  if (key === "file" && !access(document,true)) return;
-  if (isDocument && key !== "file" && (!editableDocument(document) || (key === "annul" && !canArchive()))) return;
-  if (key === "register-linked" && (!editableDocument(document) || memoTask(document.id))) return;
-  if (key === "register-follow" && !taskPermission("follow",related)) return;
-  if (key === "schedule" && !canManage()) return;
-  if (Object.hasOwn(taskCommands,key) && key !== "schedule" && !taskPermission(key,entry)) return;
-  const [title, submit] = taskCommands[key] || documentCommands[key] || ["Регистрация","Зарегистрировать"];
-  const fromDoc = key === "register-linked";
-  const mode = key === "register-doc" ? "doc" : "task";
-  command = {
-    key, entry, rev:entry?.rev, state:entry?.state, owner:entry?.owner, related,
-    file:Number(file), reference:fromDoc ? {id,edition:Number(edition) || latest(document).number} : null,
-    docId:fromDoc ? id : "",
-    defaults:shareable(fromDoc && !document.restricted ? document.facts : related?.facts)
-  };
-  if (key === "edit-doc") command.originalDocument = {...entry,facts:{...entry.facts}};
-  opener = button;
-  focusAfterClose = false;
-  $("#command-label").textContent = title;
-  $("#command-save").hidden = !submit;
-  $("#command-save").disabled = false;
-  $("#command-save").textContent = submit;
-  $("#command-close").textContent = submit ? "Отмена" : "Закрыть";
-  commandError("");
-
-  if (isRegistration) {
-    const modes = {task:"Начать работу",done:"Зарегистрировать выполненную работу",doc:"Зарегистрировать документ",out:"Поставить запрос на контроль",
-      ...(canAssign() ? {person:"Поручение сотруднику",department:"Поручение отделу"} : {})};
-    if (command.docId || related) { delete modes.doc; delete modes.person; delete modes.department; }
-    $("#command-fields").innerHTML = selectField("mode","Действие",modes,mode)
-      + (related ? `<p class="small break-value">Связанная работа по ${related.id} · ${escapeText(related.title)}</p>` : "")
-      + '<div id="mode-fields"></div>';
+  const {command:key,id,edition,file}=button.dataset;
+  if(!canEdit()&&key!=="file")return;
+  const isDocument=Object.hasOwn(documentCommands,key),isRegistration=key.startsWith("register");
+  const doc=findDocument(id),entry=isDocument?doc:findTask(id),fromDoc=key==="register-linked";
+  if(key==="file"&&!access(doc))return;
+  if(isDocument&&key!=="file"&&(key==="restore-doc"?!(doc?.void&&canEdit()):!editableDocument(doc)))return;
+  if(key==="revision"&&doc.replacementId)return;
+  if(fromDoc&&!editableDocument(doc))return;
+  if(Object.hasOwn(taskCommands,key)&&!taskPermission(key,entry))return;
+  const [title,submit]=taskCommands[key]||documentCommands[key]||["Регистрация","Зарегистрировать"];
+  const mode=key==="register-doc"?"doc":"task";
+  command={key,entry,rev:entry?.rev,state:entry?.state,owner:entry?.owner,file:Number(file||0),reference:fromDoc?{id,edition:1}:null,
+    docId:fromDoc?id:"",defaults:fromDoc?{...shareable(doc.facts),description:"Основание: "+doc.title}:{}};
+  opener=button;focusAfterClose=false;
+  $("#command-label").textContent=title;
+  $("#command-save").hidden=!submit;$("#command-save").disabled=false;$("#command-save").textContent=submit;
+  $("#command-close").textContent=submit?"Отмена":"Закрыть";commandError("");
+  if(isRegistration){
+    const modes=key==="register-doc"?{doc:"Документ"}:{task:"Зарегистрировать и принять",new:"Новая задача",...(canManage()?{person:"Назначить сотруднику"}:{}),...(!fromDoc?{doc:"Документ"}:{})};
+    $("#command-fields").innerHTML=(key==="register-doc"?'<input type="hidden" name="mode" value="doc">':selectField("mode","Действие",modes,mode))+'<div id="mode-fields"></div>';
     registrationFields(mode);
-  } else {
-    $("#command-fields").innerHTML = actionFields(entry,key,edition);
+  }else{
+    $("#command-fields").innerHTML=actionFields(entry,key,edition);
     refreshForm();
   }
   modal.show(button);
 }
 function actionFields(entry,key,edition) {
-  const reason = () => textArea("reason","Причина","",true);
-  switch (key) {
-    case "take":
-      return `<p class="break-value">${escapeText(entry.title)}</p><p class="mb-0">Ответственный · ${escapeText(roleName(persona))}</p>`;
-    case "transfer":
-      return transferFields(entry);
-    case "answer":
-      return selectField("answer-type","Результат ответа",{partial:"Ответ частичный",full:"Можно продолжить исполнение"})
-        + textArea("note","Что получено (при необходимости)");
-    case "wait":
-      return waitFields(entry);
-    case "finish":
-      return textArea("result","Результат работы",resultFor(entry.operation)) + attachmentFields("Документ с результатом",true,true);
-    case "reopen":
-    case "cancel":
-    case "annul":
-      return reason();
-    case "comment":
-      return textArea("note","Комментарий","",true);
-    case "due":
-      return inputDate("due-at","Конечный срок",entry.due);
-    case "priority":
-      return selectField("priority-field","Приоритет",{normal:"Обычный",high:"Повышенный"},entry.priority ? "high" : "normal");
-    case "link":
-      return attachmentFields("Основание",false);
-    case "schedule":
-      return "<p>Выпуск сводки по исправлениям за 12 декабря 2026 г.</p>";
-    case "append":
-      return field("files","Дополнительные файлы","",{type:"file",required:true});
-    case "revision":
-      return selectField("replace-file","Какой файл исправлен",{"":"Выберите файл",...Object.fromEntries(
-        latest(entry).files.map((item,index) => ["file-"+index,(index+1)+". "+item.name])
-      )},"","required") + field("files","Исправленный файл","",{type:"file",required:true,multiple:false});
-    case "exclude":
-      return `<p class="break-value">${escapeText(latest(entry).files[command.file].name)}</p>` + reason();
-    case "edit-doc":
-      return documentFields(entry,{editing:true});
-    case "file": {
-      const version = linkedEdition(entry,{edition:Number(edition)});
-      const file = version.files[command.file];
-      return `<p class="break-value fw-semibold">${escapeText(file.name)}</p><p>${entry.id} · редакция ${version.number}</p>
-         ${file.storedName ? `<p class="break-value">Имя хранения (пример)<br>${escapeText(file.storedName)}</p>` : ""}
-         <p class="mb-0 text-body-secondary">Метаданные демонстрационного вложения.</p>`;
-    }
+  const reason=()=>textArea("reason","Причина","",true);
+  switch(key){
+    case "take":return `<p class="break-value">${escapeText(entry.title)}</p><p>Ответственный: ${escapeText(roleName(entry.owner)||"Не назначен")} → ${escapeText(roleName(persona))}</p>`+(entry.owner&&entry.owner!==persona?reason():"");
+    case "transfer":return transferFields(entry);
+    case "answer":return textArea("note","Что изменилось","",true);
+    case "wait":return waitFields(entry);
+    case "finish":return textArea("result","Результат работы")+attachmentFields("Документ с результатом",true,true);
+    case "reopen":case "cancel":case "annul":case "restore-doc":case "delete-task":case "restore-task":return reason();
+    case "comment":return textArea("note","Комментарий","",true);
+    case "due":return inputDate("due-at","Срок исполнения",entry.due)+reason();
+    case "priority":return selectField("priority-field","Приоритет",priorityLabels,entry.priority);
+    case "edit-task":return field("title","Наименование задачи",entry.title,{required:true})+textArea("description","Содержание и основание",entry.description,true);
+    case "link":return selectField("link-role","Назначение связи",{basis:"Основание",materials:"Материалы",result:"Результат"},"basis")+attachmentFields("Документ",false);
+    case "unlink":return selectField("unlink-ref","Документ и назначение",{"":"Выберите связь",...Object.fromEntries(entry.docs.map((ref,index)=>["ref-"+index,findDocument(ref.id)?.title+" · "+({basis:"Основание",materials:"Материалы",result:"Результат"}[ref.role||"basis"])]))},"","required")+reason();
+    case "revision":return `<p class="small text-body-secondary break-value">Исходный документ сохранится со статусом «Заменён».</p>`+field("files","Новый оригинал","",{type:"file",required:true,multiple:false})+reason();
+    case "edit-doc":return documentFields(entry,{editing:true});
+    case "file":return `<p class="break-value fw-semibold">${escapeText(archiveName(entry))}</p><p class="small break-value">${escapeText(archivePath(entry))}</p><p class="mb-0 text-body-secondary">Демонстрационный архив. В рабочей платформе PDF и изображения открываются штатным браузером, остальные форматы скачиваются. Реальные файлы не сохраняются.</p>`;
   }
+  return "";
 }
-
-function logEvent(entry, text, ref) {
-  entry.timeline.push({text,actor:persona,time:now,...(ref ? {document:ref.id} : {})});
-  entry.rev++;
+function logEvent(entry,text,ref) {
+  entry.timeline.push({text,actor:persona,time:now,...(ref?{document:ref.id}:{})});entry.rev++;
+  if(entry.state&&entry.owner&&entry.owner!==persona)notify(entry.owner,text.split("\n")[0],entry.id);
 }
-function documentValues(form, standalone = false) {
-  const facts = standalone || form.has("separate-doc-context") ? readFacts(form,"doc") : inheritedFacts(form);
-  const category = formValue(form,"doc-category");
-  const title = formValue(form,"doc-title") || displayName(documentTypes[category] || "Документ", facts, true);
-  return {title, category, facts, direction:formValue(form,"direction-field"), number:formValue(form,"number"),
-    date:formValue(form,"date"), restricted:canArchive() ? formValue(form,"doc-access") === "restricted" : (command.entry?.restricted || false)};
+function documentValues(form,standalone=false) {
+  const facts=standalone||form.has("separate-doc-context")?readFacts(form,"doc"):inheritedFacts(form);
+  if(!standalone&&!form.has("separate-doc-context")&&String(facts.organization||"").split(",").filter(Boolean).length>1)facts.organization=formValue(form,"doc-org-choice");
+  const category=formValue(form,"doc-category"),title=formValue(form,"doc-title");
+  return {title,category,facts,direction:"internal",number:formValue(form,"number"),date:formValue(form,"date")};
 }
-function saveDocument(form, files, standalone = false) {
-  const values = documentValues(form,standalone);
-  const entry = documentRecord("Д-" + data.nextDoc++,values.title,values.direction,[],values);
-  entry.editions[0].files = files.map((file,index) => exampleStoredFile(entry,1,index,file));
-  entry.timeline = [{text:"Комплект зарегистрирован",actor:persona,time:now}];
-  data.documents.unshift(entry);
-  return entry;
+function saveDocument(form,files,standalone=false) {
+  const values=documentValues(form,standalone);
+  const entry=documentRecord("Д-"+data.nextDoc++,values.title,values.direction,[],values);
+  entry.editions[0].files=[exampleStoredFile(entry,1,0,files[0],reserveNames(entry))];
+  entry.timeline=[{text:"Документ зарегистрирован",actor:persona,time:now}];
+  data.documents.unshift(entry);return entry;
 }
 function saveRegistration(form,files,reference) {
-  const mode = formValue(form,"mode") || "task";
-  if (mode === "doc") return {view:"document",id:saveDocument(form,files,true).id};
-  const facts = readFacts(form,"context");
-  const operation = formValue(form,"context-operation");
-  const owner = mode === "department" ? "" : mode === "person" ? formValue(form,"assignee") : persona;
-  const state = mode === "department" ? "new" : mode === "out" ? "waiting" : mode === "done" ? "done" : "active";
-  const title = displayName(operations[operation]?.label || formValue(form,"title"),facts);
-  const entry = task("З-" + data.nextTask++,title,state,owner, {
-    source:mode === "out" ? "Исходящий запрос" : mode === "department" ? "Поручение отделу"
-      : mode === "person" ? "Поручение сотруднику" : "Рабочее обращение",
-    facts, operation, relatedFrom:command.related?.id || "",
-    dept:mode === "department" ? formValue(form,"department") : people[owner].dept,
-    assignedBy:["department","person"].includes(mode) ? persona : "",
-    due:formValue(form,"due-at"), dueBy:formValue(form,"due-at") ? persona : "", ...(mode === "out" ? waitingValues(form) : {}),
-    ...(mode === "done" ? {result:formValue(form,"result"),completedBy:persona,completedAt:formValue(form,"completed-at")} : {}),
-    timeline:[{text:mode === "done" ? "Зарегистрирована выполненная работа"+(formValue(form,"result") ? "\n"+formValue(form,"result") : "") : owner === persona ? "Работа зарегистрирована и принята" : "Поручение зарегистрировано",actor:persona,time:now}]
+  const mode=formValue(form,"mode")||"task";
+  if(mode==="doc")return {view:"document",id:saveDocument(form,files,true).id};
+  const facts=readFacts(form,"context"),owner=mode==="new"?"":mode==="person"?formValue(form,"assignee"):persona;
+  const sources={email:"Общая почта",oral:"Устное поручение",chat:"Чат",other:"Иное основание",document:"Архивный документ"};
+  const entry=task("З-"+data.nextTask++,formValue(form,"title"),mode==="task"?"active":"new",owner,{
+    source:sources[formValue(form,"source")],description:formValue(form,"description"),facts,
+    dept:people[owner]?.dept||"",due:formValue(form,"due-at"),
+    timeline:[{text:owner===persona?"Задача зарегистрирована и принята":"Задача зарегистрирована",actor:persona,time:now}]
   });
-  if (reference) addReference(entry,reference,mode === "done" && formValue(form,"registration-doc-role") === "result" ? "result" : "basis");
+  if(reference)addReference(entry,reference,"basis");
   data.tasks.unshift(entry);
-  if (mode === "person") notify(owner,"Получено поручение",entry.id);
-  if (mode === "department") {
-    for (const [member,person] of Object.entries(people)) {
-      if (person.dept === entry.dept && member !== "stress") notify(member,"Отделу поручена работа",entry.id);
-    }
-  }
-  if (command.related) logEvent(command.related, "Связана самостоятельная работа " + entry.id);
+  if(owner&&owner!==persona)notify(owner,"Вам назначена задача",entry.id);
   return {view:"task",id:entry.id};
 }
 function addReference(entry, reference, role) {
@@ -1483,145 +1347,76 @@ function addReference(entry, reference, role) {
   return true;
 }
 function saveTask(form,reference) {
-  const {entry,key} = command;
-  const reason = formValue(form,"reason");
-  const note = formValue(form,"note");
-  let event;
-  switch (key) {
-    case "take": {
-      const previous = roleName(entry.owner);
-      entry.owner = persona;
-      entry.dept = people[persona].dept;
-      if (entry.state === "new") entry.state = "active";
-      event = previous ? `Передача: ${previous} → ${roleName(entry.owner)}` : "Задача принята в работу";
+  const {entry,key}=command, reason=formValue(form,"reason"),note=formValue(form,"note");
+  let event="";
+  switch(key){
+    case "take":{
+      const previous=entry.owner;
+      entry.owner=persona;entry.dept=people[persona].dept;
+      if(entry.state==="new")entry.state="active";
+      event=previous&&previous!==persona?"Ответственный: "+roleName(previous)+" → "+roleName(persona)+"\n"+reason:"Задача принята в работу";
+      if(previous&&previous!==persona)notify(previous,"Ваша задача принята другим сотрудником",entry.id);
       break;
     }
-    case "transfer": {
-      const previous = roleName(entry.owner) || departments[entry.dept];
-      const target = transferTarget(form,entry);
-      const plCorrected = entry.operation === "mixed-fix" && entry.dept === "analysis" && target.toDepartment && target.dept === "timesheet";
-      entry.owner = target.owner;
-      entry.dept = target.dept;
-      if (target.toDepartment) entry.state = "new";
-      event = `Передача: ${previous} → ${roleName(entry.owner) || departments[entry.dept]}${note ? "\n" + note : ""}`;
-      if (plCorrected) event = "Исправление ПЛ подтверждено\n"+event;
-      logEvent(entry,event);
-      if (plCorrected) entry.timeline.at(-1).plCorrected = true;
-      if (target.toDepartment) {
-        for (const [member,person] of Object.entries(people)) if (person.dept === target.dept && member !== "stress") notify(member,"Отделу передана работа",entry.id);
-      } else notify(entry.owner,"Вам передана работа",entry.id);
-      return {view:"task",id:entry.id};
+    case "transfer":{
+      const previous=entry.owner,target=transferTarget(form,entry);
+      entry.owner=target.owner;entry.dept=target.dept;
+      event="Ответственный: "+(roleName(previous)||"Не назначен")+" → "+roleName(entry.owner)+"\n"+reason;
+      if(previous&&previous!==entry.owner)notify(previous,"Изменён ответственный",entry.id);
+      break;
     }
-    case "answer":
-      if (formValue(form,"answer-type") === "full") {
-        Object.assign(entry,{state:"active",check:"",reason:"",reasonCode:"",reasonNote:""});
-        event = "Ответ получен. Исполнение продолжено" + (note ? "\n" + note : "");
-      } else {
-        event = "Получен частичный ответ. Контроль сохранён\n" + note;
-      }
-      break;
-    case "wait": {
-      const previous = entry.check;
-      Object.assign(entry,{state:"waiting",...waitingValues(form)});
-      event = (previous ? "Контроль перенесён: " + timeText(previous) + " → " : "Запрос на контроле до ")
-        + timeText(entry.check) + "\n" + entry.reason;
-      break;
+    case "answer":Object.assign(entry,{state:"active",check:"",reason:""});event="Работа продолжена\n"+note;break;
+    case "wait":{
+      const old=entry.check;Object.assign(entry,{state:"waiting",...waitingValues(form)});
+      event=(old?"Срок ожидания: "+timeText(old)+" → ":"Ожидание до ")+timeText(entry.check)+"\n"+entry.reason;break;
     }
     case "finish":
-      entry.state = "done";
-      entry.result = formValue(form,"result");
-      entry.completedBy = persona;
-      entry.completedAt = now;
-      if (reference && addReference(entry,reference,"result")) logEvent(entry,"Добавлен документ с результатом",reference);
-      if (entry.result) event = "Работа завершена\n"+entry.result;
-      else event = "Работа завершена";
-      notify(entry.assignedBy,"Поручение выполнено",entry.id);
-      break;
+      entry.state="done";entry.result=formValue(form,"result");entry.completedBy=persona;entry.completedAt=now;entry.check="";entry.reason="";
+      if(reference)addReference(entry,reference,"result");
+      event="Задача завершена"+(entry.result?"\n"+entry.result:"")+(reference?"\nРезультат: "+findDocument(reference.id).title:"");break;
     case "reopen":
-      Object.assign(entry,{state:"active",check:"",reason:""});
-      event = "Работа открыта повторно\n"+reason;
-      break;
-    case "cancel":
-      entry.state = "cancelled";
-      event = "Работа отменена\n"+reason;
-      break;
-    case "comment":
-      event = note;
-      break;
-    case "due": {
-      const previous = entry.due;
-      entry.due = formValue(form,"due-at");
-      entry.dueBy = entry.due ? persona : "";
-      event = "Конечный срок: " + timeText(previous) + " → " + timeText(entry.due);
-      break;
+      Object.assign(entry,{state:"active",check:"",reason:"",result:""});
+      if(!entry.owner){entry.owner=persona;entry.dept=people[persona].dept;}
+      event="Задача возобновлена\n"+reason;break;
+    case "cancel":entry.state="cancelled";event="Задача отменена\n"+reason;break;
+    case "comment":event=note;break;
+    case "due":{const old=entry.due;entry.due=formValue(form,"due-at");event="Срок исполнения: "+timeText(old)+" → "+timeText(entry.due)+"\n"+reason;break;}
+    case "priority":{const old=entry.priority;entry.priority=formValue(form,"priority-field");event="Приоритет: "+priorityLabels[old]+" → "+priorityLabels[entry.priority];break;}
+    case "edit-task":{
+      const old=entry.title,description=entry.description;entry.title=formValue(form,"title");entry.description=formValue(form,"description");
+      event="Содержание изменено\n"+old+" → "+entry.title+"\n"+description+" → "+entry.description;break;
     }
-    case "priority":
-      entry.priority = formValue(form,"priority-field") === "high";
-      event = "Приоритет: " + (entry.priority ? "повышенный" : "обычный");
-      break;
-    case "link":
-      if (addReference(entry,reference,"basis")) logEvent(entry,"Добавлено основание · редакция "+reference.edition,reference);
-      return {view:"task",id:entry.id};
+    case "link":if(addReference(entry,reference,formValue(form,"link-role")||"basis"))logEvent(entry,"Добавлен документ: "+findDocument(reference.id).title,reference);return {view:"task",id:entry.id};
+    case "unlink":{const index=Number(formValue(form,"unlink-ref").slice(4));const ref=entry.docs[index];if(ref){entry.docs.splice(index,1);event="Исключена связь: "+findDocument(ref.id)?.title+"\n"+reason;}break;}
+    case "delete-task":entry.deleted=true;event="Ошибочная задача удалена\n"+reason;break;
+    case "restore-task":entry.deleted=false;event="Задача восстановлена\n"+reason;break;
   }
-  logEvent(entry,event);
+  if(event)logEvent(entry,event);
   return {view:"task",id:entry.id};
 }
 function saveEdition(form,files) {
-  const {entry,key,file} = command;
-  let event;
-  if (key === "edit-doc") {
-    const updated = documentValues(form,true);
-    const original = command.originalDocument;
-    const labels = {title:"Название", category:"Вид", direction:"Направление", number:"Номер", date:"Дата документа", restricted:"Доступ"};
-    const describe = (field,value) => field === "direction" ? directions[value] : field === "category" ? documentTypes[value] || "—"
-      : field === "restricted" ? (value ? "ограниченный" : "для департамента") : value || "—";
-    const changes = [];
-    for (const [field,label] of Object.entries(labels)) {
-      if (updated[field] === (original[field] ?? "") || updated[field] === entry[field]) continue;
-      changes.push(label + ": " + describe(field,entry[field]) + " → " + describe(field,updated[field]));
-      entry[field] = updated[field];
-    }
-    for (const field of Object.keys(factsLabels)) {
-      const value = updated.facts[field];
-      if (value === (original.facts[field] || "") || value === entry.facts[field]) continue;
-      changes.push(factsLabels[field] + ": " + (factValue(field,entry.facts[field]) || "—") + " → " + (factValue(field,value) || "—"));
-      entry.facts[field] = value;
-    }
-    if (!changes.length) return {view:"document",id:entry.id};
-    event = changes.join("\n");
-  } else if (key === "annul") {
-    entry.void = true;
-    event = "Документ аннулирован\n"+formValue(form,"reason");
-  } else {
-    const previous = latest(entry);
-    const number = previous.number + 1;
-    let updated = previous.files.slice();
-    if (key === "revision") {
-      const slot = Number(formValue(form,"replace-file").slice(5));
-      const replacement = exampleStoredFile(entry,number,slot,files[0]);
-      event = "Исправлен файл: " + previous.files[slot].name + " → " + replacement.name;
-      updated[slot] = replacement;
-    } else if (key === "exclude") {
-      event = "Исключён из актуального состава: " + previous.files[file].name + "\n"+formValue(form,"reason");
-      updated.splice(file,1);
-    } else {
-      updated.push(...files.map((item,index) => exampleStoredFile(entry,number,updated.length+index,item)));
-      event = "Добавлены приложения";
-    }
-    entry.editions.push({number,files:updated});
+  const {entry,key}=command,reason=formValue(form,"reason");
+  if(key==="edit-doc"){
+    const values=documentValues(form,true);
+    const oldName=archivePath(entry)+" / "+archiveName(entry);
+    Object.assign(entry,values);
+    entry.editions[0].files[0]=exampleStoredFile(entry,1,0,entry.editions[0].files[0],reserveNames(entry));
+    logEvent(entry,"Классификация изменена\n"+oldName+"\n→ "+archivePath(entry)+" / "+archiveName(entry));
+  }else if(key==="annul"){
+    entry.void=true;logEvent(entry,"Документ удалён\n"+reason);
+  }else if(key==="restore-doc"){
+    entry.void=false;logEvent(entry,"Документ восстановлен\n"+reason);
+  }else if(key==="revision"){
+    const replacement=documentRecord("Д-"+data.nextDoc++,entry.title,entry.direction,[],{
+      facts:{...entry.facts},category:entry.category,date:entry.date,number:entry.number
+    });
+    replacement.editions[0].files=[exampleStoredFile(replacement,1,0,files[0],reserveNames(replacement))];
+    replacement.timeline=[{text:"Новый оригинал вместо "+entry.id+"\n"+reason,actor:persona,time:now}];
+    data.documents.unshift(replacement);entry.replacementId=replacement.id;
+    logEvent(entry,"Заменён документом "+replacement.id+"\n"+reason);
+    return {view:"document",id:replacement.id};
   }
-  logEvent(entry,event);
-  return entry.void ? {view:"documents",archived:"yes"} : {view:"document",id:entry.id};
-}
-
-
-function schedule() {
-  if (!data.tasks.some(entry => entry.occurrence === today)) {
-    const entry = task("З-" + data.nextTask++, "Подготовить сводку по исправлениям", "active", "day",
-      {source:"Регулярная работа", occurrence:today, timeline:[{text:"Создан плановый выпуск",actor:persona,time:now}]});
-    data.tasks.unshift(entry);
-  }
-  return {view:"regular"};
+  return {view:"document",id:entry.id};
 }
 function visibleFocus() {
   const heading = $("#page-title");
@@ -1638,162 +1433,84 @@ function finishCommand(destination) {
   $("#feedback").textContent = "Изменения сохранены.";
 }
 
-commandForm.addEventListener("submit", event => {
-  event.preventDefault();
-  $("#feedback").textContent = "";
-  commandError("");
-  const fields = [...commandForm.querySelectorAll("input,textarea,select")];
-  const invalid = fields.filter(field => {
-    if (field.required && ["text","textarea"].includes(field.type)) {
-      field.setCustomValidity(field.value.trim() ? "" : "Укажите значение");
+(function attachCommandHandlers() {
+  commandForm.addEventListener("submit",event=>{
+    event.preventDefault();$("#feedback").textContent="";commandError("");
+    const fields=[...commandForm.querySelectorAll("input,textarea,select")];
+    const invalid=fields.filter(field=>{
+      if(field.required&&["text","textarea"].includes(field.type))field.setCustomValidity(field.value.trim()?"":"Укажите значение");
+      const error=field.willValidate&&!field.validity.valid;field.classList.toggle("is-invalid",error);
+      if(error)field.setAttribute("aria-invalid","true");else field.removeAttribute("aria-invalid");return error;
+    });
+    if(invalid.length){invalid[0].focus();return;}
+    const form=new FormData(commandForm),{entry,key,rev}=command,mode=formValue(form,"mode")||"task",basis=formValue(form,"basis-mode");
+    let reference=basis==="existing"||command.docId?command.reference:null;
+    if(basis==="existing"&&!reference)return commandError("Выберите документ.");
+    if(reference&&(!findDocument(reference.id)||findDocument(reference.id).void))return commandError("Документ удалён или недоступен.");
+    if(key==="transfer"){const error=transferError(form,entry);if(error)return commandError(error);}
+    const validPeriod=f=>!(f.periodEnd&&(!f.period||f.periodEnd<f.period));
+    if(key.startsWith("register")&&mode!=="doc"){
+      if(mode==="person"&&!canManage())return commandError("Назначение недоступно.");
+      if(!validPeriod(readFacts(form,"context")))return commandError("Проверьте границы отчётного периода.");
+      if(formValue(form,"source")==="email"&&!reference&&basis!=="new")return commandError("Сохраните письмо-основание из общей почты.");
     }
-    const error = field.willValidate && !field.validity.valid;
-    field.classList.toggle("is-invalid",error);
-    if (error) field.setAttribute("aria-invalid","true");
-    else field.removeAttribute("aria-invalid");
-    return error;
+    if(key==="finish"&&!formValue(form,"result")&&!reference&&basis!=="new")return commandError("Укажите фактический результат или приложите документ.");
+    if(key==="wait"&&formValue(form,"check-at")<=now)return commandError("Срок ожидания должен быть позже текущего момента.");
+    const docWrite=mode==="doc"||basis==="new"||key==="edit-doc";
+    if(docWrite){
+      const values=documentValues(form,mode==="doc"||key==="edit-doc");
+      if(!values.facts.subject||!values.title||!values.category)return commandError("Укажите недостающие реквизиты документа.");
+      if(!values.date&&!values.facts.period)return commandError("Укажите дату документа или отчётный период.");
+      if(!validPeriod(values.facts))return commandError("Проверьте границы отчётного периода.");
+    }
+    const files=form.getAll("files").filter(file=>file.name).map(file=>({name:file.name,size:"Демонстрационный файл · "+file.size+" Б"}));
+    if((mode==="doc"||basis==="new"||key==="revision")&&files.length!==1)return commandError("Выберите один архивный оригинал.");
+    const failure=$("#failure");
+    if(failure.value==="io"&&files.length){failure.value="";return commandError("Сохранение не завершено. Запись и связи не созданы. Повторите сохранение.");}
+    if(failure.value==="stale"&&entry&&!key.startsWith("register")){
+      failure.value="";
+      if(key==="take"&&entry.state==="new"){
+        const colleague=Object.keys(memberChoices(persona,""))[0];
+        Object.assign(entry,{owner:colleague,state:"active"});entry.timeline.push({text:"Задача принята другим сотрудником",actor:colleague,time:now});entry.rev++;
+      }else{entry.timeline.push({text:"Запись обновлена другим сотрудником",actor:"lead",time:now});entry.rev++;}
+    }
+    if(entry&&entry.rev!==rev){render();return commandError("Запись обновлена другим сотрудником. Закройте форму и откройте актуальную карточку.");}
+    if(Object.hasOwn(taskCommands,key)&&!taskPermission(key,entry))return commandError("Действие больше недоступно.");
+    if(basis==="new"){const doc=saveDocument(form,files);reference={id:doc.id,edition:1};}
+    if(key.startsWith("register"))return finishCommand(saveRegistration(form,files,reference));
+    if(Object.hasOwn(documentCommands,key)&&key!=="file")return finishCommand(saveEdition(form,files));
+    if(Object.hasOwn(taskCommands,key))finishCommand(saveTask(form,reference));
   });
-  if (invalid.length) {
-    invalid[0].focus();
-    return;
-  }
-  const form = new FormData(commandForm);
-  const {entry,key,rev} = command;
-  const mode = formValue(form,"mode") || "task";
-  const basis = formValue(form,"basis-mode");
-  let reference = basis === "existing" || command.docId ? command.reference : null;
-  if (basis === "existing" && !reference) return commandError("Выберите комплект и редакцию.");
-  if (reference) {
-    const doc = findDocument(reference.id);
-    if (!access(doc) || !linkedEdition(doc,reference)) return commandError("Комплект недоступен. Выберите другой.");
-    const facts = key.startsWith("register") ? readFacts(form,"context") : entry.facts;
-    if (contextConflicts(facts,doc.facts).length && !form.has("confirm-context")) {
-      ensureConflictChoice(facts,reference);
-      $("#confirm-context")?.focus();
-      return commandError("Подтвердите связь с комплектом, у которого другой контекст.");
-    }
-  }
-  if (key === "transfer") { const error = transferError(form,entry); if (error) return commandError(error); }
-  if (key.startsWith("register") && mode !== "doc") {
-    if (["person","department"].includes(mode) && !canAssign()) return commandError("Назначение недоступно.");
-    if (persona === "shiftLead" && ((mode === "person" && people[formValue(form,"assignee")]?.dept !== "analysis") || (mode === "department" && formValue(form,"department") !== "analysis"))) return commandError("Назначение вне зоны координации недоступно.");
-    if (reference && !(mode === "done" && formValue(form,"registration-doc-role") === "result")) {
-      const existing = memoTask(reference.id);
-      if (existing) return commandError("По этой СЗ уже зарегистрирована задача "+existing.id+". Продолжите существующую работу.");
-    }
-    if (mode === "done" && !formValue(form,"result") && !(formValue(form,"registration-doc-role") === "result" && (reference || basis === "new"))) return commandError("Укажите фактический результат или приложите документ с результатом.");
-  }
-  if (key === "finish" && !formValue(form,"result") && !reference && basis !== "new") {
-    return commandError("Укажите фактический результат текстом или приложите документ.");
-  }
-  const files = form.getAll("files").filter(file => file.name).map(file => ({name:file.name,size:"Демонстрационный файл · "+file.size+" Б"}));
-  const failure = $("#failure");
-  if (failure.value === "io" && files.length) {
-    failure.value = "";
-    return commandError("Сохранение комплекта не завершено. Запись и связи не созданы. Повторите сохранение.");
-  }
-  if (failure.value === "stale" && entry && !key.startsWith("register")) {
-    failure.value = "";
-    if (key === "take" && entry.state === "new" && Object.keys(memberChoices(persona,entry.dept)).length) {
-      const colleague = Object.keys(memberChoices(persona,entry.dept))[0];
-      Object.assign(entry,{owner:colleague,state:"active"});
-      entry.timeline.push({text:"Задача принята в работу",actor:colleague,time:now});
-      entry.rev++;
-    } else {
-      if (key === "edit-doc") entry.number = (entry.number || entry.id) + " (уточнён)";
-      logEvent(entry,"Реквизиты обновлены другим сотрудником");
-    }
-  }
-  if (key === "take" && command.state === "new" && entry.state !== "new") {
-    $("#command-save").disabled = true;
-    $("#command-save").hidden = true;
-    $("#command-fields").textContent = "";
-    $("#command-close").textContent = "Закрыть";
-    focusAfterClose = true;
-    render();
-    $("#command-close").focus();
-    return commandError("Поручение уже принято. Ответственный: " + roleName(entry.owner) + ".");
-  }
-  if (Object.hasOwn(taskCommands,key) && key !== "schedule" && !taskPermission(key,entry)) {
-    return commandError("Действие больше недоступно. Откройте актуальную карточку.");
-  }
-  if (entry && entry.rev !== rev) {
-    const current = key === "edit-doc" ? "Актуальный номер: " + (entry.number || "—")
-      : entry.state ? "Ответственный: " + (roleName(entry.owner) || "—") + ". Состояние: " + status[entry.state][0] + "."
-        : "Актуальная редакция: " + latest(entry).number + ".";
-    return commandError("Запись обновлена другим сотрудником. Проверьте текущие данные.",current);
-  }
-  if (basis === "new") {
-    const doc = saveDocument(form,files);
-    reference = {id:doc.id,edition:1};
-  }
-  if (key.startsWith("register")) return finishCommand(saveRegistration(form,files,reference));
-  if (key === "schedule") return finishCommand(schedule());
-  if (Object.hasOwn(documentCommands,key) && key !== "file") return finishCommand(saveEdition(form,files));
-  if (Object.hasOwn(taskCommands,key)) finishCommand(saveTask(form,reference));
-});
-commandForm.addEventListener("change", event => {
-  const target = event.target;
-  const currentForm = new FormData(commandForm);
-  if (target.id === "mode") {
-    if (!command.docId) command.reference = null;
-    commandError("");
-    registrationFields(target.value);
-    return;
-  }
-  refreshForm();
-  const reference = command.docId || formValue(currentForm,"basis-mode") === "existing" ? command.reference : null;
-  if (reference && target.name !== "confirm-context") {
-    ensureConflictChoice(command.key.startsWith("register") ? readFacts(new FormData(commandForm),"context") : command.entry.facts,reference);
-  }
-});
-commandForm.addEventListener("input", event => {
-  const field = event.target;
-  if (field.classList.contains("is-invalid")) {
-    if (["text","textarea"].includes(field.type) && field.value.trim()) field.setCustomValidity("");
-    if (field.validity.valid) {
-      field.classList.remove("is-invalid");
-      field.removeAttribute("aria-invalid");
-    }
-  }
-  refreshTitles();
-});
-commandForm.addEventListener("click", event => {
-  const button = event.target.closest("button");
-  if (!button) return;
-  if (button.id === "find-document" || button.dataset.more !== undefined) {
-    searchDocuments(Number(button.dataset.more || 0));
-    $("#document-options button")?.focus();
-  }
-  if (button.dataset.doc) {
-    const record = findDocument(button.dataset.doc);
-    command.reference = {id:record.id,edition:Number(button.dataset.revision)};
-    $("#chosen-document").textContent = record.title + " · редакция " + button.dataset.revision;
-    for (const candidate of commandForm.querySelectorAll("[data-doc]")) candidate.setAttribute("aria-pressed",String(candidate === button));
-    if (command.key.startsWith("register") && !record.restricted) {
-      for (const [key,value] of Object.entries(shareable(record.facts))) {
-        const input = $("#context-" + key) || $("#form-context-" + key);
-        if (input && !input.value && value) {
-          if (input.multiple) for (const option of input.options) option.selected = subjectKeys(value).includes(option.value);
-          else input.value = value;
-        }
-      }
+  commandForm.addEventListener("change",event=>{
+    if(event.target.id==="mode"){if(!command.docId)command.reference=null;commandError("");registrationFields(event.target.value);return;}
+    refreshForm();
+  });
+  commandForm.addEventListener("input",event=>{
+    const field=event.target;
+    if(field.classList.contains("is-invalid")){
+      if(["text","textarea"].includes(field.type)&&field.value.trim())field.setCustomValidity("");
+      if(field.validity.valid){field.classList.remove("is-invalid");field.removeAttribute("aria-invalid");}
     }
     refreshTitles();
-    ensureConflictChoice(command.key.startsWith("register") ? readFacts(new FormData(commandForm),"context") : command.entry.facts,command.reference);
-  }
-  if (button.id === "accept-version") {
-    command.rev = command.entry.rev;
-    commandError("");
-    $("#command-save").focus();
-  }
-});
-commandForm.addEventListener("keydown", event => {
-  if (event.key === "Enter" && event.target.id === "document-query") {
-    event.preventDefault();
-    searchDocuments();
-  }
-});
+  });
+  commandForm.addEventListener("click",event=>{
+    const button=event.target.closest("button");if(!button)return;
+    if(button.id==="find-document"||button.dataset.more!==undefined){searchDocuments(Number(button.dataset.more||0));$("#document-options button")?.focus();}
+    if(button.dataset.doc){
+      const record=findDocument(button.dataset.doc);
+      command.reference={id:record.id,edition:1};$("#chosen-document").textContent=record.title;
+      for(const candidate of commandForm.querySelectorAll("[data-doc]"))candidate.setAttribute("aria-pressed",String(candidate===button));
+      if(command.key.startsWith("register")){
+        for(const [key,value] of Object.entries(shareable(record.facts))){
+          const input=$("#context-"+key)||$("#form-context-"+key);
+          if(input&&!input.value&&value){if(input.multiple){for(const option of input.options)option.selected=String(value).split(",").includes(option.value);}else input.value=value;}
+        }
+      }
+      refreshTitles();
+    }
+  });
+  commandForm.addEventListener("keydown",event=>{if(event.key==="Enter"&&event.target.id==="document-query"){event.preventDefault();searchDocuments();}});
+})();
 modalElement.addEventListener("shown.bs.modal", () => {
   const first = [...$("#command-fields").querySelectorAll("input,textarea,select")].find(element =>
     !element.matches(":disabled") && Boolean(element.getClientRects().length));
@@ -1836,7 +1553,7 @@ function renderNotices() {
 }
 const renderers = {
   home, tasks:taskRegistry, task:taskDetail, documents:documentsRegistry, document:documentDetail,
-  management, workwear, request:workwear, regular
+  management, workwear, request:workwear
 };
 function render(focus = false) {
   const params = route();
@@ -1847,7 +1564,7 @@ function render(focus = false) {
   $("#persona-name").textContent = people[persona].role;
   $("#persona").setAttribute("aria-label", "Роль в демонстрации: " + people[persona].role);
   $("[data-page=management]").hidden = !canSeeManagement();
-  const mainPage = {task:"tasks", document:"documents", request:"workwear", regular:"tasks"}[view] || view;
+  const mainPage = {task:"tasks", document:"documents", request:"workwear"}[view] || view;
   for (const link of document.querySelectorAll("[data-page]")) {
     const active = link.dataset.page === mainPage;
     link.classList.toggle("active", active);
@@ -1899,11 +1616,12 @@ document.addEventListener("click", event => {
 });
 document.addEventListener("submit", event => {
   const form = event.target;
-  const formIds = { "task-search":"tasks", "document-search":"documents", "extra-filters":"tasks" };
+  const formIds = { "task-search":"tasks", "document-search":"documents", "extra-filters":"tasks", "management-period":"management" };
   if (!Object.hasOwn(formIds, form.id)) return;
   event.preventDefault();
   const fields = Object.fromEntries(new FormData(form));
   if (form.id === "extra-filters") bootstrap.Offcanvas.getInstance($("#filters"))?.hide();
+  if(form.id==="document-search"&&fields.archived==="yes")fields.folder="";
   to({...route(), ...fields, view:formIds[form.id], page:""});
 });
 $("#dataset").addEventListener("change", event => {
