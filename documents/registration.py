@@ -7,8 +7,8 @@ from pathlib import Path
 from uuid import UUID
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import connection, transaction
 from django.db.models import Value
 from django.db.models.functions import Lower
 
@@ -25,6 +25,56 @@ from .storage import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class DuplicateOriginals(ValidationError):
+    """Точное множество существующих оригиналов для решения сотрудника."""
+
+    def __init__(self, document_ids):
+        self.document_ids = tuple(document_ids)
+        super().__init__("Найдены оригиналы с таким же SHA-256. Выберите существующий или подтвердите новый.")
+
+
+def _check_duplicates(sha256: str, confirmed_ids: tuple[int, ...]) -> None:
+    # Не уникальность хеша: сериализация принятия решения по одинаковым
+    # байтам, в том числе в разных направлениях. Блокировка до COMMIT.
+    lock_key = int.from_bytes(bytes.fromhex(sha256)[:8], "big", signed=True)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s::bigint)", [lock_key])
+    # Сначала pending, потом Document: завершение переносит намерение
+    # в зарегистрированный документ атомарно.
+    if DocumentRegistration.objects.filter(
+        document__isnull=True, payload__sha256=sha256,
+    ).exists():
+        raise ValidationError(
+            "Оригинал с таким SHA-256 ещё регистрируется. Повторите после завершения или восстановления."
+        )
+    matches = tuple(
+        Document.objects.filter(sha256=sha256).order_by("pk").values_list("pk", flat=True)
+    )
+    if matches != confirmed_ids:
+        raise DuplicateOriginals(matches)
+
+
+def register_employee_original(
+    *, actor, document: Document, staged: StagedFile,
+    organization_ids=(), confirmed_duplicate_ids=(),
+) -> Document:
+    """Регистрация сотрудником; staging и реквизиты подготовлены сервером."""
+    if not actor.is_active or not actor.has_perms((
+        "documents.view_document", "documents.add_document",
+    )):
+        raise PermissionDenied
+    archive, staging = storage_roots()
+    if staged.path.parent != staging or staged.path.is_symlink() or not staged.path.is_file():
+        raise ValueError("Оригинал должен находиться в штатном staging.")
+    verify_original(staged.path, staged)
+    document.registered_by = actor
+    operation = prepare_registration(
+        document, staged, organization_ids, archive_root=archive,
+        confirmed_duplicates=tuple(sorted(set(confirmed_duplicate_ids))),
+    )
+    return finish_registration(operation.pk, archive_root=archive, staging_root=staging)
 
 
 def _path_taken(relative_path: str, archive_root: Path) -> bool:
@@ -84,6 +134,7 @@ def prepare_archive_registration(
 def prepare_registration(
     document: Document, staged: StagedFile, organization_ids=(), *,
     archive_root: Path | None = None,
+    confirmed_duplicates: tuple[int, ...] | None = None,
 ) -> DocumentRegistration:
     """Фиксирует намерение до появления файла в рабочем архиве."""
     if not document._state.adding or document.pk is not None:
@@ -103,6 +154,8 @@ def prepare_registration(
         organizations = list(Organization.objects.filter(pk__in=organization_ids, is_active=True))
         if len(organizations) != len(organization_ids):
             raise ValidationError("Выберите действующие организации.")
+        if confirmed_duplicates is not None:
+            _check_duplicates(staged.sha256, confirmed_duplicates)
         if archive_root is not None:
             document.relative_path = _reserve_path(document, key, organizations, archive_root)
         document.full_clean()
