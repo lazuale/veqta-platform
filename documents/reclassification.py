@@ -4,7 +4,6 @@ from datetime import date
 from uuid import UUID, uuid4
 
 from django.conf import settings
-
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 

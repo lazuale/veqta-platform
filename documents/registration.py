@@ -267,4 +267,4 @@ def _cleanup_registration(document, staged_path, archive_root, *, already_regist
                 )
             staged_path.unlink(missing_ok=True)
     except OSError:
-        logger.warning("Staging регистрации %s требует повторной очистки", key, exc_info=True)
+        logger.warning("Staging регистрации %s требует повторной очистки", staged_path.stem, exc_info=True)
