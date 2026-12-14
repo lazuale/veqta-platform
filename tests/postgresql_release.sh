@@ -99,6 +99,17 @@ task.save(update_fields=["deleted_at"])
 Event.objects.create(task=task, actor_id=task.assignee_id, kind="deleted", text="Ошибка регистрации")
 PY
 python manage.py migrate tasks 0005 --noinput
+python manage.py migrate tasks 0008 --noinput
+# B03: фактически воспроизводим старый CHECK, не оставляя дефектную запись.
+psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+INSERT INTO tasks_taskevent (task_id, actor_id, kind, text, details, created_at)
+SELECT id, created_by_id, 'completed', '',
+       '{"result_documents":[{"document_id":1,"title":"Проверка"}]}'::jsonb, now()
+FROM tasks_task WHERE title = 'Прежняя задача';
+ROLLBACK;
+SQL
+echo 'B03: прежний CHECK пропустил результат без SHA-256 (запись откатана)'
 python manage.py migrate --noinput
 python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 4 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is not None and t.events.get(kind="deleted").text == "Ошибка регистрации"; print("Данные G03a/G03b/G03c/G03d сохранены: PASS")'
 python -m scripts.database_access --protect-migrations

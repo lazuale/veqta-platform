@@ -289,5 +289,22 @@ class TaskDocumentTests(TestCase):
         self.assertEqual(event.details["result_document_ids"], [self.document.pk])
         with self.assertRaises(TaskConflict):
             apply_command(**complete, text="Готово")
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            TaskEvent.objects.create(task=self.task, actor=self.owner, kind="completed", text="")
+        # PostgreSQL CHECK must reject UNKNOWN as well as a false snapshot.
+        snapshot = {
+            "document_id": self.document.pk, "title": self.document.title,
+            "sha256": self.document.sha256,
+        }
+        malformed = (
+            {}, {"result_documents": []},
+            {"result_documents": [{key: value for key, value in snapshot.items() if key != "sha256"}]},
+            {"result_documents": [snapshot | {"sha256": None}]},
+            {"result_documents": [snapshot | {"sha256": "bad"}]},
+            {"result_documents": [snapshot | {"document_id": None}]},
+            {"result_documents": [snapshot | {"document_id": 0}]},
+            {"result_documents": [snapshot | {"title": " "}]},
+        )
+        for details in malformed:
+            with self.subTest(details=details), self.assertRaises(IntegrityError), transaction.atomic():
+                TaskEvent.objects.create(
+                    task=self.task, actor=self.owner, kind="completed", text="", details=details,
+                )
