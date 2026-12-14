@@ -3,7 +3,6 @@ from typing import ClassVar
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -229,12 +228,17 @@ class TaskEvent(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(kind="edited") | Q(kind="document_attached") | Q(text__regex=r"\S")
-                | Q(Coalesce(Q(
-                    kind="completed",
-                    details__result_documents__0__document_id__regex=r"^[1-9][0-9]*$",
-                    details__result_documents__0__title__regex=r"\S",
-                    details__result_documents__0__sha256__regex=r"^[0-9a-f]{64}$",
-                ), models.Value(False))),
+                | Q(models.Case(
+                    models.When(
+                        kind="completed",
+                        details__result_documents__0__document_id__regex=r"^[1-9][0-9]*$",
+                        details__result_documents__0__title__regex=r"\S",
+                        details__result_documents__0__sha256__regex=r"^[0-9a-f]{64}$",
+                        then=models.Value(True),
+                    ),
+                    default=models.Value(False),
+                    output_field=models.BooleanField(),
+                )),
                 name="tasks_event_text_present",
             ),
             models.CheckConstraint(
