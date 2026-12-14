@@ -12,7 +12,6 @@ from .forms import PlatformAuthenticationForm, PlatformPasswordChangeForm
 from .views import home, profile
 
 urlpatterns = [
-    path("", home, name="home"),
     path("apps/", home, name="applications"),
     path("profile/", profile, name="profile"),
     path(

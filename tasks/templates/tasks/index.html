@@ -27,45 +27,7 @@
     </form>
     <div class="card">
         {% if rows %}
-            <table class="table table-hover align-middle d-none d-md-table mb-0">
-                <caption class="visually-hidden">Задачи</caption>
-                <thead><tr>
-                    <th scope="col" class="ps-3 w-50">Задача</th>
-                    <th scope="col">Ответственный</th>
-                    <th scope="col">Состояние</th>
-                    <th scope="col" class="pe-3">Срок исполнения</th>
-                </tr></thead>
-                <tbody>
-                    {% for row in rows %}
-                        {% with task=row.task %}
-                            <tr>
-                                <td class="ps-3 text-break">
-                                    <a class="fw-semibold link-offset-2" href="{% url 'tasks:detail' task.pk %}{{ registry_query }}">{{ task.title }}</a>
-                                    {% include "tasks/registry_context.html" %}
-                                </td>
-                                <td class="small text-break">{{ task.assignee|default_if_none:"Не назначен" }}</td>
-                                <td>{% include "tasks/status.html" %}</td>
-                                <td class="small pe-3">{% include "tasks/deadline.html" %}</td>
-                            </tr>
-                        {% endwith %}
-                    {% endfor %}
-                </tbody>
-            </table>
-            <ul class="list-group list-group-flush d-md-none">
-                {% for row in rows %}
-                    {% with task=row.task %}
-                        <li class="list-group-item py-3 text-break">
-                            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                                <a class="fw-semibold link-offset-2" href="{% url 'tasks:detail' task.pk %}{{ registry_query }}">{{ task.title }}</a>
-                                {% include "tasks/status.html" %}
-                            </div>
-                            {% include "tasks/registry_context.html" %}
-                            <div class="small mt-1">{{ task.assignee|default_if_none:"Ответственный не назначен" }}</div>
-                            {% if task.due_at or task.wait_until %}<div class="small">{% include "tasks/deadline.html" %}</div>{% endif %}
-                        </li>
-                    {% endwith %}
-                {% endfor %}
-            </ul>
+            {% include "tasks/rows.html" %}
             <nav class="card-footer bg-body d-flex flex-wrap align-items-center justify-content-between gap-2"
                  aria-label="Страницы задач">
                 <span class="small text-body-secondary">{{ page.start_index }}–{{ page.end_index }} из {{ page.paginator.count }}</span>

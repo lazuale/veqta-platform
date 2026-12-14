@@ -138,7 +138,12 @@ class TaskFilterForm(forms.Form):
     scope = forms.ChoiceField(
         label="Выборка",
         required=False,
-        choices=[("", "Все задачи"), ("mine", "Мои задачи"), ("unassigned", "Без ответственного"), ("attention", "Требует внимания (мои)"), ("deleted", "Удалённые")],
+        choices=[
+            ("", "Все задачи"), ("mine", "Мои задачи"), ("mine_open", "Мои открытые"),
+            ("flow", "Все открытые"), ("unassigned", "Без ответственного"),
+            ("attention", "Требует внимания (мои)"), ("check", "Истекло ожидание (мои)"),
+            ("overdue", "Просроченные (мои)"), ("deleted", "Удалённые"),
+        ],
         widget=forms.Select(attrs={"class": "form-select"}),
     )
     state = forms.ChoiceField(

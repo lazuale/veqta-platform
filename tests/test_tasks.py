@@ -52,6 +52,43 @@ class TaskTests(TestCase):
         self.direction = Direction.objects.create(code="waybills", name="Путевые листы")
         self.organization = Organization.objects.create(name="Организация", external_id="org-a")
 
+    def test_workspace_metrics_match_registry(self):
+        now = timezone.now()
+        own = register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.WAITING,
+            wait_reason="Ответ", wait_until=now + timedelta(hours=1),
+            due_at=now - timedelta(hours=1), title="Моя открытая",
+        ))
+        Task.objects.filter(pk=own.pk).update(wait_until=now - timedelta(minutes=1))
+        register_task(**registration(self.other, self.direction, title="Свободная"))
+        register_task(**registration(
+            self.other, self.direction, status=TaskStatus.IN_PROGRESS, title="Чужая открытая",
+        ))
+        register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.COMPLETED,
+            result="Готово", title="Завершённая",
+        ))
+        deleted = register_task(**registration(self.actor, self.direction, title="Удалённая"))
+        Task.objects.filter(pk=deleted.pk).update(deleted_at=now)
+        self.client.force_login(self.actor)
+        response = self.client.get(reverse("home"))
+        self.assertContains(response, "Рабочий центр")
+        self.assertContains(response, own.title)
+        self.assertNotContains(response, "Чужая открытая")
+        self.assertNotContains(response, "Завершённая")
+        self.assertNotContains(response, "Удалённая")
+        self.assertEqual({item["scope"]: item["count"] for item in response.context["metrics"]}, {
+            "attention": 1, "check": 1, "overdue": 1, "unassigned": 1,
+        })
+        for metric in response.context["metrics"]:
+            registry = self.client.get(reverse("tasks:index"), {"scope": metric["scope"]})
+            self.assertEqual(registry.context["page"].paginator.count, metric["count"])
+        flow = self.client.get(reverse("home"), {"scope": "flow"})
+        self.assertContains(flow, "Чужая открытая")
+        denied = User.objects.create_user(username="without-tasks")
+        self.client.force_login(denied)
+        self.assertNotContains(self.client.get(reverse("home")), own.title)
+
     def test_registration_retry_and_relationships(self):
         fields = registration(self.actor, self.direction, organizations=[self.organization])
         task = register_task(**fields)

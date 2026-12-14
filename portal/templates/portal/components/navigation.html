@@ -9,12 +9,12 @@
         <div class="small text-body-secondary text-uppercase fw-semibold px-3 mb-2 mt-3">Рабочее пространство</div>
         <nav class="nav nav-pills flex-column gap-1" aria-label="Рабочее пространство">
             <a class="nav-link d-flex align-items-center gap-2 px-3 py-2 {% if portal_is_home or request.resolver_match.url_name == 'applications' %}active{% endif %}"
-               href="{% url 'home' %}" {% if portal_is_home or request.resolver_match.url_name == 'applications' %}aria-current="page"{% endif %}>Главная</a>
+               href="{% url 'home' %}" {% if portal_is_home or request.resolver_match.url_name == 'applications' %}aria-current="page"{% endif %}>Рабочий центр</a>
         </nav>
 
         {% if platform_apps %}
-        <div class="small text-body-secondary text-uppercase fw-semibold px-3 mb-2 mt-4">Корпоративные сервисы</div>
-        <nav class="nav nav-pills flex-column gap-1" aria-label="Корпоративные сервисы">
+        <div class="small text-body-secondary text-uppercase fw-semibold px-3 mb-2 mt-4">Разделы VEQTA</div>
+        <nav class="nav nav-pills flex-column gap-1" aria-label="Разделы VEQTA">
             {% for app in platform_apps %}
             <a class="nav-link d-flex align-items-center gap-2 px-3 py-2 {% if platform_current_app and platform_current_app.key == app.key %}active{% endif %}"
                href="{{ app.url }}" {% if platform_current_app and platform_current_app.key == app.key %}aria-current="page"{% endif %}>

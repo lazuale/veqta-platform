@@ -13,7 +13,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 
 from .forms import TaskCommandForm, TaskEditForm, TaskFilterForm, TaskRegistrationForm
 from .models import DocumentRole, Task, TaskEvent, TaskPriority, TaskStatus
-from .queries import registry_tasks, task_card
+from .queries import registry_tasks, task_card, task_rows
 from .services import (
     OPEN_STATUSES,
     TaskConflict,
@@ -47,7 +47,7 @@ def index(request):
     )
     page = Paginator(tasks, 25).get_page(request.GET.get("page"))
     now = timezone.now()
-    rows = [{"task": task, "overdue": task.is_overdue(now), "wait_due": task.is_wait_due(now)} for task in page]
+    rows = task_rows(page, now)
     return render(
         request,
         "tasks/index.html",
