@@ -24,6 +24,8 @@ python -m pip install --require-hashes -r requirements.lock
 
 ## Документация
 
+- [VEQTA Foundation — канон, целевая архитектура и Reference 04](docs/to-be/README.md)
+
 - [Локальный запуск и первый вход](docs/getting-started.md)
 - [Архитектура, HTTP API и PostgreSQL](docs/architecture.md)
 - [Обязательный технологический и архитектурный стандарт интерфейса](docs/ui-platform-standard.md)
