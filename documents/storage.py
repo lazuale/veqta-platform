@@ -58,6 +58,15 @@ def stage_upload(staging_root: Path, chunks: Iterable[bytes]) -> StagedFile:
     return StagedFile(path=path, size_bytes=size, sha256=digest.hexdigest())
 
 
+def _verify_original(path: Path, staged: StagedFile) -> None:
+    with path.open("rb") as file:
+        if (
+            os.fstat(file.fileno()).st_size != staged.size_bytes
+            or hashlib.file_digest(file, "sha256").hexdigest() != staged.sha256
+        ):
+            raise OSError("Нарушена целостность оригинала.")
+
+
 def publish_staged_file(
     staged: StagedFile, archive_root: Path, relative_path: str, *, resume: bool = False
 ) -> Path:
@@ -73,12 +82,7 @@ def publish_staged_file(
     # Каталоги создаёт вызывающий сервис. Не следуем за ссылками в архиве.
     if _directory(destination.parent) != destination.parent:
         raise ValueError("Ссылки в архивном пути недопустимы.")
-    with staged.path.open("rb") as file:
-        if (
-            os.fstat(file.fileno()).st_size != staged.size_bytes
-            or hashlib.file_digest(file, "sha256").hexdigest() != staged.sha256
-        ):
-            raise OSError("Нарушена целостность временного оригинала.")
+    _verify_original(staged.path, staged)
     # FileExistsError — коллизия имени. Никакого fallback на rename/copy.
     try:
         os.link(staged.path, destination)
@@ -92,4 +96,6 @@ def publish_staged_file(
         ):
             raise
     _sync_directory(destination.parent)
+    # Проверяем чтение именно по опубликованному пути до фиксации БД.
+    _verify_original(destination, staged)
     return destination

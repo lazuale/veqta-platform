@@ -1,3 +1,4 @@
+import errno
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -67,6 +68,32 @@ class DocumentRegistrationTests(TransactionTestCase):
         self.assertEqual(self.finish(operation).pk, document.pk)
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(DocumentEvent.objects.count(), 1)
+
+    def test_unreadable_publication_can_be_resumed(self):
+        staged, operation = self.prepare()
+        destination = self.archive / operation.relative_path
+        open_file = Path.open
+
+        def open_with_cifs_failure(path, *args, **kwargs):
+            if path == destination:
+                raise OSError(errno.EINVAL, "CIFS open failed")
+            return open_file(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "open", open_with_cifs_failure),
+            self.assertRaises(OSError) as failure,
+        ):
+            self.finish(operation)
+        self.assertEqual(failure.exception.errno, errno.EINVAL)
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(DocumentEvent.objects.exists())
+        self.assertIsNone(DocumentRegistration.objects.get(pk=operation.pk).document_id)
+        self.assertTrue(staged.path.samefile(destination))
+
+        document = self.finish(operation)
+        self.assertEqual(document.sha256, staged.sha256)
+        self.assertEqual(destination.read_bytes(), b"original")
+        self.assertFalse(staged.path.exists())
 
     def test_unrelated_file_with_identical_bytes_is_not_adopted(self):
         staged, operation = self.prepare()
