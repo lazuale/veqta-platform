@@ -111,11 +111,13 @@ def primary_completion(task):
         Q(kind=TaskEvent.Kind.PRIMARY_COMPLETED)
         | Q(kind=TaskEvent.Kind.EDITED, details__differences__has_any_keys=["direction", "additional_direction"])
     ).first()
-    if event and event.kind == TaskEvent.Kind.PRIMARY_COMPLETED:
-        if (event.details.get("direction_id"), event.details.get("additional_direction_id")) == (
+    if (
+        event and event.kind == TaskEvent.Kind.PRIMARY_COMPLETED
+        and (event.details.get("direction_id"), event.details.get("additional_direction_id")) == (
             task.direction_id, task.additional_direction_id,
-        ):
-            return event
+        )
+    ):
+        return event
     return None
 
 
