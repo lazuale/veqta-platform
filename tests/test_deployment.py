@@ -605,6 +605,8 @@ if [ "$1" = show ]; then
     workers=2
     env_file="$VEQTA_TEST_DIR/etc/veqta/dev.env"
     protect=strict
+    write_paths="/mnt/analytics/veqta-dev/archive /mnt/analytics/veqta-dev/staging"
+    if [ "$VEQTA_TEST_MODE" = wrong-systemd-write-paths ]; then write_paths=/mnt/analytics; fi
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-user ]; then actor=veqta-prod; fi
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-dropin ]; then dropins=/etc/systemd/system/veqta-dev.service.d/override.conf; fi
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-execstart ]; then workers=1; fi
@@ -621,6 +623,7 @@ if [ "$1" = show ]; then
       'Type=simple' 'Restart=on-failure' 'RestartUSec=5s' 'UMask=0027' \\
       'NoNewPrivileges=yes' 'PrivateTmp=yes' "ProtectSystem=$protect" "ProtectHome=$home" \\
       "EnvironmentFiles=$(if [ "$VEQTA_TEST_MODE" = braced-systemd-env ]; then printf '{ path=%s (ignore_errors=no) }' "$env_file"; else printf '%s (ignore_errors=no)' "$env_file"; fi)" \\
+      "ReadWritePaths=$write_paths" \\
       'Environment=PYTHONDONTWRITEBYTECODE=1' \\
       'UnsetEnvironment=DJANGO_SETTINGS_MODULE PYTHONPATH PYTHONHOME DB_MIGRATION_PASSWORD' \\
       "ExecStart={ path=$exec_path ; argv[]=$exec_argv ; ignore_errors=no ; }"
@@ -741,6 +744,12 @@ fi
         result = self.apply("wrong-systemd-env")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("неверное свойство EnvironmentFiles", result.stderr)
+        self.assertNotIn("restart", (self.path / "systemctl.log").read_text())
+
+    def test_broad_write_paths_are_rejected_before_restart(self):
+        result = self.apply("wrong-systemd-write-paths")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("неверные ReadWritePaths DEV", result.stderr)
         self.assertNotIn("restart", (self.path / "systemctl.log").read_text())
 
     def test_loaded_hardening_is_rejected_before_restart(self):
