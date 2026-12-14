@@ -19,3 +19,11 @@ def validate_archive_path(value):
             or len(part.encode("utf-16-le")) // 2 > 255
         ):
             raise ValidationError("Недопустимый компонент архивного пути.")
+
+def validate_archive_component(value):
+    """Единственный компонент пути, совместимый с SMB и Windows."""
+    if "/" in value:
+        raise ValidationError("Категория архива должна быть одним компонентом пути.")
+    validate_archive_path(value)
+    if len(value.encode("utf-8")) > 255:
+        raise ValidationError("Компонент превышает ограничение файловой системы.")

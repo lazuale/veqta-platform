@@ -6,12 +6,33 @@ from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
-from .validators import validate_archive_path
+from .validators import validate_archive_component, validate_archive_path
 
 
 class OrganizationScope(models.TextChoices):
     ORGANIZATIONS = "organizations", "По организациям"
     COMMON = "common", "Общие"
+
+
+class ArchivePolicy(models.Model):
+    direction = models.OneToOneField(
+        "directories.Direction", on_delete=models.PROTECT, verbose_name="Направление"
+    )
+    folder = models.CharField(
+        "Каталог направления", max_length=255, validators=[validate_archive_component]
+    )
+    monthly = models.BooleanField("Размещать по месяцам")
+
+    class Meta:
+        verbose_name = "Правило архивного размещения"
+        verbose_name_plural = "Правила архивного размещения"
+        default_permissions = ("add", "change", "view")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(Lower("folder"), name="documents_archive_folder_ci_uq"),
+        ]
+
+    def __str__(self):
+        return self.folder
 
 
 class DocumentType(models.Model):

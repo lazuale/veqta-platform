@@ -57,6 +57,24 @@ def _sync_directory(directory: Path) -> None:
         os.close(fd)
 
 
+def prepare_archive_directory(archive_root: Path, relative_path: str) -> Path:
+    """Создаёт только рассчитанные каталоги, не следует за ссылками."""
+    validate_archive_path(relative_path)
+    root = _directory(archive_root)
+    if root != archive_root:
+        raise ValueError("Недопустимый корень архива.")
+    device = root.stat().st_dev
+    directory = root
+    for part in relative_path.split("/")[:-1]:
+        child = directory / part
+        child.mkdir(exist_ok=True)
+        if _directory(child) != child or child.stat().st_dev != device:
+            raise ValueError("Недопустимый каталог архива.")
+        _sync_directory(directory)
+        directory = child
+    return directory
+
+
 def stage_upload(staging_root: Path, chunks: Iterable[bytes]) -> StagedFile:
     """Записывает оригинал в закрытый каталог на том же файловом ресурсе."""
     directory = _directory(staging_root)

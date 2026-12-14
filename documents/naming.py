@@ -10,7 +10,7 @@ from uuid import UUID
 from django.core.exceptions import ValidationError
 
 from .models import Document, OrganizationScope
-from .validators import validate_archive_path
+from .validators import validate_archive_component, validate_archive_path
 
 MONTHS = (
     "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -24,11 +24,7 @@ def _units(value: str) -> int:
 
 
 def _component(value: str) -> str:
-    if "/" in value:
-        raise ValidationError("Категория архива должна быть одним компонентом пути.")
-    validate_archive_path(value)
-    if len(value.encode("utf-8")) > 255:
-        raise ValidationError("Категория архива превышает ограничение файловой системы.")
+    validate_archive_component(value)
     return value
 
 

@@ -1,23 +1,89 @@
 """Внутренний протокол регистрации. Не является пользовательским API."""
 
 import logging
+import unicodedata
 from datetime import date
 from pathlib import Path
 from uuid import UUID
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Value
+from django.db.models.functions import Lower
 
 from directories.models import Organization
 
-from .models import Document, DocumentEvent, DocumentRegistration, OrganizationScope
-from .storage import StagedFile, publish_staged_file, verify_original
+from .models import ArchivePolicy, Document, DocumentEvent, DocumentRegistration, OrganizationScope
+from .naming import build_archive_path
+from .storage import (
+    StagedFile,
+    prepare_archive_directory,
+    publish_staged_file,
+    storage_roots,
+    verify_original,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def prepare_registration(
+def _path_taken(relative_path: str, archive_root: Path) -> bool:
+    # Проверяем pending до Document: переход между ними атомарный.
+    path = Lower(Value(relative_path))
+    if DocumentRegistration.objects.filter(document__isnull=True).alias(
+        path_ci=Lower("relative_path")
+    ).filter(path_ci=path).exists():
+        return True
+    if Document.objects.alias(path_ci=Lower("relative_path")).filter(path_ci=path).exists():
+        return True
+    try:
+        (archive_root / relative_path).lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _reserve_path(document, key, organizations, archive_root):
+    # Один административный каталог на направление; конкурентные регистрации
+    # в нём сериализуются штатной блокировкой строки политики.
+    try:
+        policy = ArchivePolicy.objects.select_for_update().get(direction_id=document.direction_id)
+    except ArchivePolicy.DoesNotExist as error:
+        raise ValidationError("Не настроено архивное размещение направления.") from error
+    names = [organization.name for organization in organizations]
+    if len(names) == 1:
+        target = unicodedata.normalize("NFC", names[0]).casefold()
+        if sum(
+            unicodedata.normalize("NFC", name).casefold() == target
+            for name in Organization.objects.values_list("name", flat=True).iterator()
+        ) != 1:
+            raise ValidationError("Неоднозначное название организации в архиве.")
+    for suffix in (None, key):
+        relative = build_archive_path(
+            document, names, direction_folder=policy.folder, monthly=policy.monthly,
+            unc_root=settings.DOCUMENTS_UNC_ROOT, collision_key=suffix,
+        )
+        prepare_archive_directory(archive_root, relative)
+        if not _path_taken(relative, archive_root):
+            return relative
+    raise ValidationError("Не удалось зарезервировать имя оригинала.")
+
+
+def prepare_archive_registration(
     document: Document, staged: StagedFile, organization_ids=()
+) -> DocumentRegistration:
+    """Вход прикладной регистрации: путь определяет сервер, не сотрудник."""
+    archive, staging = storage_roots()
+    if staged.path.parent != staging:
+        raise ValueError("Оригинал должен находиться в штатном staging.")
+    return prepare_registration(
+        document, staged, organization_ids, archive_root=archive,
+    )
+
+
+def prepare_registration(
+    document: Document, staged: StagedFile, organization_ids=(), *,
+    archive_root: Path | None = None,
 ) -> DocumentRegistration:
     """Фиксирует намерение до появления файла в рабочем архиве."""
     if not document._state.adding or document.pk is not None:
@@ -32,13 +98,14 @@ def prepare_registration(
     document.size_bytes = staged.size_bytes
     document.sha256 = staged.sha256
     with transaction.atomic(durable=True):
-        document.full_clean()
         if not document.direction.is_active or not document.document_type.is_active:
             raise ValidationError("Направление и вид документа должны быть активны.")
-        if Organization.objects.filter(pk__in=organization_ids, is_active=True).count() != len(
-            organization_ids
-        ):
+        organizations = list(Organization.objects.filter(pk__in=organization_ids, is_active=True))
+        if len(organizations) != len(organization_ids):
             raise ValidationError("Выберите действующие организации.")
+        if archive_root is not None:
+            document.relative_path = _reserve_path(document, key, organizations, archive_root)
+        document.full_clean()
         payload = {
             "title": document.title,
             "document_type_id": document.document_type_id,
