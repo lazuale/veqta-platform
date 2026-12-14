@@ -2,7 +2,7 @@
 target-version = "py314"
 line-length = 100
 # История схемы проверяется штатным прогоном миграций.
-extend-exclude = ["workwear/migrations"]
+extend-exclude = ["*/migrations"]
 
 [tool.ruff.lint]
 extend-select = ["I"]
@@ -11,5 +11,4 @@ extend-select = ["I"]
 # Модули настроек Django наследуют общие настройки.
 "config/migration.py" = ["F403"]
 "config/settings.py" = ["F403"]
-"config/testing.py" = ["F403"]
 "tests/settings.py" = ["F403"]

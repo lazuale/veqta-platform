@@ -7,7 +7,7 @@ umask 022
 APP=$(mktemp -d /veqta-permissions.XXXXXXXX)
 trap 'rm -rf -- "$APP"' EXIT
 chmod 0755 "$APP"
-mkdir -p "$APP/.git" "$APP/.venv/lib" "$APP/config" "$APP/scripts" "$APP/workwear/management/commands"
+mkdir -p "$APP/.git" "$APP/.venv/lib" "$APP/config" "$APP/scripts" "$APP/accounts/migrations"
 for file in manage.py config/settings.py scripts/server_checks.sh \
             scripts/database_access.py .venv/lib/dependency.py; do
   printf '# synthetic trusted code\n' > "$APP/$file"
@@ -62,11 +62,11 @@ fi
 rm -rf -- "$unsafe_parent"
 
 # Ссылка root не должна вести в доступный для записи /tmp.
-ln -s /tmp "$APP/workwear/unsafe_python_modules"
+ln -s /tmp "$APP/accounts/unsafe_python_modules"
 if veqta_check_trusted_code >/dev/null 2>&1; then
   echo 'FAIL: недоверенная цель симлинка не обнаружена' >&2; exit 1
 fi
-rm "$APP/workwear/unsafe_python_modules"
+rm "$APP/accounts/unsafe_python_modules"
 
 # Административный Python не наследует PYTHONPATH.
 mkdir -p "$APP/.venv/bin"

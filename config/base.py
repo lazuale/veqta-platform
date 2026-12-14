@@ -29,6 +29,8 @@ def boolean(name, default=False):
 VEQTA_ENV = required("VEQTA_ENV")
 if VEQTA_ENV not in {"dev", "prod"}:
     raise ImproperlyConfigured("VEQTA_ENV должна быть dev или prod")
+if VEQTA_ENV != "dev":
+    raise ImproperlyConfigured("Новый фундамент VEQTA разрешён только в DEV до приёмки G08")
 IS_PRODUCTION = VEQTA_ENV == "prod"
 EXPECTED_DATABASE = f"veqta_{VEQTA_ENV}"
 SECRET_KEY = required("DJANGO_SECRET_KEY")
@@ -51,27 +53,10 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "portal.apps.PortalConfig",
     "directories.apps.DirectoriesConfig",
-    "tasks.apps.TasksConfig",
-    "workwear.apps.WorkwearConfig",
+    "accounts.apps.AccountsConfig",
 ]
-VEQTA_APPLICATIONS = (
-    {
-        "key": "tasks",
-        "icon": "list-checks",
-        "label": "Задачи",
-        "description": "Регистрация, выполнение и история задач департамента.",
-        "url_name": "tasks:index",
-        "permission": "tasks.view_task",
-    },
-    {
-        "key": "workwear",
-        "icon": "shirt",
-        "label": "Спецодежда",
-        "description": "Создание заявок на спецодежду, подбор сотрудников и контроль повторных назначений.",
-        "url_name": "workwear_page:index",
-        "permission": "workwear.view_request",
-    },
-)
+AUTH_USER_MODEL = "accounts.User"
+VEQTA_APPLICATIONS = ()
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",

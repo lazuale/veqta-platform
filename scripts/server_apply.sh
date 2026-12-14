@@ -3,10 +3,10 @@
 set -Eeuo pipefail
 umask 022
 
-usage() { echo 'Использование: sudo bash scripts/server_apply.sh dev|prod [--migrate]' >&2; exit 2; }
+usage() { echo 'Использование: sudo bash scripts/server_apply.sh dev [--migrate]' >&2; exit 2; }
 [[ $# -ge 1 && $# -le 2 ]] || usage
 ENV_NAME=$1
-[[ "$ENV_NAME" == dev || "$ENV_NAME" == prod ]] || usage
+[[ "$ENV_NAME" == dev ]] || { echo "STOP: новый фундамент разрешён только в DEV" >&2; exit 2; }
 [[ $# -eq 1 || "${2:-}" == --migrate ]] || usage
 [[ $EUID -eq 0 ]] || { echo 'Требуется root (sudo)' >&2; exit 2; }
 

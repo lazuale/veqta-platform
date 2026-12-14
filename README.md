@@ -1,39 +1,13 @@
-# VEQTA Platform
+# VEQTA Platform — independent foundation
 
-VEQTA — внутренний портал на Django и PostgreSQL. Portal отвечает за вход и навигацию. В Tasks сотрудники регистрируют, принимают и завершают задачи с текстовым результатом. Workwear позволяет оформлять заявки на спецодежду, подбирать сотрудников из 1С, назначать СИЗ, проверять повторы и просматривать историю заявок. Складской учёт и фактическая выдача в модуль не входят.
+Рабочая ветка `veqta-to-be-foundation`: чистое строительство в существующей DEV-базе, действующий PROD Workwear не обновляется. Прежняя реализация Tasks/Workwear и её тесты сохранены в [Git-снимке](https://github.com/lazuale/veqta-platform/tree/f9197b90e54232ba2c50a9e7208d9adecc3f439e), не входят в новую сборку.
 
-## Быстрый старт
+Текущий срез: Portal, Accounts на Django Auth, Directories (Department, Organization, Direction). Нет предметных приложений или их миграций. Не применять на действующей базе Workwear. DEV-схема должна быть переинициализирована отдельным согласованным действием после проверки кандидата.
 
-Нужны Git, Python 3.14 с `venv`, серверные и клиентские утилиты PostgreSQL 19. Базовые версии закреплены в `.python-version` и CI. Клонируйте проект и установите зависимости.
+- [Канон](docs/veqta-canon.md)
+- [Дорожная карта](docs/backend-roadmap.md)
+- [Генеральный проект данных](docs/data-foundation.md)
+- [Целевая архитектура](docs/platform-architecture.md)
+- [Reference 04 и Foundation](docs/to-be/README.md)
 
-```bash
-git clone https://github.com/lazuale/veqta-platform.git
-cd veqta-platform
-python3.14 -m venv .venv
-source .venv/bin/activate
-python -m pip install --require-hashes -r requirements.lock
-```
-
-Далее [создайте локальный кластер PostgreSQL и запустите Django](docs/getting-started.md). Инструкция включает пример первой заявки с вымышленным сотрудником. После входа откройте [/admin/](http://127.0.0.1:8000/admin/) для настройки организаций и СИЗ и [/workwear/](http://127.0.0.1:8000/workwear/) для заявок.
-
-Первая миграция создаёт схему Workwear. Последующие миграции закрепляют права, защищают журналы и кадровый справочник и уточняют сообщения PostgreSQL. Чистая установка применяет всю цепочку миграций. Для действующих баз предусмотрено штатное обновление. [Серверная установка](docs/deployment.md) описывает независимые DEV и PROD с Gunicorn, Nginx и systemd.
-
-## Архитектура
-
-Границы приложений, ответственность модулей, API и устройство PostgreSQL описаны в [архитектуре проекта](docs/architecture.md).
-
-## Документация
-
-- [VEQTA Foundation — канон, целевая архитектура и Reference 04](docs/to-be/README.md)
-
-- [Локальный запуск и первый вход](docs/getting-started.md)
-- [Архитектура, HTTP API и PostgreSQL](docs/architecture.md)
-- [Обязательный технологический и архитектурный стандарт интерфейса](docs/ui-platform-standard.md)
-- [Задачи и настройка доступа](docs/tasks.md)
-- [Работа с заявками](docs/workwear.md)
-- [Результат первоначальной загрузки исторических заявок](docs/historical-import.md)
-- [Организации и каталог СИЗ](docs/directories.md)
-- [Приём справочника 1С](docs/import-1c.md)
-- [Установка, конфигурация и обновление сервера](docs/deployment.md)
-- [Диагностика, резервное копирование и восстановление](docs/operations.md)
-- [Команды тестирования и CI](docs/testing.md)
+Python и зависимости закреплены в `.python-version`, `requirements.lock`; PostgreSQL 19. CI проверяет чистую установку, роли и восстановление в одноразовом кластере. Серверные процедуры старого выпуска приведены в Git-снимке, не являются инструкцией по миграции новой сборки. Действующие DEV-роли/конфигурация сохраняются; серверный сброс не входит в этот коммит.

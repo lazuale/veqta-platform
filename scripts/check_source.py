@@ -69,7 +69,7 @@ SVG_ATTRIBUTES = {
 }
 ALLOWED_NAMES = {".gitignore", ".gitattributes", ".python-version", "pyproject.toml"}
 VENDOR_MANIFEST = Path("docs/vendor-assets.json")
-APPLICATIONS = {"portal", "tasks", "workwear"}
+APPLICATIONS = {"portal", "accounts", "directories", "tasks", "documents", "workwear"}
 
 
 def inspect_imports(path, text):
@@ -89,7 +89,7 @@ def inspect_imports(path, text):
             continue
         for module in modules:
             target = module.split(".", 1)[0]
-            if target in APPLICATIONS and target != app:
+            if target in APPLICATIONS and target != app and target != "directories":
                 problems.append(f"Строка {node.lineno}. Прямой импорт {module} из приложения {app}")
     return problems
 

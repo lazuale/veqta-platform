@@ -488,7 +488,7 @@ class ServerApplyTests(unittest.TestCase):
 
     def setUp(self):
         DeploymentChecks.setUp(self)
-        self.app = self.path / "opt/veqta-prod"
+        self.app = self.path / "opt/veqta-dev"
         (self.app / ".git").mkdir(parents=True)
         (self.app / ".venv/bin").mkdir(parents=True)
         shutil.copytree(ROOT / "deploy", self.app / "deploy")
@@ -521,18 +521,18 @@ class ServerApplyTests(unittest.TestCase):
                 "synthetic"
             )
         config = (
-            (ROOT / "deploy/prod.env.example")
+            (ROOT / "deploy/dev.env.example")
             .read_text()
             .replace("__HOSTNAME__", "release.example.invalid")
         )
         config = config.replace("DB_PASSWORD=\n", "DB_PASSWORD=synthetic\n")
         config = config.replace("/var/www/", str(self.path) + "/var/www/")
-        (self.path / "etc/veqta/prod.env").write_text(config)
+        (self.path / "etc/veqta/dev.env").write_text(config)
         (self.path / "etc/veqta/prod-migrate.env").write_text(
-            config.replace("DB_USER=svc_platform_prod\n", "DB_USER=svc_platform_prod_migrator\n")
+            config.replace("DB_USER=svc_platform_dev\n", "DB_USER=svc_platform_dev_migrator\n")
         )
-        self.site = self.path / "etc/nginx/sites-available/veqta-prod"
-        self.link = self.path / "etc/nginx/sites-enabled/veqta-prod"
+        self.site = self.path / "etc/nginx/sites-available/veqta-dev"
+        self.link = self.path / "etc/nginx/sites-enabled/veqta-dev"
         self.script("runuser", '#!/bin/sh\nshift 3\nexec "$@"\n')
         self.script("id", "#!/bin/sh\nexit 0\n")
         self.script(
@@ -541,7 +541,7 @@ class ServerApplyTests(unittest.TestCase):
 case "$2" in
   %U:%G) echo root:root;;
   %U) echo root;;
-  *) case "$3" in *-migrate.env) echo root:root:600;; *) echo root:veqta-prod:640;; esac;;
+  *) case "$3" in *-migrate.env) echo root:root:600;; *) echo root:veqta-dev:640;; esac;;
 esac
 """,
         )
@@ -584,28 +584,28 @@ echo "$*" >> "$VEQTA_TEST_DIR/systemctl.log"
 if [ "$1" = show ]; then
     active=inactive
     sub=dead
-    if grep -qx 'restart veqta-prod.service' "$VEQTA_TEST_DIR/systemctl.log"; then
+    if grep -qx 'restart veqta-dev.service' "$VEQTA_TEST_DIR/systemctl.log"; then
         active=active
         sub=running
     fi
-    actor=veqta-prod
+    actor=veqta-dev
     dropins=
     workers=2
-    env_file="$VEQTA_TEST_DIR/etc/veqta/prod.env"
+    env_file="$VEQTA_TEST_DIR/etc/veqta/dev.env"
     protect=strict
-    if [ "$VEQTA_TEST_MODE" = wrong-systemd-user ]; then actor=veqta-dev; fi
-    if [ "$VEQTA_TEST_MODE" = wrong-systemd-dropin ]; then dropins=/etc/systemd/system/veqta-prod.service.d/override.conf; fi
+    if [ "$VEQTA_TEST_MODE" = wrong-systemd-user ]; then actor=veqta-prod; fi
+    if [ "$VEQTA_TEST_MODE" = wrong-systemd-dropin ]; then dropins=/etc/systemd/system/veqta-dev.service.d/override.conf; fi
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-execstart ]; then workers=1; fi
-    if [ "$VEQTA_TEST_MODE" = wrong-systemd-env ]; then env_file="$VEQTA_TEST_DIR/etc/veqta/dev.env"; fi
+    if [ "$VEQTA_TEST_MODE" = wrong-systemd-env ]; then env_file="$VEQTA_TEST_DIR/etc/veqta/prod.env"; fi
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-hardening ]; then protect=no; fi
     home=yes
     if [ "$VEQTA_TEST_MODE" = wrong-systemd-home ]; then home=no; fi
-    exec_path="$VEQTA_TEST_DIR/opt/veqta-prod/.venv/bin/gunicorn"
-    exec_argv="$exec_path config.wsgi:application --bind 127.0.0.1:8765 --workers $workers --timeout 120 --error-logfile - --no-control-socket"
+    exec_path="$VEQTA_TEST_DIR/opt/veqta-dev/.venv/bin/gunicorn"
+    exec_argv="$exec_path config.wsgi:application --bind 127.0.0.1:8767 --workers $workers --timeout 120 --error-logfile - --no-control-socket"
     printf '%s\\n' \\
-      "ActiveState=$active" "SubState=$sub" "User=$actor" 'Group=veqta-prod' \\
-      "WorkingDirectory=$VEQTA_TEST_DIR/opt/veqta-prod" 'NeedDaemonReload=no' \\
-      "FragmentPath=$VEQTA_TEST_DIR/etc/systemd/system/veqta-prod.service" "DropInPaths=$dropins" \\
+      "ActiveState=$active" "SubState=$sub" "User=$actor" 'Group=veqta-dev' \\
+      "WorkingDirectory=$VEQTA_TEST_DIR/opt/veqta-dev" 'NeedDaemonReload=no' \\
+      "FragmentPath=$VEQTA_TEST_DIR/etc/systemd/system/veqta-dev.service" "DropInPaths=$dropins" \\
       'Type=simple' 'Restart=on-failure' 'RestartUSec=5s' 'UMask=0027' \\
       'NoNewPrivileges=yes' 'PrivateTmp=yes' "ProtectSystem=$protect" "ProtectHome=$home" \\
       "EnvironmentFiles=$(if [ "$VEQTA_TEST_MODE" = braced-systemd-env ]; then printf '{ path=%s (ignore_errors=no) }' "$env_file"; else printf '%s (ignore_errors=no)' "$env_file"; fi)" \\
@@ -616,10 +616,12 @@ fi
 """,
         )
         self.fake_curl()
+        curl = self.bin / "curl"
+        curl.write_text(curl.read_text().replace("veqta_prod_csrf", "veqta_dev_csrf"))
 
     def apply(self, mode="ok"):
         return subprocess.run(
-            ["bash", str(self.scripts / "server_apply.sh"), "prod", "--migrate"],
+            ["bash", str(self.scripts / "server_apply.sh"), "dev", "--migrate"],
             env=self.env | {"VEQTA_TEST_MODE": mode},
             capture_output=True,
             text=True,
@@ -636,17 +638,17 @@ fi
             self.assertIn("server_name release.example.invalid;", self.site.read_text())
             self.assertEqual(self.link.resolve(), self.site)
             self.assertEqual(neighbor.read_text(), "unchanged neighbor")
-        self.assertNotIn("veqta-dev", (self.path / "systemctl.log").read_text())
+        self.assertNotIn("veqta-prod", (self.path / "systemctl.log").read_text())
 
     def test_unit_is_checked_before_start_without_requiring_active_state(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         calls = (self.path / "systemctl.log").read_text().splitlines()
         reload_index = calls.index("daemon-reload")
-        enable_index = calls.index("enable veqta-prod.service")
-        restart_index = calls.index("restart veqta-prod.service")
+        enable_index = calls.index("enable veqta-dev.service")
+        restart_index = calls.index("restart veqta-dev.service")
         show_indexes = [
-            i for i, line in enumerate(calls) if line.startswith("show veqta-prod.service")
+            i for i, line in enumerate(calls) if line.startswith("show veqta-dev.service")
         ]
         self.assertLess(reload_index, show_indexes[0])
         self.assertLess(show_indexes[0], enable_index)
@@ -740,7 +742,7 @@ fi
         self.assertFalse((self.path / "systemctl.log").exists())
 
     def test_insecure_checkout_is_rejected_before_mutation(self):
-        self.script("find", "#!/bin/sh\necho /opt/veqta-prod/config/settings.py\n")
+        self.script("find", "#!/bin/sh\necho /opt/veqta-dev/config/settings.py\n")
         result = self.apply()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("недоверенный каталог пути checkout", result.stderr)
