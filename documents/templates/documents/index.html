@@ -8,7 +8,10 @@
         <p class="text-body-secondary mb-0">Зарегистрированные оригиналы департамента.</p>
         </div>
         {% if perms.documents.add_document %}
-            <a class="btn btn-primary" href="{% url 'documents:register' %}">Добавить документ</a>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-outline-primary" href="{% url 'documents:register_batch' %}">Добавить несколько</a>
+                <a class="btn btn-primary" href="{% url 'documents:register' %}">Добавить документ</a>
+            </div>
         {% endif %}
     </header>
     <form class="row g-2 align-items-start mb-3"

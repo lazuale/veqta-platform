@@ -139,3 +139,85 @@ class DocumentUploadTests(TransactionTestCase):
         self.assertFalse(DocumentRegistration.objects.exists())
         self.assertFalse(list(self.staging.iterdir()))
         self.assertEqual(self.post(ticket).status_code, 302)
+
+
+    def batch_ticket(self):
+        return self.client.get(reverse("documents:register_batch")).context["ticket"]
+
+    def batch_post(self, ticket, **overrides):
+        return self.client.post(reverse("documents:register_batch"), {
+            "batch_ticket": ticket, "document_type": self.kind.pk,
+            "title": "Общий отчёт", "direction": self.direction.pk,
+            "organization_scope": "common", "document_date": "2026-12-14",
+            "form-TOTAL_FORMS": "3", "form-INITIAL_FORMS": "0",
+            **overrides,
+        })
+
+    def test_batch_inherits_metadata_and_retries_individual_positions(self):
+        ticket = self.batch_ticket()
+        response = self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"first"),
+            "form-1-original": SimpleUploadedFile("second.txt", b"second"),
+            "form-1-title": "Уточнение",
+        })
+        self.assertEqual(response.status_code, 200)
+        first = Document.objects.get(original_filename="first.txt")
+        second = Document.objects.get(original_filename="second.txt")
+        self.assertEqual(first.title, "Общий отчёт")
+        self.assertEqual(second.title, "Уточнение")
+        self.assertEqual(first.document_type, second.document_type)
+        self.assertEqual((self.archive / first.relative_path).read_bytes(), b"first")
+        self.assertEqual((self.archive / second.relative_path).read_bytes(), b"second")
+        retry = self.batch_post(ticket, **{
+            "form-1-original": SimpleUploadedFile("second.txt", b"second"),
+            "form-1-title": "Уточнение",
+        })
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.context["originals"].forms[0].result["document_id"], first.pk)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertEqual(DocumentEvent.objects.count(), 2)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_batch_partial_duplicate_and_confirmation(self):
+        ticket = self.batch_ticket()
+        response = self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"same"),
+            "form-1-original": SimpleUploadedFile("second.txt", b"same"),
+            "form-2-original": SimpleUploadedFile("third.txt", b"distinct"),
+        })
+        self.assertEqual(response.status_code, 409)
+        rows = response.context["originals"].forms
+        self.assertEqual(rows[0].result["status"], 302)
+        self.assertEqual(rows[2].result["status"], 302)
+        confirmation = rows[1].result["confirmation"]
+        self.assertEqual(Document.objects.count(), 2)
+        accepted = self.batch_post(ticket, **{
+            "form-1-original": SimpleUploadedFile("second.txt", b"same"),
+            "form-1-confirmation": confirmation,
+        })
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(Document.objects.count(), 3)
+        self.assertEqual(DocumentRegistration.objects.count(), 3)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_batch_validates_context_before_any_registration(self):
+        ticket = self.batch_ticket()
+        response = self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"first"),
+            "form-1-original": SimpleUploadedFile("second.txt", b"second"),
+            "form-1-separate_context": "on",
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(list(self.staging.iterdir()))
+        self.client.force_login(self.other)
+        self.assertEqual(self.batch_post(ticket).status_code, 403)
+
+    def test_batch_total_limit(self):
+        response = self.batch_post(self.batch_ticket(), **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"x" * DEV_MAX_ORIGINAL_BYTES),
+            "form-1-original": SimpleUploadedFile("second.txt", b"y"),
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(DocumentRegistration.objects.exists())
+        self.assertFalse(list(self.staging.iterdir()))

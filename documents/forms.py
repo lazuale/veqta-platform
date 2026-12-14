@@ -1,3 +1,4 @@
+from copy import deepcopy
 from typing import ClassVar
 
 from django import forms
@@ -44,15 +45,7 @@ class DocumentFilterForm(forms.Form):
 DEV_MAX_ORIGINAL_BYTES = 1024 * 1024
 
 
-class DocumentRegistrationForm(forms.ModelForm):
-    original = forms.FileField(
-        label="Оригинальный файл", max_length=255,
-        widget=forms.ClearableFileInput(attrs={"class": "form-control"}),
-        help_text="Один синтетический файл DEV, до 1 МиБ.",
-    )
-    registration_key = forms.CharField(widget=forms.HiddenInput)
-    confirmation = forms.CharField(required=False, widget=forms.HiddenInput)
-
+class DocumentMetadataForm(forms.ModelForm):
     class Meta:
         model = Document
         fields = (
@@ -79,12 +72,6 @@ class DocumentRegistrationForm(forms.ModelForm):
         self.fields["organizations"].queryset = Organization.objects.filter(is_active=True)
         self.fields["title"].label = "Содержание документа"
 
-    def clean_original(self):
-        original = self.cleaned_data["original"]
-        if original.size > DEV_MAX_ORIGINAL_BYTES:
-            raise forms.ValidationError("В DEV допустим файл до 1 МиБ.")
-        return original
-
     def clean(self):
         data = super().clean()
         if (
@@ -99,3 +86,65 @@ class DocumentRegistrationForm(forms.ModelForm):
         elif not start and not data.get("document_date"):
             self.add_error("document_date", "Укажите дату документа или отчётный период.")
         return data
+
+
+class DocumentRegistrationForm(DocumentMetadataForm):
+    original = forms.FileField(
+        label="Оригинальный файл", max_length=255,
+        widget=forms.ClearableFileInput(attrs={"class": "form-control"}),
+        help_text="Один синтетический файл DEV, до 1 МиБ.",
+    )
+    registration_key = forms.CharField(widget=forms.HiddenInput)
+    confirmation = forms.CharField(required=False, widget=forms.HiddenInput)
+
+    def clean_original(self):
+        original = self.cleaned_data["original"]
+        if original.size > DEV_MAX_ORIGINAL_BYTES:
+            raise forms.ValidationError("В DEV допустим файл до 1 МиБ.")
+        return original
+
+
+BATCH_MAX_FILES = 3
+CONTEXT_FIELDS = (
+    "direction", "organization_scope", "organizations",
+    "period_start", "period_end", "document_date",
+)
+
+
+class BatchOriginalForm(forms.Form):
+    original = forms.FileField(
+        label="Оригинальный файл", required=False, max_length=255,
+        widget=forms.ClearableFileInput(attrs={"class": "form-control"}),
+    )
+    title = forms.CharField(
+        label="Уточнение содержания", required=False, max_length=255,
+        widget=forms.TextInput(attrs={"class": "form-control"}),
+    )
+    document_type = forms.ModelChoiceField(
+        label="Вид документа", queryset=DocumentType.objects.filter(is_active=True),
+        required=False, empty_label="Как у группы",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    separate_context = forms.BooleanField(
+        label="Другой отчётный контекст", required=False,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+    confirmation = forms.CharField(required=False, widget=forms.HiddenInput)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        metadata = DocumentMetadataForm()
+        for name in CONTEXT_FIELDS:
+            field = deepcopy(metadata.fields[name])
+            field.required = False
+            self.fields[name] = field
+
+    @property
+    def context_fields(self):
+        return [self[name] for name in CONTEXT_FIELDS]
+
+
+BatchOriginalFormSet = forms.formset_factory(
+    BatchOriginalForm, extra=BATCH_MAX_FILES, max_num=BATCH_MAX_FILES,
+    absolute_max=BATCH_MAX_FILES, validate_max=True,
+)

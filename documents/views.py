@@ -3,7 +3,7 @@ import logging
 import os
 import stat
 import subprocess
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
@@ -16,7 +16,14 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
-from .forms import DocumentFilterForm, DocumentRegistrationForm
+from .forms import (
+    CONTEXT_FIELDS,
+    DEV_MAX_ORIGINAL_BYTES,
+    BatchOriginalFormSet,
+    DocumentFilterForm,
+    DocumentMetadataForm,
+    DocumentRegistrationForm,
+)
 from .models import Document, DocumentRegistration
 from .registration import (
     DuplicateOriginals,
@@ -151,10 +158,22 @@ def register(request):
         form.add_error(None, "Форма устарела. Откройте новую регистрацию.")
         return _registration_response(request, form, status=400)
 
+    result = _submit_original(request.user, form, key)
+    if result["status"] == 302:
+        return redirect("documents:detail", pk=result["document_id"])
+    return _registration_response(
+        request, form, duplicates=result.get("duplicates", ()),
+        confirmation=result.get("confirmation", ""), status=result["status"],
+    )
+
+
+def _submit_original(actor, form, key):
+    """Единственный HTTP-протокол одного оригинала, включая повтор и дубликаты."""
+    data = form.cleaned_data
     original = data["original"]
     content = original.read()
     document = form.save(commit=False)
-    document.registered_by = request.user
+    document.registered_by = actor
     document.original_filename = original.name
     organization_ids = [organization.pk for organization in data["organizations"]]
     try:
@@ -174,21 +193,21 @@ def register(request):
                 confirmed = tuple(decision["ids"])
             except (signing.BadSignature, KeyError, TypeError, ValueError):
                 form.add_error(None, "Файл или реквизиты изменились. Начните новую регистрацию.")
-                return _registration_response(request, form, status=400)
+                return {"status": 400}
 
         existing = DocumentRegistration.objects.filter(pk=key).first()
         if existing is not None:
             if existing.payload != payload:
                 form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
-                return _registration_response(request, form, status=409)
+                return {"status": 409}
             result = finish_registration(key, archive_root=archive, staging_root=staging)
-            return redirect("documents:detail", pk=result.pk)
+            return {"status": 302, "document_id": result.pk}
 
         try:
             staged = stage_upload(staging, [content], key=key)
         except FileExistsError:
             form.add_error(None, f"Операция {key} уже выполняется или требует проверки.")
-            return _registration_response(request, form, status=409)
+            return {"status": 409}
 
         # Первый запрос мог завершить COMMIT и очистить staging между
         # начальным SELECT и нашим эксклюзивным созданием файла.
@@ -196,16 +215,16 @@ def register(request):
         if existing is not None:
             if existing.document_id is None:
                 form.add_error(None, f"Операция {key} требует операторской проверки.")
-                return _registration_response(request, form, status=409)
+                return {"status": 409}
             staged.path.unlink()
             if existing.payload != payload:
                 form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
-                return _registration_response(request, form, status=409)
-            return redirect("documents:detail", pk=existing.document_id)
+                return {"status": 409}
+            return {"status": 302, "document_id": existing.document_id}
 
         try:
             result = register_employee_original(
-                actor=request.user, document=document, staged=staged,
+                actor=actor, document=document, staged=staged,
                 organization_ids=organization_ids, confirmed_duplicate_ids=confirmed,
             )
         except DuplicateOriginals as conflict:
@@ -217,22 +236,107 @@ def register(request):
                 salt=CONFIRMATION_SALT,
             )
             duplicates = Document.objects.filter(pk__in=conflict.document_ids)
-            return _registration_response(
-                request, form, duplicates=duplicates, confirmation=confirmation, status=409,
-            )
+            return {"status": 409, "duplicates": duplicates, "confirmation": confirmation}
         except ValidationError:
             # При обычном отказе до намерения разрешаем исправить форму.
             # При наличии намерения или ошибке БД не удаляем staging.
             if not DocumentRegistration.objects.filter(pk=key).exists():
                 staged.path.unlink()
             raise
-        return redirect("documents:detail", pk=result.pk)
+        return {"status": 302, "document_id": result.pk}
     except ValidationError as error:
         form.add_error(None, error.messages)
-        return _registration_response(request, form, status=400)
+        return {"status": 400}
     except (OSError, ValueError, DatabaseError, subprocess.SubprocessError):
         logger.exception("HTTP-регистрация %s не завершена", key)
         form.add_error(
             None, f"Регистрация {key} не завершена. Повторите эту форму или обратитесь к администратору.",
         )
-        return _registration_response(request, form, status=503)
+        return {"status": 503}
+
+
+BATCH_SALT = "documents.batch"
+
+
+def _batch_response(request, common, originals, ticket, *, status=200):
+    return render(request, "documents/register_batch.html", {
+        "common": common, "originals": originals, "ticket": ticket,
+    }, status=status)
+
+
+@never_cache
+@login_required
+@permission_required(("documents.view_document", "documents.add_document"), raise_exception=True)
+@require_http_methods(["GET", "POST"])
+def register_batch(request):
+    if request.method == "GET":
+        ticket = signing.dumps(
+            {"actor": request.user.pk, "key": uuid4().hex}, salt=BATCH_SALT,
+        )
+        return _batch_response(request, DocumentMetadataForm(), BatchOriginalFormSet(), ticket)
+
+    ticket = request.POST.get("batch_ticket", "")
+    common = DocumentMetadataForm(request.POST)
+    originals = BatchOriginalFormSet(request.POST, request.FILES)
+    if not common.is_valid() or not originals.is_valid():
+        return _batch_response(request, common, originals, ticket, status=400)
+    try:
+        batch = signing.loads(ticket, salt=BATCH_SALT, max_age=TICKET_MAX_AGE)
+        if batch["actor"] != request.user.pk:
+            raise signing.BadSignature("Wrong actor")
+        batch_key = UUID(batch["key"])
+    except (signing.BadSignature, KeyError, TypeError, ValueError):
+        common.add_error(None, "Форма устарела. Откройте новую регистрацию группы.")
+        return _batch_response(request, common, originals, ticket, status=400)
+
+    selected = []
+    for index, row in enumerate(originals):
+        original = row.cleaned_data.get("original")
+        if len(request.FILES.getlist(row.add_prefix("original"))) > 1:
+            row.add_error("original", "В каждой позиции допустим один файл.")
+            return _batch_response(request, common, originals, ticket, status=400)
+        if original:
+            selected.append((index, row, original))
+    if not selected or sum(original.size for _, _, original in selected) > DEV_MAX_ORIGINAL_BYTES:
+        common.add_error(None, "Выберите файлы суммарным размером до 1 МиБ.")
+        return _batch_response(request, common, originals, ticket, status=400)
+
+    prepared = []
+    # Проверяем все выбранные реквизиты до первой записи.
+    for index, row, original in selected:
+        data = request.POST.copy()
+        for name in ("title", "document_type"):
+            if row.cleaned_data.get(name):
+                data.setlist(name, request.POST.getlist(row.add_prefix(name)))
+        if row.cleaned_data.get("separate_context"):
+            for name in CONTEXT_FIELDS:
+                data.setlist(name, request.POST.getlist(row.add_prefix(name)))
+        data["registration_key"] = ticket
+        data["confirmation"] = row.cleaned_data.get("confirmation", "")
+        form = DocumentRegistrationForm(data, {"original": original})
+        if not form.is_valid():
+            for field, errors in form.errors.items():
+                label = form.fields[field].label if field in form.fields else ""
+                row.add_error(None, [f"{label or ''}: {error}" for error in errors])
+        prepared.append((row, form, uuid5(batch_key, str(index))))
+    if any(row.errors for row, _, _ in prepared):
+        return _batch_response(request, common, originals, ticket, status=400)
+
+    # Пустые позиции могут уже быть зарегистрированы при предыдущем POST.
+    for index, row in enumerate(originals):
+        if not row.cleaned_data.get("original"):
+            existing = DocumentRegistration.objects.filter(
+                pk=uuid5(batch_key, str(index)), document__isnull=False,
+                payload__registered_by_id=request.user.pk,
+            ).first()
+            if existing is not None:
+                row.result = {"status": 302, "document_id": existing.document_id}
+
+    status = 200
+    for row, form, key in prepared:
+        row.result = _submit_original(request.user, form, key)
+        if row.result["status"] != 302:
+            status = max(status, row.result["status"])
+            for errors in form.errors.values():
+                row.add_error(None, list(errors))
+    return _batch_response(request, common, originals, ticket, status=status)
