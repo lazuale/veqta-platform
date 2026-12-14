@@ -7,8 +7,21 @@
         <h1 class="h3 mt-2 mb-1 text-break">{{ document.title }}</h1>
         <p class="small text-body-secondary mb-0">Документ № {{ document.pk }} · {{ document.document_type }}</p>
     </div>
-    <a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>
+    <div class="d-flex flex-wrap gap-2">
+        {% if perms.documents.change_document and not pending %}
+            <a class="btn btn-outline-secondary" href="{% url 'documents:reclassify' document.pk %}">Изменить классификацию</a>
+        {% endif %}
+        <a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>
+    </div>
 </header>
+{% if pending %}
+    <div class="alert alert-warning" role="status">
+        Изменение классификации ещё не завершено.
+        {% if pending.applied %}Новые реквизиты сохранены; прежний путь требует очистки.
+        {% else %}Пока действуют исходные реквизиты.{% endif %}
+        Операция {{ pending.pk }}. Обратитесь к администратору.
+    </div>
+{% endif %}
 <section class="card mb-3" aria-labelledby="document-metadata">
     <div class="card-body">
         <h2 class="h5 mb-3" id="document-metadata">Реквизиты</h2>
@@ -35,6 +48,12 @@
             <li class="list-group-item">
                 <div class="fw-semibold">{{ event.get_kind_display }}</div>
                 <div class="small text-body-secondary">{{ event.created_at|date:"d.m.Y H:i" }} · {{ event.actor }}</div>
+                {% if event.kind == 'reclassified' %}
+                    <div class="small mt-2 text-break">
+                        <div>Было: {{ event.details.before.title }} · {{ event.details.before.relative_path }}</div>
+                        <div>Стало: {{ event.details.after.title }} · {{ event.details.after.relative_path }}</div>
+                    </div>
+                {% endif %}
             </li>
         {% empty %}
             <li class="list-group-item text-body-secondary">Нет событий.</li>

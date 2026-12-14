@@ -22,9 +22,16 @@ from .forms import (
     BatchOriginalFormSet,
     DocumentFilterForm,
     DocumentMetadataForm,
+    DocumentReclassificationForm,
     DocumentRegistrationForm,
 )
-from .models import Document, DocumentRegistration
+from .models import Document, DocumentReclassification, DocumentRegistration
+from .reclassification import (
+    ReclassificationConflict,
+    classification_snapshot,
+    finish_reclassification,
+    prepare_reclassification,
+)
 from .registration import (
     DuplicateOriginals,
     finish_registration,
@@ -82,7 +89,8 @@ def detail(request, pk):
         ).prefetch_related("organizations", "events__actor"),
         pk=pk,
     )
-    return render(request, "documents/detail.html", {"document": document})
+    pending = DocumentReclassification.objects.filter(document=document, completed=False).first()
+    return render(request, "documents/detail.html", {"document": document, "pending": pending})
 
 
 @never_cache
@@ -119,6 +127,7 @@ def download(request, pk):
 logger = logging.getLogger(__name__)
 REGISTRATION_SALT = "documents.registration"
 CONFIRMATION_SALT = "documents.duplicate"
+RECLASSIFICATION_SALT = "documents.reclassification"
 TICKET_MAX_AGE = 3600
 
 
@@ -340,3 +349,69 @@ def register_batch(request):
             for errors in form.errors.values():
                 row.add_error(None, list(errors))
     return _batch_response(request, common, originals, ticket, status=status)
+
+
+@never_cache
+@login_required
+@permission_required(("documents.view_document", "documents.change_document"), raise_exception=True)
+@require_http_methods(["GET", "POST"])
+def reclassify(request, pk):
+    document = get_object_or_404(
+        Document.objects.select_related("direction", "document_type").prefetch_related("organizations"),
+        pk=pk,
+    )
+    if request.method == "GET":
+        if DocumentReclassification.objects.filter(document=document, completed=False).exists():
+            return redirect("documents:detail", pk=pk)
+        version = signing.dumps(
+            {"actor": request.user.pk, "document": pk, "snapshot": classification_snapshot(document)},
+            salt=RECLASSIFICATION_SALT,
+        )
+        form = DocumentReclassificationForm(instance=document, initial={"version": version})
+        return render(request, "documents/reclassify.html", {"document": document, "form": form})
+
+    form = DocumentReclassificationForm(request.POST)
+
+    def rejected(status):
+        return render(request, "documents/reclassify.html", {
+            "document": document, "form": form,
+        }, status=status)
+
+    if not form.is_valid():
+        return rejected(400)
+    try:
+        version = signing.loads(
+            form.cleaned_data["version"], salt=RECLASSIFICATION_SALT, max_age=TICKET_MAX_AGE,
+        )
+        if version["actor"] != request.user.pk or version["document"] != pk:
+            raise signing.BadSignature("Wrong document or actor")
+        expected = version["snapshot"]
+    except (signing.BadSignature, KeyError, TypeError, ValueError):
+        form.add_error(None, "Форма устарела. Откройте актуальную карточку.")
+        return rejected(400)
+
+    operation = None
+    try:
+        operation = prepare_reclassification(
+            actor=request.user, document_id=pk, metadata=form.save(commit=False),
+            organization_ids=[org.pk for org in form.cleaned_data["organizations"]],
+            expected_snapshot=expected,
+        )
+        finish_reclassification(operation.pk)
+    except ReclassificationConflict as error:
+        form.add_error(None, error.messages)
+        return rejected(409)
+    except ValidationError as error:
+        if operation is None:
+            form.add_error(None, error.messages)
+            return rejected(400)
+        logger.exception("Переклассификация %s требует восстановления", operation.pk)
+        form.add_error(None, f"Операция {operation.pk} не завершена. Обратитесь к администратору.")
+        return rejected(503)
+    except (OSError, ValueError, DatabaseError, subprocess.SubprocessError):
+        logger.exception("Изменение классификации документа %s не завершено", pk)
+        form.add_error(
+            None, "Изменение не подтверждено. Проверьте карточку документа или обратитесь к администратору.",
+        )
+        return rejected(503)
+    return redirect("documents:detail", pk=pk)

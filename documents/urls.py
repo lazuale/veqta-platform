@@ -10,4 +10,5 @@ urlpatterns = [
     path("register/batch/", views.register_batch, name="register_batch"),
     path("<int:pk>/", views.detail, name="detail"),
     path("<int:pk>/download/", views.download, name="download"),
+    path("<int:pk>/reclassify/", views.reclassify, name="reclassify"),
 ]

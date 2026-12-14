@@ -30,13 +30,22 @@ FIELDS = (
 DATES = ("document_date", "period_start", "period_end")
 
 
+class ReclassificationConflict(ValidationError):
+    """Текущее состояние документа не допускает эту команду."""
+
+
 def _snapshot(document):
     values = {name: getattr(document, name) for name in FIELDS}
     for name in DATES:
         if values[name] is not None:
             values[name] = values[name].isoformat()
-    values["organization_ids"] = sorted(document.organizations.values_list("pk", flat=True))
+    values["organization_ids"] = sorted(organization.pk for organization in document.organizations.all())
     return values
+
+
+def classification_snapshot(document):
+    """Снимок исходных реквизитов и фактического пути для защиты формы."""
+    return {**_snapshot(document), "relative_path": document.relative_path}
 
 
 def _assign(document, payload):
@@ -47,7 +56,9 @@ def _assign(document, payload):
         setattr(document, name, value)
 
 
-def prepare_reclassification(*, actor, document_id, metadata: Document, organization_ids=()):
+def prepare_reclassification(
+    *, actor, document_id, metadata: Document, organization_ids=(), expected_snapshot=None,
+):
     """metadata — только проверенные предметные реквизиты; оригинал берём из БД."""
     if not actor.is_active or not actor.has_perms(("documents.view_document", "documents.change_document")):
         raise PermissionDenied
@@ -56,7 +67,9 @@ def prepare_reclassification(*, actor, document_id, metadata: Document, organiza
     with transaction.atomic(durable=True):
         document = Document.objects.select_for_update().get(pk=document_id)
         if DocumentReclassification.objects.filter(document=document, completed=False).exists():
-            raise ValidationError("Предыдущее изменение классификации ещё не завершено.")
+            raise ReclassificationConflict("Предыдущее изменение классификации ещё не завершено.")
+        if expected_snapshot is not None and classification_snapshot(document) != expected_snapshot:
+            raise ReclassificationConflict("Документ уже изменён. Откройте актуальную карточку.")
         registration = DocumentRegistration.objects.filter(document=document).first()
         if registration is not None:
             staged = staging / f"{registration.pk.hex}.part"

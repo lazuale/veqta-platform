@@ -9,7 +9,8 @@ from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TransactionTestCase, override_settings
+from django.test import Client, TransactionTestCase, override_settings
+from django.urls import reverse
 
 from directories.models import Direction
 from documents.models import (
@@ -146,3 +147,74 @@ class DocumentReclassificationTests(TransactionTestCase):
         self.assertFalse(self.old.samefile(target))
         self.document.refresh_from_db()
         self.assertEqual(self.document.relative_path, operation.source_path)
+
+
+    def edit_data(self, title="Новый контекст"):
+        url = reverse("documents:reclassify", args=[self.document.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        return url, {
+            "version": response.context["form"]["version"].value(),
+            "title": title, "document_type": self.kind.pk, "direction": self.direction.pk,
+            "organization_scope": "common", "document_date": "2026-12-14",
+        }
+
+    def test_http_change_and_stale_form(self):
+        self.client.force_login(self.actor)
+        url, data = self.edit_data()
+        self.assertContains(self.client.get(url), self.document.title)
+        result = self.client.post(url, data)
+        detail = reverse("documents:detail", args=[self.document.pk])
+        self.assertRedirects(result, detail)
+        self.document.refresh_from_db()
+        self.assertEqual(self.document.title, "Новый контекст")
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(DocumentEvent.objects.count(), 2)
+        self.assertContains(self.client.get(detail), "Было:")
+        self.assertContains(self.client.get(detail), "Стало:")
+        self.assertEqual(self.client.post(url, {**data, "title": "Устаревшее изменение"}).status_code, 409)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertEqual(DocumentEvent.objects.count(), 2)
+        self.assertFalse(self.old.exists())
+
+    def test_http_permissions_csrf_and_signature(self):
+        self.client.force_login(self.actor)
+        url, data = self.edit_data()
+        self.assertEqual(self.client.post(url, {**data, "version": "bad"}).status_code, 400)
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.actor)
+        self.assertEqual(csrf.post(url, data).status_code, 403)
+        self.other.user_permissions.add(Permission.objects.get(
+            content_type__app_label="documents", codename="view_document",
+        ))
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.assertNotContains(
+            self.client.get(reverse("documents:detail", args=[self.document.pk])),
+            "Изменить классификацию",
+        )
+        self.other.user_permissions.add(Permission.objects.get(
+            content_type__app_label="documents", codename="change_document",
+        ))
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.assertFalse(DocumentReclassification.objects.exists())
+
+    def test_http_pending_cleanup_is_visible_and_resumable(self):
+        self.client.force_login(self.actor)
+        url, data = self.edit_data()
+        with patch(
+            "documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted"),
+        ):
+            response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 503)
+        operation = DocumentReclassification.objects.get()
+        self.assertTrue(operation.applied)
+        self.assertFalse(operation.completed)
+        detail = reverse("documents:detail", args=[self.document.pk])
+        self.assertContains(self.client.get(detail), "прежний путь требует очистки")
+        self.assertRedirects(self.client.get(url), detail)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        finish_reclassification(operation.pk)
+        self.assertNotContains(self.client.get(detail), "Изменение классификации ещё не завершено")
+        self.assertEqual(DocumentEvent.objects.count(), 2)

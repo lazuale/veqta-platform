@@ -88,6 +88,10 @@ class DocumentMetadataForm(forms.ModelForm):
         return data
 
 
+class DocumentReclassificationForm(DocumentMetadataForm):
+    version = forms.CharField(widget=forms.HiddenInput)
+
+
 class DocumentRegistrationForm(DocumentMetadataForm):
     original = forms.FileField(
         label="Оригинальный файл", max_length=255,
