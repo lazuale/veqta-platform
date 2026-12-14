@@ -160,8 +160,9 @@ class TaskCommandForm(forms.Form):
     version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
 
-    def __init__(self, *, kind, assignees=None, **kwargs):
+    def __init__(self, *, kind, assignees=None, result_choices=(), **kwargs):
         super().__init__(**kwargs)
+        self.kind = kind
         if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED}:
             label = {
                 TaskEvent.Kind.COMPLETED: "Фактический результат",
@@ -174,9 +175,15 @@ class TaskCommandForm(forms.Form):
                 TaskEvent.Kind.RESTORED: "Причина восстановления",
             }.get(kind, "Комментарий")
             self.fields["text"] = forms.CharField(
-                label=label, widget=forms.Textarea(attrs={"class": "form-control", "rows": 3})
+                label=label, required=kind != TaskEvent.Kind.COMPLETED,
+                widget=forms.Textarea(attrs={"class": "form-control", "rows": 3})
             )
 
+        if kind == TaskEvent.Kind.COMPLETED:
+            self.fields["result_document_ids"] = forms.TypedMultipleChoiceField(
+                label="Документы результата", choices=result_choices, coerce=int,
+                required=False, widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
+            )
         if kind == TaskEvent.Kind.WAITING:
             self.fields["text"].widget = forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"})
             self.fields["wait_until"] = forms.DateTimeField(
@@ -191,3 +198,12 @@ class TaskCommandForm(forms.Form):
                 queryset=assignees if assignees is not None else get_user_model().objects.all(),
                 widget=forms.Select(attrs={"class": "form-select"}),
             )
+
+
+    def clean(self):
+        data = super().clean()
+        if self.kind == TaskEvent.Kind.COMPLETED and not (
+            data.get("text") or data.get("result_document_ids")
+        ):
+            self.add_error("text", "Укажите фактический результат текстом или выберите документ.")
+        return data

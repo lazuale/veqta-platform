@@ -1,0 +1,11 @@
+{% if event.details.result_documents %}
+    {% if show_documents %}
+        <ul class="list-unstyled mb-2 small text-break">
+            {% for original in event.details.result_documents %}
+                <li><a href="{% url 'documents:detail' original.document_id %}">№ {{ original.document_id }} — {{ original.title }}</a></li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="small text-body-secondary mb-2">Документальный результат сохранён. Для просмотра требуется доступ к архиву.</p>
+    {% endif %}
+{% endif %}

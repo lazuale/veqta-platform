@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from directories.models import Direction, Organization
 
-from .models import Task, TaskEvent, TaskPriority, TaskStatus
+from .models import DocumentRole, Task, TaskEvent, TaskPriority, TaskStatus
 
 
 class TaskConflict(Exception):
@@ -265,10 +265,16 @@ def apply_edit(actor, task, changes, details):
 
 
 @transaction.atomic
-def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_until=None, assignee=None, changes=None):
+def apply_command(
+    *, task_id, actor, kind, version, command_key, text="", wait_until=None,
+    assignee=None, changes=None, result_document_ids=(),
+):
     task = Task.objects.select_for_update().get(pk=task_id)
     actor = active_actor(actor, "tasks.view_task")
     text = text.strip()
+    ids = sorted(set(result_document_ids))
+    if ids and not actor.has_perm("documents.view_document"):
+        raise PermissionDenied
     if (
         not command_key or version < 1
         or kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT,
@@ -277,7 +283,9 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
                         TaskEvent.Kind.CANCELLED, TaskEvent.Kind.REOPENED,
                         TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED, TaskEvent.Kind.EDITED}
         or (kind in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED} and text)
-        or (kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED, TaskEvent.Kind.EDITED} and not text)
+        or (ids and kind != TaskEvent.Kind.COMPLETED)
+        or (kind == TaskEvent.Kind.COMPLETED and not (text or ids))
+        or (kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED, TaskEvent.Kind.EDITED, TaskEvent.Kind.COMPLETED} and not text)
         or (kind == TaskEvent.Kind.EDITED) != (changes is not None)
         or (kind == TaskEvent.Kind.ASSIGNED) != (assignee is not None)
         or (kind == TaskEvent.Kind.WAITING) != (wait_until is not None)
@@ -307,7 +315,9 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
         details["wait_until"] = instant(wait_until)
     previous = task.events.filter(actor=actor, command_key=command_key).first()
     if previous:
-        if previous.kind != kind or previous.text != text or any(previous.details.get(key) != value for key, value in details.items()):
+        if (previous.kind != kind or previous.text != text
+            or previous.details.get("result_document_ids", []) != ids
+            or any(previous.details.get(key) != value for key, value in details.items())):
             raise TaskConflict("Ключ действия уже использован с другими данными.")
         return task
     if task.deleted_at is not None and kind != TaskEvent.Kind.RESTORED:
@@ -323,6 +333,22 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
         task.document_registrations.filter(registration__document__isnull=True).exists()
     ):
         raise TaskConflict("Сначала завершите регистрацию прикрепляемого оригинала.")
+    if kind == TaskEvent.Kind.COMPLETED and ids:
+        # Task уже заблокирована; блокируем оригиналы в стабильном порядке.
+        links = list(task.document_links.filter(
+            role=DocumentRole.RESULT, document_id__in=ids,
+        ).select_related("document").select_for_update(of=("document",)).order_by("document_id"))
+        if [link.document_id for link in links] != ids:
+            raise TaskConflict("Выберите документы, прикреплённые к задаче как результат.")
+        snapshots = []
+        for link in links:
+            document = link.document
+            if document.is_deleted or document.pending_movements().exists():
+                raise TaskConflict("Документ результата удалён или его перемещение не завершено.")
+            snapshots.append({
+                "document_id": document.pk, "title": document.title, "sha256": document.sha256,
+            })
+        details.update(result_document_ids=ids, result_documents=snapshots)
     previous_assignee_id = next_assignee_id = None
     edited_fields = []
     if kind == TaskEvent.Kind.EDITED:

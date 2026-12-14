@@ -227,7 +227,11 @@ class TaskEvent(models.Model):
                 name="tasks_event_kind_valid",
             ),
             models.CheckConstraint(
-                condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(kind="edited") | Q(kind="document_attached") | Q(text__regex=r"\S"),
+                condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(kind="edited") | Q(kind="document_attached") | Q(text__regex=r"\S")
+                | Q(
+                    kind="completed", details__result_documents__0__document_id__isnull=False,
+                    details__result_documents__0__sha256__regex=r"^[0-9a-f]{64}$",
+                ),
                 name="tasks_event_text_present",
             ),
             models.CheckConstraint(

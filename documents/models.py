@@ -114,6 +114,11 @@ class Document(models.Model):
     def __str__(self):
         return self.title
 
+    def pending_movements(self):
+        return DocumentMovement.objects.filter(completed=False).filter(
+            Q(document=self) | Q(replacement_registration__document=self),
+        )
+
 
 class DocumentOrganization(models.Model):
     document = models.ForeignKey("documents.Document", on_delete=models.PROTECT)

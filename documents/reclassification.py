@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
 
 from directories.models import Organization
 
@@ -74,9 +73,7 @@ def _assign(document, payload):
 
 
 def pending_movements(document):
-    return DocumentMovement.objects.filter(completed=False).filter(
-        Q(document=document) | Q(replacement_registration__document=document),
-    )
+    return document.pending_movements()
 
 
 def _check_movement(document, staging, expected_snapshot):

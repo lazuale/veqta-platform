@@ -1,5 +1,5 @@
 from urllib.parse import urlencode
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
@@ -12,7 +12,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from .forms import TaskCommandForm, TaskEditForm, TaskFilterForm, TaskRegistrationForm
-from .models import Task, TaskEvent, TaskPriority, TaskStatus
+from .models import DocumentRole, Task, TaskEvent, TaskPriority, TaskStatus
 from .queries import registry_tasks, task_card
 from .services import (
     OPEN_STATUSES,
@@ -91,6 +91,32 @@ def register(request):
     )
 
 
+def result_choices(task, actor, command_key=None):
+    if not actor.has_perm("documents.view_document"):
+        return []
+    choices = {
+        link.document_id: f"№ {link.document_id} — {link.document.title}"
+        + (" (заменён)" if link.document.replaced_by_id else "")
+        for link in task.document_links.filter(
+            role=DocumentRole.RESULT, document__is_deleted=False,
+        ).select_related("document").order_by("document_id")
+    }
+    # Повтор уже проведённого завершения может прийти после возобновления
+    # и исключения прежней связи; разрешаем именно его исторический выбор.
+    try:
+        key = UUID(str(command_key))
+    except (ValueError, TypeError):
+        key = None
+    if key:
+        event = task.events.filter(
+            kind=TaskEvent.Kind.COMPLETED, actor=actor, command_key=key,
+        ).first()
+        if event:
+            for item in event.details.get("result_documents", []):
+                choices.setdefault(item["document_id"], f'№ {item["document_id"]} — {item["title"]}')
+    return list(choices.items())
+
+
 def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=""):
     query = registry_query(request)
 
@@ -104,6 +130,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
                 kind=kind,
                 assignees=eligible_assignees(request.user, task) if kind == TaskEvent.Kind.ASSIGNED else None,
                 initial={"version": task.version},
+                result_choices=result_choices(task, request.user) if kind == TaskEvent.Kind.COMPLETED else (),
                 auto_id=f"id_{kind}_%s",
             )
         )
@@ -200,7 +227,9 @@ def command(request, pk, kind):
                     TaskEvent.Kind.DELETED, TaskEvent.Kind.RESTORED}:
         raise Http404
     # POST принимает идентификатор; окончательные права и активность проверяет сервис под блокировкой.
-    form = TaskCommandForm(kind=kind, data=request.POST, auto_id=f"id_{kind}_%s")
+    task = get_object_or_404(task_card(), pk=pk)
+    choices = result_choices(task, request.user, request.POST.get("command_key")) if kind == TaskEvent.Kind.COMPLETED else ()
+    form = TaskCommandForm(kind=kind, data=request.POST, result_choices=choices, auto_id=f"id_{kind}_%s")
     conflict = ""
     if form.is_valid():
         try:
@@ -224,7 +253,11 @@ def command(request, pk, kind):
         data["version"] = task.version
         data["command_key"] = uuid4()
         assignees = eligible_assignees(request.user, task) if kind == TaskEvent.Kind.ASSIGNED else None
-        form = TaskCommandForm(kind=kind, data=data, assignees=assignees, auto_id=f"id_{kind}_%s")
+        form = TaskCommandForm(
+            kind=kind, data=data, assignees=assignees,
+            result_choices=result_choices(task, request.user) if kind == TaskEvent.Kind.COMPLETED else (),
+            auto_id=f"id_{kind}_%s",
+        )
     elif kind == TaskEvent.Kind.ASSIGNED:
         form = TaskCommandForm(kind=kind, data=request.POST, assignees=eligible_assignees(request.user, task),
                                auto_id=f"id_{kind}_%s")

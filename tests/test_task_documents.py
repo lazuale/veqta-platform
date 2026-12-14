@@ -217,3 +217,77 @@ class TaskDocumentTests(TestCase):
         self.assertEqual(second.context["page"].paginator.count, 26)
         self.assertEqual(list(second.context["page"].object_list), [self.document])
         self.assertEqual(self.client.get(url, {"q": ""}).context["page"].paginator.count, 28)
+
+
+    def test_complete_document_only_and_preserve_exact_history(self):
+        change_task_document(**self.command(role=DocumentRole.RESULT))
+        self.task.refresh_from_db()
+        self.client.force_login(self.owner)
+        url = reverse("tasks:command", args=[self.task.pk, "completed"])
+        detail = reverse("tasks:detail", args=[self.task.pk])
+        self.assertContains(self.client.get(detail), "Документы результата")
+        data = {"version": self.task.version, "command_key": uuid4()}
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        data["result_document_ids"] = [self.document.pk]
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.status, TaskStatus.COMPLETED)
+        event = self.task.events.get(kind="completed")
+        self.assertEqual(event.text, "")
+        self.assertEqual(event.details["result_documents"], [{
+            "document_id": self.document.pk, "title": self.document.title, "sha256": self.document.sha256,
+        }])
+        self.owner.user_permissions.add(Permission.objects.get(
+            content_type__app_label="tasks", codename="change_task",
+        ))
+        apply_command(
+            task_id=self.task.pk, actor=self.owner, kind=TaskEvent.Kind.REOPENED,
+            version=self.task.version, command_key=uuid4(), text="Уточнить",
+        )
+        self.task.refresh_from_db()
+        change_task_document(**self.command(
+            actor=self.owner, kind=TaskEvent.Kind.DOCUMENT_DETACHED,
+            role=DocumentRole.RESULT, text="Другой результат",
+        ))
+        self.task.refresh_from_db()
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.assertEqual(self.task.events.filter(kind="completed").count(), 1)
+        apply_command(
+            task_id=self.task.pk, actor=self.owner, kind=TaskEvent.Kind.COMPLETED,
+            version=self.task.version, command_key=uuid4(), text="Новый текстовый результат",
+        )
+        self.assertContains(self.client.get(detail), "Новый текстовый результат")
+        self.assertContains(self.client.get(detail), self.document.title)
+        self.assertEqual(self.task.events.filter(kind="completed").count(), 2)
+        event.refresh_from_db()
+        self.assertEqual(event.details["result_documents"][0]["sha256"], self.document.sha256)
+
+    def test_document_completion_rejects_nonresult_deleted_and_empty(self):
+        change_task_document(**self.command())
+        self.task.refresh_from_db()
+        complete = {
+            "task_id": self.task.pk, "actor": self.owner, "kind": TaskEvent.Kind.COMPLETED,
+            "version": self.task.version, "command_key": uuid4(),
+        }
+        with self.assertRaises(TaskConflict):
+            apply_command(**complete)
+        with self.assertRaises(TaskConflict):
+            apply_command(**complete, result_document_ids=[self.document.pk])
+        change_task_document(**self.command(role=DocumentRole.RESULT))
+        self.task.refresh_from_db()
+        complete["version"] = self.task.version
+        Document.objects.filter(pk=self.document.pk).update(is_deleted=True)
+        with self.assertRaises(TaskConflict):
+            apply_command(**complete, result_document_ids=[self.document.pk])
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.status, TaskStatus.IN_PROGRESS)
+        Document.objects.filter(pk=self.document.pk).update(is_deleted=False)
+        apply_command(**complete, text="Готово", result_document_ids=[self.document.pk])
+        event = self.task.events.get(kind="completed")
+        self.assertEqual(event.text, "Готово")
+        self.assertEqual(event.details["result_document_ids"], [self.document.pk])
+        with self.assertRaises(TaskConflict):
+            apply_command(**complete, text="Готово")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TaskEvent.objects.create(task=self.task, actor=self.owner, kind="completed", text="")
