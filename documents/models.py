@@ -78,6 +78,9 @@ class Document(models.Model):
         validators=[validate_archive_path], editable=False,
     )
     is_deleted = models.BooleanField(default=False, editable=False)
+    replaced_by = models.OneToOneField(
+        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="replaces", editable=False,
+    )
     organizations = models.ManyToManyField(
         "directories.Organization", through="DocumentOrganization", related_name="+",
         verbose_name="Организации", blank=True,
@@ -105,6 +108,7 @@ class Document(models.Model):
                 name="documents_doc_relative_path_ck",
             ),
             models.UniqueConstraint(Lower("relative_path"), name="documents_doc_path_ci_uq"),
+            models.CheckConstraint(condition=~Q(replaced_by=F("pk")), name="documents_replacement_not_self_ck"),
         ]
 
     def __str__(self):
@@ -128,6 +132,7 @@ class DocumentEvent(models.Model):
         RECLASSIFIED = "reclassified", "Классификация изменена"
         DELETED = "deleted", "Документ удалён"
         RESTORED = "restored", "Документ восстановлен"
+        REPLACED = "replaced", "Документ заменён"
 
     document = models.ForeignKey("documents.Document", on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -140,7 +145,7 @@ class DocumentEvent(models.Model):
         ordering: ClassVar[list[str]] = ["-pk"]
         default_permissions = ()
         constraints: ClassVar[list[models.BaseConstraint]] = [
-            models.CheckConstraint(condition=Q(kind__in=["registered", "reclassified", "deleted", "restored"]), name="documents_event_kind_ck"),
+            models.CheckConstraint(condition=Q(kind__in=["registered", "reclassified", "deleted", "restored", "replaced"]), name="documents_event_kind_ck"),
             models.UniqueConstraint(fields=["document"], condition=Q(kind="registered"), name="documents_event_registration_uq"),
         ]
 
@@ -173,12 +178,16 @@ class DocumentMovement(models.Model):
         RECLASSIFIED = "reclassified", "Изменение классификации"
         DELETED = "deleted", "Удаление"
         RESTORED = "restored", "Восстановление"
+        REPLACED = "replaced", "Замена оригинала"
 
     id = models.UUIDField(primary_key=True, editable=False)
     document = models.ForeignKey(Document, on_delete=models.PROTECT, related_name="+")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     kind = models.CharField(max_length=20, choices=Kind, default=Kind.RECLASSIFIED)
     reason = models.TextField(blank=True)
+    replacement_registration = models.OneToOneField(
+        DocumentRegistration, null=True, blank=True, on_delete=models.PROTECT, related_name="replacement_movement",
+    )
     source_path = models.CharField(max_length=512, validators=[validate_archive_path])
     target_path = models.CharField(max_length=512, validators=[validate_archive_path])
     payload = models.JSONField()
@@ -207,8 +216,13 @@ class DocumentMovement(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(kind="reclassified", reason="")
-                | Q(kind__in=["deleted", "restored"], reason__regex=r"\S"),
+                | Q(kind__in=["deleted", "restored", "replaced"], reason__regex=r"\S"),
                 name="documents_movement_reason_ck",
+            ),
+            models.CheckConstraint(
+                condition=Q(kind="replaced", replacement_registration__isnull=False)
+                | (~Q(kind="replaced") & Q(replacement_registration__isnull=True)),
+                name="documents_movement_replacement_ck",
             ),
             models.CheckConstraint(
                 condition=Q(completed=False) | Q(applied=True),

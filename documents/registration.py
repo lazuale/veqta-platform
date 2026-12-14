@@ -166,6 +166,17 @@ def prepare_registration(
     confirmed_duplicates: tuple[int, ...] | None = None,
 ) -> DocumentRegistration:
     """Фиксирует намерение до появления файла в рабочем архиве."""
+    with transaction.atomic(durable=True):
+        return _prepare_registration(
+            document, staged, organization_ids, archive_root=archive_root,
+            confirmed_duplicates=confirmed_duplicates,
+        )
+
+
+def _prepare_registration(
+    document, staged, organization_ids, *, archive_root, confirmed_duplicates,
+):
+    """Внутри уже открытой транзакции намерения."""
     if not document._state.adding or document.pk is not None:
         raise ValueError("Требуется новый документ.")
     key = UUID(staged.path.stem)
@@ -177,21 +188,20 @@ def prepare_registration(
 
     document.size_bytes = staged.size_bytes
     document.sha256 = staged.sha256
-    with transaction.atomic(durable=True):
-        if not document.direction.is_active or not document.document_type.is_active:
-            raise ValidationError("Направление и вид документа должны быть активны.")
-        organizations = list(Organization.objects.filter(pk__in=organization_ids, is_active=True))
-        if len(organizations) != len(organization_ids):
-            raise ValidationError("Выберите действующие организации.")
-        if confirmed_duplicates is not None:
-            _check_duplicates(staged.sha256, confirmed_duplicates)
-        if archive_root is not None:
-            document.relative_path = _reserve_path(document, key, organizations, archive_root)
-        document.full_clean()
-        payload = registration_payload(document, staged, organization_ids)
-        return DocumentRegistration.objects.create(
-            pk=key, relative_path=document.relative_path, payload=payload
-        )
+    if not document.direction.is_active or not document.document_type.is_active:
+        raise ValidationError("Направление и вид документа должны быть активны.")
+    organizations = list(Organization.objects.filter(pk__in=organization_ids, is_active=True))
+    if len(organizations) != len(organization_ids):
+        raise ValidationError("Выберите действующие организации.")
+    if confirmed_duplicates is not None:
+        _check_duplicates(staged.sha256, confirmed_duplicates)
+    if archive_root is not None:
+        document.relative_path = _reserve_path(document, key, organizations, archive_root)
+    document.full_clean()
+    payload = registration_payload(document, staged, organization_ids)
+    return DocumentRegistration.objects.create(
+        pk=key, relative_path=document.relative_path, payload=payload
+    )
 
 
 def finish_registration(
@@ -205,27 +215,42 @@ def finish_registration(
     staged_path = staging_root / f"{key.hex}.part"
     with transaction.atomic(durable=True):
         operation = DocumentRegistration.objects.select_for_update().get(pk=key)
+        if DocumentMovement.objects.filter(replacement_registration=operation).exists():
+            # Связанный оригинал нельзя зарегистрировать отдельно от замены.
+            raise ValidationError("Завершите связанную операцию перемещения оригинала.")
         already_registered = operation.document_id is not None
         if already_registered:
             document = operation.document
         else:
-            fields = operation.payload.copy()
-            organization_ids = fields.pop("organization_ids")
-            for name in ("document_date", "period_start", "period_end"):
-                if fields[name] is not None:
-                    fields[name] = date.fromisoformat(fields[name])
-            document = Document(relative_path=operation.relative_path, **fields)
-            document.full_clean()
-            staged = StagedFile(staged_path, document.size_bytes, document.sha256)
-            publish_staged_file(staged, archive_root, operation.relative_path, resume=True)
-            document.save(force_insert=True)
-            document.organizations.set(organization_ids)
-            DocumentEvent.objects.create(
-                document=document, actor_id=document.registered_by_id,
-                kind=DocumentEvent.Kind.REGISTERED,
-            )
-            operation.document = document
-            operation.save(update_fields=["document"])
+            document = _publish_registration(operation, archive_root, staging_root)
+    _cleanup_registration(document, staged_path, archive_root, already_registered=already_registered)
+    return document
+
+
+def _publish_registration(operation, archive_root, staging_root):
+    """Публикация нового документа внутри транзакции вызывающего сервиса."""
+    staged_path = staging_root / f"{operation.pk.hex}.part"
+    fields = operation.payload.copy()
+    organization_ids = fields.pop("organization_ids")
+    for name in ("document_date", "period_start", "period_end"):
+        if fields[name] is not None:
+            fields[name] = date.fromisoformat(fields[name])
+    document = Document(relative_path=operation.relative_path, **fields)
+    document.full_clean()
+    staged = StagedFile(staged_path, document.size_bytes, document.sha256)
+    publish_staged_file(staged, archive_root, operation.relative_path, resume=True)
+    document.save(force_insert=True)
+    document.organizations.set(organization_ids)
+    DocumentEvent.objects.create(
+        document=document, actor_id=document.registered_by_id,
+        kind=DocumentEvent.Kind.REGISTERED,
+    )
+    operation.document = document
+    operation.save(update_fields=["document"])
+    return document
+
+
+def _cleanup_registration(document, staged_path, archive_root, *, already_registered):
     # При исключении COMMIT этот код не выполняется, даже если исход неизвестен.
     try:
         if staged_path.exists() or staged_path.is_symlink():
@@ -243,4 +268,3 @@ def finish_registration(
             staged_path.unlink(missing_ok=True)
     except OSError:
         logger.warning("Staging регистрации %s требует повторной очистки", key, exc_info=True)
-    return document

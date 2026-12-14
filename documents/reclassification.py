@@ -1,7 +1,9 @@
 """Изменение классификации, обратимое удаление и восстановление оригиналов."""
 
 from datetime import date
-from uuid import uuid4
+from uuid import UUID, uuid4
+
+from django.conf import settings
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -9,19 +11,29 @@ from django.db import transaction
 from directories.models import Organization
 
 from .models import (
+    ArchivePolicy,
     Document,
     DocumentEvent,
     DocumentMovement,
     DocumentRegistration,
     OrganizationScope,
 )
-from .registration import _path_taken, _reserve_path
+from .naming import replaced_archive_path
+from .registration import (
+    _check_duplicates,
+    _cleanup_registration,
+    _path_taken,
+    _prepare_registration,
+    _publish_registration,
+    _reserve_path,
+)
 from .storage import (
     StagedFile,
     link_archive_original,
     remove_previous_archive_link,
     storage_roots,
     trash_root,
+    verify_original,
 )
 
 FIELDS = (
@@ -48,7 +60,7 @@ def classification_snapshot(document):
     """Снимок исходных реквизитов и фактического пути для защиты формы."""
     return {
         **_snapshot(document), "relative_path": document.relative_path,
-        "is_deleted": document.is_deleted,
+        "is_deleted": document.is_deleted, "replaced_by_id": document.replaced_by_id,
         "last_event": document.events.order_by("-pk").values_list("pk", flat=True).first(),
     }
 
@@ -127,6 +139,8 @@ def prepare_lifecycle_movement(*, actor, document_id, kind, reason, expected_sna
         document = Document.objects.select_for_update().get(pk=document_id)
         _check_movement(document, staging, expected_snapshot)
         deleting = kind == DocumentMovement.Kind.DELETED
+        if document.replaced_by_id or Document.objects.filter(replaced_by=document).exists():
+            raise ReclassificationConflict("Удаление участников цепочки замены пока не предусмотрено.")
         if document.is_deleted == deleting:
             raise ReclassificationConflict("Документ уже находится в запрошенном состоянии.")
         source = document.relative_path
@@ -147,6 +161,51 @@ def prepare_lifecycle_movement(*, actor, document_id, kind, reason, expected_sna
         )
 
 
+def prepare_replacement(
+    *, actor, document_id, metadata: Document, staged: StagedFile,
+    reason, organization_ids=(), confirmed_duplicate_ids=(), expected_snapshot=None,
+):
+    """Намерения регистрации и замены создаются одной транзакцией."""
+    if not actor.is_active or not actor.has_perms((
+        "documents.view_document", "documents.add_document", "documents.change_document",
+    )):
+        raise PermissionDenied
+    reason = reason.strip()
+    if not reason or len(reason) > 2000:
+        raise ValidationError("Укажите причину (до 2000 символов).")
+    archive, staging = storage_roots()
+    if staged.path.parent != staging or staged.path.is_symlink() or not staged.path.is_file():
+        raise ValueError("Оригинал должен находиться в штатном staging.")
+    verify_original(staged.path, staged)
+    with transaction.atomic(durable=True):
+        document = Document.objects.select_for_update().get(pk=document_id)
+        _check_movement(document, staging, expected_snapshot)
+        if document.is_deleted or document.replaced_by_id:
+            raise ReclassificationConflict("Заменить можно только актуальный документ.")
+        if document.sha256 == staged.sha256:
+            raise ValidationError("Новый оригинал имеет то же содержимое.")
+        target = replaced_archive_path(document.relative_path, settings.DOCUMENTS_UNC_ROOT)
+        _check_duplicates(staged.sha256, tuple(sorted(set(confirmed_duplicate_ids))))
+        # Политика исходного направления защищает резервирование префикса.
+        # Оба направления блокируем в одинаковом порядке.
+        list(ArchivePolicy.objects.select_for_update().filter(
+            direction_id__in=[document.direction_id, metadata.direction_id],
+        ).order_by("pk"))
+        if _path_taken(target, archive):
+            raise ValidationError("Имя заменённого оригинала занято. Требуется уточнение классификации.")
+        metadata.registered_by = actor
+        registration = _prepare_registration(
+            metadata, staged, organization_ids, archive_root=archive,
+            confirmed_duplicates=None,
+        )
+        return DocumentMovement.objects.create(
+            pk=UUID(staged.path.stem), document=document, actor=actor,
+            kind=DocumentMovement.Kind.REPLACED, reason=reason,
+            source_path=document.relative_path, target_path=target,
+            payload=_snapshot(document), replacement_registration=registration,
+        )
+
+
 def _movement_roots(operation, archive):
     if operation.source_deleted:
         return trash_root(archive), archive
@@ -157,7 +216,7 @@ def _movement_roots(operation, archive):
 
 def finish_reclassification(key):
     """Единое завершение перемещения и отдельная очистка старой ссылки."""
-    archive, _ = storage_roots()
+    archive, staging = storage_roots()
     document_id = DocumentMovement.objects.values_list("document_id", flat=True).get(pk=key)
     with transaction.atomic(durable=True):
         document = Document.objects.select_for_update().get(pk=document_id)
@@ -177,12 +236,21 @@ def finish_reclassification(key):
             link_archive_original(
                 source_root, operation.source_path, operation.target_path, metadata, target_root=target_root,
             )
-            document.save(update_fields=[*FIELDS, "relative_path", "is_deleted"])
+            if operation.kind == DocumentMovement.Kind.REPLACED:
+                registration = DocumentRegistration.objects.select_for_update().get(
+                    pk=operation.replacement_registration_id,
+                )
+                if registration.document_id is not None:
+                    raise ValidationError("Связанная регистрация уже проведена отдельно.")
+                replacement = _publish_registration(registration, archive, staging)
+                document.replaced_by = replacement
+            document.save(update_fields=[*FIELDS, "relative_path", "is_deleted", "replaced_by"])
             document.organizations.set(operation.payload["organization_ids"])
             DocumentEvent.objects.create(
                 document=document, actor=operation.actor, kind=operation.kind, text=operation.reason,
                 details={
                     "operation": str(key),
+                    "replacement_id": document.replaced_by_id,
                     "before": {**before, "relative_path": operation.source_path},
                     "after": {
                         **operation.payload, "relative_path": operation.target_path,
@@ -209,6 +277,14 @@ def finish_reclassification(key):
             remove_previous_archive_link(
                 source_root, operation.source_path, operation.target_path, metadata, target_root=target_root,
             )
+            if operation.kind == DocumentMovement.Kind.REPLACED:
+                registration = operation.replacement_registration
+                staged_path = staging / f"{registration.pk.hex}.part"
+                _cleanup_registration(
+                    registration.document, staged_path, archive, already_registered=True,
+                )
+                if staged_path.exists() or staged_path.is_symlink():
+                    raise OSError("Staging нового оригинала требует очистки.")
             operation.completed = True
             operation.save(update_fields=["completed"])
     return document

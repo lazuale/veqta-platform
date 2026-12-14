@@ -18,6 +18,7 @@ from documents.models import (
     Document,
     DocumentEvent,
     DocumentMovement,
+    DocumentRegistration,
     DocumentType,
 )
 from documents.reclassification import (
@@ -25,6 +26,7 @@ from documents.reclassification import (
     finish_reclassification,
     prepare_lifecycle_movement,
     prepare_reclassification,
+    prepare_replacement,
 )
 from documents.registration import finish_registration, prepare_archive_registration
 from documents.storage import stage_upload
@@ -395,3 +397,98 @@ class DocumentMovementTests(TransactionTestCase):
         finish_reclassification(operation.pk)
         self.assertContains(self.client.get(detail), "Восстановить")
         self.assertEqual(DocumentEvent.objects.count(), 2)
+
+
+    def replacement(self, content=b"corrected original"):
+        self.actor.user_permissions.add(Permission.objects.get(
+            content_type__app_label="documents", codename="add_document",
+        ))
+        actor = get_user_model().objects.get(pk=self.actor.pk)
+        metadata = self.metadata("Исправленный отчёт")
+        metadata.original_filename = "corrected.txt"
+        staged = stage_upload(self.staging, [content])
+        return prepare_replacement(
+            actor=actor, document_id=self.document.pk, metadata=metadata,
+            staged=staged, reason="Исправление оригинала",
+        )
+
+    def test_replacement_retains_both_originals_and_history(self):
+        movement = self.replacement()
+        old = finish_reclassification(movement.pk)
+        new = old.replaced_by
+        self.assertEqual(old.pk, self.document.pk)
+        self.assertEqual(old.sha256, self.document.sha256)
+        self.assertTrue((self.archive / old.relative_path).name.startswith("[ЗАМЕНЁН] "))
+        self.assertFalse(self.old.exists())
+        self.assertEqual((self.archive / old.relative_path).read_bytes(), b"original")
+        self.assertEqual((self.archive / new.relative_path).read_bytes(), b"corrected original")
+        self.assertNotEqual(old.pk, new.pk)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertEqual(DocumentRegistration.objects.count(), 2)
+        event = old.events.get(kind="replaced")
+        self.assertEqual(event.details["replacement_id"], new.pk)
+        self.assertEqual(event.text, "Исправление оригинала")
+        self.assertEqual(new.events.count(), 1)
+        finish_reclassification(movement.pk)
+        self.assertEqual(old.events.count(), 2)
+        self.assertFalse(list(self.staging.iterdir()))
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+        with self.assertRaises(ValidationError):
+            self.lifecycle(DocumentMovement.Kind.DELETED)
+        reclassification = prepare_reclassification(
+            actor=self.actor, document_id=old.pk, metadata=self.metadata("Уточнение старого"),
+        )
+        old = finish_reclassification(reclassification.pk)
+        self.assertTrue((self.archive / old.relative_path).name.startswith("[ЗАМЕНЁН] "))
+        self.assertEqual(old.replaced_by_id, new.pk)
+
+    def test_replacement_recovers_atomic_commit(self):
+        movement = self.replacement()
+        registration = movement.replacement_registration
+        with self.assertRaises(ValidationError):
+            finish_registration(registration.pk, archive_root=self.archive, staging_root=self.staging)
+        create = DocumentEvent.objects.create
+
+        def fail_replacement_event(**kwargs):
+            if kwargs["kind"] == DocumentEvent.Kind.REPLACED:
+                raise RuntimeError("interrupted")
+            return create(**kwargs)
+
+        with (
+            patch.object(DocumentEvent.objects, "create", side_effect=fail_replacement_event),
+            self.assertRaises(RuntimeError),
+        ):
+            finish_reclassification(movement.pk)
+        self.document.refresh_from_db()
+        registration.refresh_from_db()
+        self.assertIsNone(self.document.replaced_by_id)
+        self.assertIsNone(registration.document_id)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertTrue(self.old.samefile(self.archive / movement.target_path))
+        self.assertTrue((self.staging / f"{registration.pk.hex}.part").samefile(
+            self.archive / registration.relative_path
+        ))
+        output = StringIO()
+        with self.assertRaises(CommandError):
+            call_command("document_reconcile", hash=True, stdout=output)
+        self.assertNotIn("UNTRACKED_", output.getvalue())
+        old = finish_reclassification(movement.pk)
+        self.assertIsNotNone(old.replaced_by_id)
+        self.assertEqual(DocumentEvent.objects.count(), 3)
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+
+    def test_replacement_cleanup_failure_is_resumable(self):
+        movement = self.replacement()
+        with (
+            patch("documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted")),
+            self.assertRaises(OSError),
+        ):
+            finish_reclassification(movement.pk)
+        movement.refresh_from_db()
+        self.assertTrue(movement.applied)
+        self.assertFalse(movement.completed)
+        self.assertEqual(Document.objects.count(), 2)
+        finish_reclassification(movement.pk)
+        self.assertEqual(DocumentEvent.objects.count(), 3)
+        self.assertFalse(list(self.staging.iterdir()))
+        call_command("document_reconcile", hash=True, stdout=StringIO())

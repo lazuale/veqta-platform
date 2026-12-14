@@ -117,9 +117,23 @@ def build_archive_path(
     if not fitted:
         raise ValidationError("Недостаточно места для имени в архивном пути.")
 
-    filename = prefix + fitted + suffix + extension
+    filename = (REPLACED_PREFIX if document.replaced_by_id else "") + prefix + fitted + suffix + extension
     relative = "/".join([*folders, _component(filename)])
     validate_archive_path(relative)
     if len(relative) > 512:
         raise ValidationError("Архивный путь превышает размер поля метаданных.")
+    return relative
+
+
+def replaced_archive_path(relative_path: str, unc_root: str) -> str:
+    """Сохраняет фактический каталог и имя предыдущего оригинала."""
+    folder, _, filename = relative_path.rpartition("/")
+    name = _component(REPLACED_PREFIX + filename)
+    relative = f"{folder}/{name}" if folder else name
+    validate_archive_path(relative)
+    root = PureWindowsPath(unc_root)
+    if not root.is_absolute() or not root.drive.startswith("\\\\"):
+        raise ValidationError("Не задан UNC-корень архива.")
+    if len(relative) > 512 or _units(str(root.joinpath(*relative.split("/")))) > 259:
+        raise ValidationError("Недостаточно места для префикса заменённого оригинала.")
     return relative
