@@ -23,9 +23,22 @@ class FoundationTests(TestCase):
         self.assertFalse(apps.is_installed("workwear"))
         self.assertTrue(apps.is_installed("documents"))
         document = apps.get_model("documents", "Document")
-        self.assertFalse(any(field.related_model._meta.app_label == "tasks"
-                             for field in document._meta.get_fields()
-                             if field.is_relation and field.related_model))
+        # Documents не владеет ссылками на задачи; единственная обратная
+        # связь разрешена через принадлежащий Tasks TaskDocument.
+        task = apps.get_model("tasks", "Task")
+        link = apps.get_model("tasks", "TaskDocument")
+        relations = [
+            field for field in document._meta.get_fields()
+            if field.is_relation and field.related_model
+            and field.related_model._meta.app_label == "tasks"
+        ]
+        self.assertEqual(relations, [document._meta.get_field("task_links")])
+        relation = relations[0]
+        self.assertTrue(relation.auto_created)
+        self.assertFalse(relation.concrete)
+        self.assertIs(relation.related_model, link)
+        self.assertIs(link._meta.get_field("document").remote_field.model, document)
+        self.assertIs(link._meta.get_field("task").remote_field.model, task)
         self.assertNotIn("requests_enabled", {field.name for field in Organization._meta.fields})
 
     def test_organization_identity_and_unknown_external_id(self):

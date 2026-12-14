@@ -174,3 +174,46 @@ class TaskDocumentTests(TestCase):
         self.client.force_login(self.denied)
         self.assertEqual(self.client.get(url).status_code, 403)
         self.assertNotContains(self.client.get(detail), self.document.title)
+
+
+    def test_picker_preserves_default_context_between_pages(self):
+        # Более одной страницы подходящих оригиналов плюс два чужих
+        # по направлению и периоду. Проверяем фактическую выборку.
+        self.task.period_start = date(2026, 12, 1)
+        self.task.period_end = date(2026, 12, 31)
+        self.task.save(update_fields=["period_start", "period_end"])
+        foreign = Direction.objects.create(code="other", name="Другое направление")
+        defaults = {
+            "document_type": self.document.document_type,
+            "direction": self.direction,
+            "organization_scope": "common",
+            "document_date": date(2026, 12, 14),
+            "registered_by": self.owner,
+            "original_filename": "source.txt",
+            "sha256": "a" * 64, "size_bytes": 8,
+        }
+        Document.objects.bulk_create([
+            Document(**(defaults | {
+                "title": f"Документ {index}", "relative_path": f"ГСМ/Общие/2026/{index}.txt",
+            }))
+            for index in range(25)
+        ])
+        for name, changes in (
+            ("other-direction", {"direction": foreign}),
+            ("other-period", {"document_date": date(2026, 11, 14)}),
+        ):
+            Document.objects.create(**(defaults | changes | {
+                "title": name, "relative_path": f"ГСМ/Общие/2026/{name}.txt",
+            }))
+        self.client.force_login(self.other)
+        url = reverse("task_document_pick", args=[self.task.pk])
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.context["page"].paginator.count, 26)
+        query = first.context["picker_query"].copy()
+        query["page"] = "2"
+        self.assertContains(first, f'href="?{query.urlencode().replace("&", "&amp;")}"')
+        second = self.client.get(url, query)
+        self.assertEqual(second.context["page"].paginator.count, 26)
+        self.assertEqual(list(second.context["page"].object_list), [self.document])
+        self.assertEqual(self.client.get(url, {"q": ""}).context["page"].paginator.count, 28)

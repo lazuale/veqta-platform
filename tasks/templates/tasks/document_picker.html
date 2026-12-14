@@ -15,7 +15,7 @@
             <a class="btn btn-link" href="?q=">Сбросить фильтры</a>
         </div>
     </form>
-    <form method="post" class="card">
+    <form method="post" action="?{{ picker_query.urlencode }}" class="card">
         {% csrf_token %}
         {{ form.version }}{{ form.command_key }}
         {% if form.errors %}
@@ -42,9 +42,9 @@
         </fieldset>
         {% if page.has_other_pages %}
             <nav class="card-body border-top d-flex gap-2 align-items-center" aria-label="Страницы">
-                {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring page=page.previous_page_number %}">Предыдущая</a>{% endif %}
+                {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring picker_query page=page.previous_page_number %}">Предыдущая</a>{% endif %}
                 <span class="small text-body-secondary">{{ page.number }} из {{ page.paginator.num_pages }}</span>
-                {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring page=page.next_page_number %}">Следующая</a>{% endif %}
+                {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring picker_query page=page.next_page_number %}">Следующая</a>{% endif %}
             </nav>
         {% endif %}
         {% if page.object_list %}

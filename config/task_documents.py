@@ -1,5 +1,6 @@
 """Композиция Tasks и Documents на уровне проекта; без прямых импортов между приложениями."""
 
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from django import forms
@@ -7,7 +8,7 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.http import Http404
+from django.http import Http404, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -115,10 +116,11 @@ def pick(request, pk):
         initial.update(date_from=task.period_start, date_to=task.period_end)
     # При явном поиске контекст можно изменить или сбросить; не навязываем
     # одну организацию и не скрываем межорганизационные оригиналы.
-    filters = DocumentFilterForm(request.GET if request.GET else initial)
+    picker_query = request.GET if request.GET else QueryDict(urlencode(initial))
+    filters = DocumentFilterForm(picker_query)
     page = Paginator(
         registry_documents(filters), 25,
-    ).get_page(request.GET.get("page"))
+    ).get_page(picker_query.get("page"))
     form = LinkForm(
         request.POST if request.method == "POST" else None,
         initial={"version": task.version},
@@ -130,6 +132,7 @@ def pick(request, pk):
             return response
     return render(request, "tasks/document_picker.html", {
         "task": task, "filters": filters, "page": page, "form": form,
+        "picker_query": picker_query,
         "back_url": reverse("tasks:detail", args=[pk]),
     }, status=status)
 
