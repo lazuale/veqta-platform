@@ -17,7 +17,7 @@ def registry_tasks(filters, actor):
     elif filters.get("scope") == "attention":
         now = timezone.now()
         tasks = tasks.filter(assignee=actor).exclude(status=TaskStatus.COMPLETED).filter(
-            Q(due_at__lte=now) | Q(status=TaskStatus.WAITING, wait_until__lte=now)
+            Q(status=TaskStatus.NEW) | Q(due_at__lte=now) | Q(status=TaskStatus.WAITING, wait_until__lte=now)
         )
     elif filters.get("scope") == "unassigned":
         tasks = tasks.filter(assignee__isnull=True)

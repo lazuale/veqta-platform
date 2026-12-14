@@ -14,7 +14,10 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from .forms import TaskCommandForm, TaskFilterForm, TaskRegistrationForm
 from .models import Task, TaskEvent, TaskPriority, TaskStatus
 from .queries import registry_tasks, task_card
-from .services import TaskConflict, apply_command, can_complete, register_task
+from .services import (
+    TaskConflict, apply_command, can_assign, can_claim, can_complete, can_take,
+    eligible_assignees, register_task,
+)
 
 
 def registry_query(request):
@@ -89,13 +92,16 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             if kind == failed_kind
             else TaskCommandForm(
                 kind=kind,
+                assignees=eligible_assignees(request.user, task) if kind == TaskEvent.Kind.ASSIGNED else None,
                 initial={"version": task.version},
                 auto_id=f"id_{kind}_%s",
             )
         )
         return {"form": form, "url": reverse("tasks:command", args=[task.pk, kind]) + query}
 
-    take = action(TaskEvent.Kind.TAKEN, task.status == TaskStatus.NEW)
+    take = action(TaskEvent.Kind.TAKEN, can_take(request.user, task))
+    claim = action(TaskEvent.Kind.CLAIMED, can_claim(request.user, task))
+    assign = action(TaskEvent.Kind.ASSIGNED, can_assign(request.user, task))
     complete = action(
         TaskEvent.Kind.COMPLETED,
         task.status in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING} and can_complete(request.user, task),
@@ -103,7 +109,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     wait = action(TaskEvent.Kind.WAITING, task.status in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING} and can_complete(request.user, task))
     resume = action(TaskEvent.Kind.RESUMED, task.status == TaskStatus.WAITING and can_complete(request.user, task))
     comment = action(TaskEvent.Kind.COMMENT, True)
-    events = task.events.select_related("actor")
+    events = task.events.select_related("actor", "previous_assignee", "next_assignee")
     result = (
         events.filter(kind=TaskEvent.Kind.COMPLETED).first()
         if task.status == TaskStatus.COMPLETED
@@ -116,6 +122,8 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
         {
             "task": task,
             "take": take,
+            "claim": claim,
+            "assign": assign,
             "complete": complete,
             "comment": comment,
             "wait": wait,
@@ -130,6 +138,8 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
                 failed_form["text"].value()
                 if (failed_kind == TaskEvent.Kind.COMPLETED and complete is None)
                 or (failed_kind == TaskEvent.Kind.WAITING and wait is None)
+                or (failed_kind == TaskEvent.Kind.CLAIMED and claim is None)
+                or (failed_kind == TaskEvent.Kind.ASSIGNED and assign is None)
                 else ""
             ),
         },
@@ -150,8 +160,11 @@ def detail(request, pk):
 @permission_required("tasks.view_task", raise_exception=True)
 @require_POST
 def command(request, pk, kind):
-    if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED}:
+    if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT,
+                    TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
+                    TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED}:
         raise Http404
+    # POST принимает идентификатор; окончательные права и активность проверяет сервис под блокировкой.
     form = TaskCommandForm(kind=kind, data=request.POST, auto_id=f"id_{kind}_%s")
     conflict = ""
     if form.is_valid():
@@ -166,9 +179,15 @@ def command(request, pk, kind):
     task = get_object_or_404(task_card(), pk=pk)
     if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED} and not can_complete(request.user, task):
         raise PermissionDenied
+    if kind == TaskEvent.Kind.ASSIGNED and not can_assign(request.user, task):
+        raise PermissionDenied
     if conflict:
         data = request.POST.copy()
         data["version"] = task.version
         data["command_key"] = uuid4()
-        form = TaskCommandForm(kind=kind, data=data, auto_id=f"id_{kind}_%s")
+        assignees = eligible_assignees(request.user, task) if kind == TaskEvent.Kind.ASSIGNED else None
+        form = TaskCommandForm(kind=kind, data=data, assignees=assignees, auto_id=f"id_{kind}_%s")
+    elif kind == TaskEvent.Kind.ASSIGNED:
+        form = TaskCommandForm(kind=kind, data=request.POST, assignees=eligible_assignees(request.user, task),
+                               auto_id=f"id_{kind}_%s")
     return _render_card(request, task, failed_kind=kind, failed_form=form, conflict=conflict)

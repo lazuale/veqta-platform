@@ -2,6 +2,7 @@ from typing import ClassVar
 from uuid import uuid4
 
 from django import forms
+from django.contrib.auth import get_user_model
 
 from directories.models import Direction, Organization
 
@@ -114,10 +115,15 @@ class TaskCommandForm(forms.Form):
     version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
 
-    def __init__(self, *, kind, **kwargs):
+    def __init__(self, *, kind, assignees=None, **kwargs):
         super().__init__(**kwargs)
         if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED}:
-            label = {TaskEvent.Kind.COMPLETED: "Фактический результат", TaskEvent.Kind.WAITING: "Причина ожидания / продления"}.get(kind, "Комментарий")
+            label = {
+                TaskEvent.Kind.COMPLETED: "Фактический результат",
+                TaskEvent.Kind.WAITING: "Причина ожидания / продления",
+                TaskEvent.Kind.CLAIMED: "Причина принятия ответственности",
+                TaskEvent.Kind.ASSIGNED: "Причина передачи / поручение",
+            }.get(kind, "Комментарий")
             self.fields["text"] = forms.CharField(
                 label=label, widget=forms.Textarea(attrs={"class": "form-control", "rows": 3})
             )
@@ -128,4 +134,11 @@ class TaskCommandForm(forms.Form):
                 label="Следующий контроль", widget=forms.DateTimeInput(
                     attrs={"class": "form-control", "type": "datetime-local"}, format="%Y-%m-%dT%H:%M"
                 )
+            )
+
+        if kind == TaskEvent.Kind.ASSIGNED:
+            self.fields["assignee"] = forms.ModelChoiceField(
+                label="Новый ответственный",
+                queryset=assignees if assignees is not None else get_user_model().objects.all(),
+                widget=forms.Select(attrs={"class": "form-select"}),
             )

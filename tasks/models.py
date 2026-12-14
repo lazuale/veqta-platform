@@ -61,6 +61,7 @@ class Task(models.Model):
         verbose_name = "Задача"
         verbose_name_plural = "Задачи"
         default_permissions = ("add", "change", "view")
+        permissions = (("coordinate_task", "Координация задач аналитиков своего отдела"),)
         ordering: ClassVar[list[str]] = ["-priority", "-created_at", "-pk"]
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.CheckConstraint(
@@ -78,7 +79,7 @@ class Task(models.Model):
                 condition=Q(priority__in=TaskPriority.values), name="tasks_task_priority_valid"
             ),
             models.CheckConstraint(
-                condition=Q(status=TaskStatus.NEW, assignee__isnull=True)
+                condition=Q(status=TaskStatus.NEW)
                 | (
                     Q(assignee__isnull=False)
                     & Q(status__in=[TaskStatus.IN_PROGRESS, TaskStatus.WAITING, TaskStatus.COMPLETED])
@@ -139,9 +140,17 @@ class TaskEvent(models.Model):
         COMMENT = "comment", "Комментарий"
         WAITING = "waiting", "Назначен следующий контроль"
         RESUMED = "resumed", "Работа продолжена"
+        CLAIMED = "claimed", "Ответственность принята"
+        ASSIGNED = "assigned", "Ответственный назначен"
 
     task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    previous_assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+", null=True, blank=True
+    )
+    next_assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+", null=True, blank=True
+    )
     kind = models.CharField(max_length=20, choices=Kind)
     text = models.TextField(blank=True)
     details = models.JSONField(default=dict, editable=False)
@@ -156,12 +165,20 @@ class TaskEvent(models.Model):
                 condition=Q(kind="registered")
                 | Q(kind="taken")
                 | Q(kind="completed")
-                | Q(kind="comment") | Q(kind="waiting") | Q(kind="resumed"),
+                | Q(kind="comment") | Q(kind="waiting") | Q(kind="resumed")
+                | Q(kind="claimed") | Q(kind="assigned"),
                 name="tasks_event_kind_valid",
             ),
             models.CheckConstraint(
                 condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(text__regex=r"\S"),
                 name="tasks_event_text_present",
+            ),
+            models.CheckConstraint(
+                condition=~Q(kind__in=["claimed", "assigned"])
+                | (Q(next_assignee__isnull=False)
+                   & (Q(previous_assignee__isnull=True) | ~Q(previous_assignee=F("next_assignee")))
+                   & (~Q(kind="claimed") | Q(previous_assignee__isnull=False, next_assignee=F("actor")))),
+                name="tasks_event_transfer_valid",
             ),
             models.UniqueConstraint(
                 fields=["task", "actor", "command_key"], name="tasks_event_command_unique"

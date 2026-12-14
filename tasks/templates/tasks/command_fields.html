@@ -3,6 +3,9 @@
 {% if action.form.version.errors or action.form.command_key.errors %}
     <div class="alert alert-danger" role="alert">{{ action.form.version.errors }}{{ action.form.command_key.errors }}</div>
 {% endif %}
+{% if action.form.assignee %}
+    {% include "tasks/field.html" with field=action.form.assignee %}
+{% endif %}
 {% if action.form.text %}
     {% include "tasks/field.html" with field=action.form.text %}
 {% endif %}

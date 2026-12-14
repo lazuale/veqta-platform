@@ -51,8 +51,27 @@ actor = User.objects.get(username="foundation-probe")
 task = Task.objects.create(title="Прежняя задача", description="Основание", direction=Direction.objects.get(code="waybills"), created_by=actor, registration_key=uuid4())
 Event.objects.create(task=task, actor=actor, kind="registered")
 PY
+python manage.py migrate tasks 0002 --noinput
+python manage.py shell <<'PY'
+from datetime import timedelta
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.utils import timezone
+old_apps = MigrationExecutor(connection).loader.project_state([("tasks", "0002_waiting")]).apps
+Task = old_apps.get_model("tasks", "Task")
+Event = old_apps.get_model("tasks", "TaskEvent")
+task = Task.objects.get(title="Прежняя задача")
+assert task.status == "new" and task.wait_until is None and task.wait_reason == "" and task.events.count() == 1
+task.status = "waiting"
+task.assignee_id = task.created_by_id
+task.wait_until = timezone.now() + timedelta(days=1)
+task.wait_reason = "Исходящий запрос"
+task.save()
+Event.objects.create(task=task, actor_id=task.created_by_id, kind="waiting", text=task.wait_reason,
+                     details={"wait_until": task.wait_until.isoformat()})
+PY
 python manage.py migrate --noinput
-python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "new" and t.wait_until is None and t.wait_reason == "" and t.events.count() == 1; print("Данные G03a сохранены: PASS")'
+python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee_id == t.created_by_id and t.events.count() == 2; print("Данные G03a/G03b сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
 python -m scripts.database_access
 python manage.py migrate --check
@@ -65,6 +84,7 @@ python manage.py check
 python manage.py shell <<'PY'
 from uuid import uuid4
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from directories.models import Direction
 from tasks.models import TaskStatus, TaskEvent
 from tasks.services import register_task, apply_command
@@ -78,11 +98,17 @@ task = register_task(
     direction=Direction.objects.get(code="waybills"),
     period_start=None, period_end=None, due_at=None, priority=1,
 )
-apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.COMPLETED,
-              version=task.version, command_key=uuid4(), text="Выполнено")
+target = User.objects.create_user(username="assignment-probe")
+target.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="view_task"))
+apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.ASSIGNED,
+              version=1, command_key=uuid4(), text="Передача", assignee=target)
+apply_command(task_id=task.pk, actor=target, kind=TaskEvent.Kind.COMPLETED,
+              version=2, command_key=uuid4(), text="Выполнено")
 task.refresh_from_db()
-assert task.status == TaskStatus.COMPLETED
-assert task.events.count() == 3
+assert task.status == TaskStatus.COMPLETED and task.assignee_id == target.pk
+assert task.events.count() == 4
+event = task.events.get(kind=TaskEvent.Kind.ASSIGNED)
+assert event.previous_assignee_id == actor.pk and event.next_assignee_id == target.pk
 print("Аддитивная миграция и Runtime Tasks: PASS")
 PY
 runtime_sql() { PGPASSWORD="$runtime_password" psql -X -w -h "$DB_HOST" -U svc_platform_dev -d veqta_dev -v ON_ERROR_STOP=1 "$@"; }
@@ -116,6 +142,6 @@ pg_restore --exit-on-error --no-owner --role=svc_platform_dev_migrator -d veqta_
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT name FROM directories_organization WHERE external_id='restore-probe'")" = 'Проверка восстановления'
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM django_migrations")" = "$(psql -XAtw -d veqta_dev -c "SELECT count(*) FROM django_migrations")"
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.django_migrations','SELECT')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 4
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 6
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_taskevent','UPDATE, DELETE, TRUNCATE')")" = f
 echo 'Восстановление фундамента: PASS'

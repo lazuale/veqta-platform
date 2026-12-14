@@ -36,6 +36,31 @@
                     <p class="text-break mb-0">{{ task.description|linebreaksbr }}</p>
                 </div>
             </section>
+            {% if claim or assign %}
+                <section class="card">
+                    <div class="card-body p-3 p-md-4">
+                        <h2 class="h6">Ответственность</h2>
+                        {% if claim %}
+                            <details {% if claim.form.is_bound %}open{% endif %}>
+                                <summary class="fw-semibold">Принять задачу на себя</summary>
+                                <form method="post" action="{{ claim.url }}" class="mt-3">
+                                    {% include "tasks/command_fields.html" with action=claim %}
+                                    <button class="btn btn-primary mt-3" type="submit">Принять ответственность</button>
+                                </form>
+                            </details>
+                        {% endif %}
+                        {% if assign %}
+                            <details class="{% if claim %}border-top mt-3 pt-3{% endif %}" {% if assign.form.is_bound %}open{% endif %}>
+                                <summary class="fw-semibold">Назначить / передать сотруднику</summary>
+                                <form method="post" action="{{ assign.url }}" class="mt-3">
+                                    {% include "tasks/command_fields.html" with action=assign %}
+                                    <button class="btn btn-outline-primary mt-3" type="submit">Передать</button>
+                                </form>
+                            </details>
+                        {% endif %}
+                    </div>
+                </section>
+            {% endif %}
             {% if result %}
                 <section class="card">
                     <div class="card-body p-3 p-md-4">
@@ -86,6 +111,9 @@
                                 <div class="small text-body-secondary">{{ event.created_at|date:"d.m.Y H:i" }} · {{ event.actor }}</div>
                                 <div class="fw-semibold">{{ event.get_kind_display }}</div>
                                 {% if event.text and event.pk != result.pk %}<p class="mb-0">{{ event.text|linebreaksbr }}</p>{% endif %}
+                                {% if event.kind == 'claimed' or event.kind == 'assigned' %}
+                                    <div class="small text-body-secondary">{{ event.previous_assignee|default_if_none:"Не назначен" }} → {{ event.next_assignee }}</div>
+                                {% endif %}
                                 {% if event.control_at %}<div class="small text-body-secondary">Следующий контроль: {{ event.control_at|date:"d.m.Y H:i" }}</div>{% endif %}
                             </li>
                         {% endfor %}

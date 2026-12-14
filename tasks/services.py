@@ -3,8 +3,10 @@
 from datetime import UTC
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from directories.models import Direction, Organization
@@ -27,6 +29,52 @@ def active_actor(actor, *permissions):
 
 def can_complete(actor, task):
     return actor.pk == task.assignee_id or actor.has_perm("tasks.change_task")
+
+
+OPEN_STATUSES = (TaskStatus.NEW, TaskStatus.IN_PROGRESS, TaskStatus.WAITING)
+
+
+def can_take(actor, task):
+    return task.status == TaskStatus.NEW and task.assignee_id in (None, actor.pk)
+
+
+def can_claim(actor, task):
+    return task.status in OPEN_STATUSES and task.assignee_id not in (None, actor.pk)
+
+
+def can_coordinate(actor, task):
+    return (
+        actor.has_perm("tasks.coordinate_task")
+        and actor.department_id is not None
+        and actor.department.is_active
+        and task.assignee_id is not None
+        and task.assignee.department_id == actor.department_id
+        and not task.assignee.has_perm("tasks.change_task")
+    )
+
+
+def can_assign(actor, task):
+    return task.status in OPEN_STATUSES and (
+        can_complete(actor, task) or can_coordinate(actor, task)
+    )
+
+
+def eligible_assignees(actor, task):
+    users = get_user_model().objects.filter(is_active=True).exclude(pk=task.assignee_id)
+    if not can_assign(actor, task):
+        return users.none()
+    if not can_complete(actor, task):
+        management = Permission.objects.filter(content_type__app_label="tasks", codename="change_task")
+        users = users.filter(department_id=actor.department_id).exclude(
+            Q(is_superuser=True) | Q(user_permissions__in=management) | Q(groups__permissions__in=management)
+        )
+    return users.filter(
+        Q(is_superuser=True)
+        | Q(user_permissions__content_type__app_label="tasks",
+            user_permissions__codename="view_task")
+        | Q(groups__permissions__content_type__app_label="tasks",
+            groups__permissions__codename="view_task")
+    ).distinct().order_by("last_name", "first_name", "username")
 
 
 def instant(value):
@@ -110,6 +158,7 @@ def register_task(
     TaskEvent.objects.create(
         task=task, actor=actor, kind=TaskEvent.Kind.REGISTERED,
         created_at=task.created_at, details=details, text=wait_reason,
+        next_assignee=task.assignee,
     )
     if status == TaskStatus.IN_PROGRESS:
         TaskEvent.objects.create(task=task, actor=actor, kind=TaskEvent.Kind.TAKEN)
@@ -119,21 +168,26 @@ def register_task(
 
 
 @transaction.atomic
-def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_until=None):
+def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_until=None, assignee=None):
+    task = Task.objects.select_for_update().get(pk=task_id)
     actor = active_actor(actor, "tasks.view_task")
     text = text.strip()
     if (
         not command_key or version < 1
         or kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT,
-                        TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED}
+                        TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED,
+                        TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED}
         or (kind in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED} and text)
-        or (kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT, TaskEvent.Kind.WAITING} and not text)
+        or (kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.COMMENT, TaskEvent.Kind.WAITING,
+                     TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED} and not text)
+        or (kind == TaskEvent.Kind.ASSIGNED) != (assignee is not None)
         or (kind == TaskEvent.Kind.WAITING) != (wait_until is not None)
         or (wait_until is not None and timezone.is_naive(wait_until))
     ):
         raise TaskConflict("Недопустимое действие или отсутствует обязательный текст.")
-    task = Task.objects.select_for_update().get(pk=task_id)
     details = {"version": version}
+    if assignee is not None:
+        details["assignee_id"] = assignee.pk
     if wait_until is not None:
         details["wait_until"] = instant(wait_until)
     previous = task.events.filter(actor=actor, command_key=command_key).first()
@@ -143,13 +197,36 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
         return task
     if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED} and not can_complete(actor, task):
         raise PermissionDenied
+    if kind == TaskEvent.Kind.ASSIGNED and not can_assign(actor, task):
+        raise PermissionDenied
     if task.version != version:
         raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
+    previous_assignee_id = next_assignee_id = None
     if kind == TaskEvent.Kind.TAKEN:
-        if task.status != TaskStatus.NEW:
-            raise TaskConflict("Задача уже принята в работу.")
+        if not can_take(actor, task):
+            raise TaskConflict("Задача уже принята или назначена другому сотруднику.")
+        previous_assignee_id, next_assignee_id = task.assignee_id, actor.pk
         task.assignee = actor
         task.status = TaskStatus.IN_PROGRESS
+    elif kind in {TaskEvent.Kind.CLAIMED, TaskEvent.Kind.ASSIGNED}:
+        if kind == TaskEvent.Kind.CLAIMED:
+            if not can_claim(actor, task):
+                raise TaskConflict("Принять чужую ответственность можно только по открытой задаче.")
+            target = actor
+        else:
+            target = get_user_model().objects.select_for_update().filter(pk=assignee.pk, is_active=True).first()
+            if target is None or not target.has_perm("tasks.view_task"):
+                raise TaskConflict("Сотрудник недоступен для назначения.")
+            if not can_complete(actor, task) and (
+                target.department_id != actor.department_id or target.has_perm("tasks.change_task")
+            ):
+                raise PermissionDenied
+            if target.pk == task.assignee_id:
+                raise TaskConflict("Этот сотрудник уже ответственный.")
+        previous_assignee_id, next_assignee_id = task.assignee_id, target.pk
+        task.assignee = target
+        if kind == TaskEvent.Kind.CLAIMED and task.status == TaskStatus.NEW:
+            task.status = TaskStatus.IN_PROGRESS
     elif kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.WAITING, TaskEvent.Kind.RESUMED}:
         if task.status not in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING}:
             raise TaskConflict("Действие доступно для задачи в работе или ожидании.")
@@ -170,6 +247,6 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
     task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason"])
     TaskEvent.objects.create(
         task=task, actor=actor, kind=kind, text=text, command_key=command_key,
-        details=details,
+        details=details, previous_assignee_id=previous_assignee_id, next_assignee_id=next_assignee_id,
     )
     return task

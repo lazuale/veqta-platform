@@ -1,1 +1,2 @@
 <span class="badge rounded-pill {% if task.status == 'new' %}text-bg-secondary{% elif task.status == 'in_progress' %}text-primary-emphasis bg-primary-subtle{% elif task.status == 'waiting' %}text-warning-emphasis bg-warning-subtle{% else %}text-success-emphasis bg-success-subtle{% endif %}">{{ task.get_status_display }}</span>
+{% if task.status == "new" and task.assignee_id %}<div class="small text-body-secondary mt-1">Поручение не принято</div>{% endif %}

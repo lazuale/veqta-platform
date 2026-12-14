@@ -11,7 +11,7 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from directories.models import Direction, Organization
+from directories.models import Department, Direction, Organization
 from tasks.models import Task, TaskEvent, TaskPriority, TaskStatus
 from tasks.queries import registry_tasks
 from tasks.services import TaskConflict, apply_command, register_task
@@ -203,6 +203,100 @@ class TaskTests(TestCase):
         self.assertEqual(self.client.post(reverse("tasks:command", args=[task.pk, "resumed"]), {
             "version": 2, "command_key": uuid4()
         }).status_code, 302)
+
+    def test_assignment_keeps_new_until_accepted(self):
+        manager = worker("manager")
+        manager.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        task = register_task(**registration(self.actor, self.direction))
+        cmd = {"task_id": task.pk, "actor": manager, "kind": TaskEvent.Kind.ASSIGNED,
+               "version": 1, "command_key": uuid4(), "text": "Поручение", "assignee": self.other}
+        apply_command(**cmd)
+        apply_command(**cmd)
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.NEW)
+        self.assertEqual(task.assignee_id, self.other.pk)
+        self.assertTrue(registry_tasks({"scope": "attention"}, self.other).filter(pk=task.pk).exists())
+        event = task.events.get(kind=TaskEvent.Kind.ASSIGNED)
+        self.assertIsNone(event.previous_assignee_id)
+        self.assertEqual(event.next_assignee_id, self.other.pk)
+        with self.assertRaises(TaskConflict):
+            apply_command(task_id=task.pk, actor=self.actor, kind=TaskEvent.Kind.TAKEN,
+                          version=2, command_key=uuid4())
+        apply_command(task_id=task.pk, actor=self.other, kind=TaskEvent.Kind.TAKEN,
+                      version=2, command_key=uuid4())
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+
+    def test_claim_and_transfer_waiting_preserve_control(self):
+        now = timezone.now()
+        task = register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.WAITING,
+            wait_reason="Ожидаем ответ", wait_until=now + timedelta(hours=1),
+            due_at=now + timedelta(days=1),
+        ))
+        outsider = worker("outsider")
+        with self.assertRaises(PermissionDenied):
+            apply_command(task_id=task.pk, actor=outsider, kind=TaskEvent.Kind.ASSIGNED,
+                          version=1, command_key=uuid4(), text="Передача", assignee=self.other)
+        claim = {"task_id": task.pk, "actor": self.other, "kind": TaskEvent.Kind.CLAIMED,
+                 "version": 1, "command_key": uuid4(), "text": "Продолжение сменой"}
+        apply_command(**claim)
+        apply_command(**claim)
+        with self.assertRaises(TaskConflict):
+            apply_command(**(claim | {"text": "Другая причина"}))
+        event = task.events.get(kind=TaskEvent.Kind.CLAIMED)
+        self.assertEqual((event.previous_assignee_id, event.next_assignee_id),
+                         (self.actor.pk, self.other.pk))
+        outsider.is_active = False
+        outsider.save()
+        transfer = {"task_id": task.pk, "actor": self.other, "kind": TaskEvent.Kind.ASSIGNED,
+                    "version": 2, "command_key": uuid4(), "text": "Передача"}
+        with self.assertRaises(TaskConflict):
+            apply_command(**transfer, assignee=outsider)
+        apply_command(**transfer, assignee=self.actor)
+        with self.assertRaises(TaskConflict):
+            apply_command(**transfer, assignee=outsider)
+        task.refresh_from_db()
+        self.assertEqual(task.assignee_id, self.actor.pk)
+        self.assertEqual(task.status, TaskStatus.WAITING)
+        self.assertEqual(task.wait_until, now + timedelta(hours=1))
+        self.assertEqual(task.due_at, now + timedelta(days=1))
+        self.assertEqual(task.wait_reason, "Ожидаем ответ")
+
+    def test_coordinator_scope_and_http_assignment(self):
+        department = Department.objects.create(code="test_analysts", name="Аналитики")
+        lead = worker("lead")
+        target = worker("target")
+        for user in (lead, target, self.actor):
+            user.department = department
+            user.save()
+        lead.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task"))
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
+        self.client.force_login(lead)
+        url = reverse("tasks:command", args=[task.pk, "assigned"])
+        data = {"version": 1, "command_key": uuid4(), "text": "Поручение", "assignee": self.other.pk}
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        data["assignee"] = target.pk
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        task.refresh_from_db()
+        self.assertEqual(task.assignee_id, target.pk)
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.ASSIGNED).count(), 1)
+        self.assertContains(self.client.get(reverse("tasks:detail", args=[task.pk])), "Ответственный назначен")
+        manager = worker("dept_manager")
+        manager.department = department
+        manager.save()
+        manager.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        with self.assertRaises(PermissionDenied):
+            apply_command(task_id=task.pk, actor=lead, kind=TaskEvent.Kind.ASSIGNED,
+                          version=2, command_key=uuid4(), text="Поручение", assignee=manager)
+        free = register_task(**registration(self.actor, self.direction))
+        with self.assertRaises(PermissionDenied):
+            apply_command(task_id=free.pk, actor=lead, kind=TaskEvent.Kind.ASSIGNED,
+                          version=1, command_key=uuid4(), text="Поручение", assignee=target)
+        with self.assertRaises(PermissionDenied):
+            apply_command(task_id=task.pk, actor=lead, kind=TaskEvent.Kind.COMPLETED,
+                          version=2, command_key=uuid4(), text="Результат")
 
 
 class ConcurrentTakeTests(TransactionTestCase):
