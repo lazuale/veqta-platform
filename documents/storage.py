@@ -1,0 +1,85 @@
+"""Файловые примитивы Documents; не управляют транзакциями PostgreSQL."""
+
+import hashlib
+import os
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import uuid4
+
+from .validators import validate_archive_path
+
+
+@dataclass(frozen=True)
+class StagedFile:
+    path: Path
+    size_bytes: int
+    sha256: str
+
+
+def _directory(path: Path) -> Path:
+    if not path.is_absolute():
+        raise ValueError("Требуется абсолютный путь к хранилищу.")
+    directory = path.resolve(strict=True)
+    if not directory.is_dir():
+        raise NotADirectoryError(directory)
+    return directory
+
+
+def _sync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def stage_upload(staging_root: Path, chunks: Iterable[bytes]) -> StagedFile:
+    """Записывает оригинал в закрытый каталог на том же файловом ресурсе."""
+    directory = _directory(staging_root)
+    path = directory / f"{uuid4().hex}.part"
+    digest = hashlib.sha256()
+    size = 0
+    file = path.open("xb")
+    try:
+        with file:
+            for chunk in chunks:
+                file.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+            file.flush()
+            os.fsync(file.fileno())
+        if path.stat().st_size != size:
+            raise OSError("Размер сохранённого файла не совпадает с исходным.")
+        _sync_directory(directory)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return StagedFile(path=path, size_bytes=size, sha256=digest.hexdigest())
+
+
+def publish_staged_file(
+    staged: StagedFile, archive_root: Path, relative_path: str
+) -> Path:
+    """Публикует готовый оригинал без перезаписи; staging остаётся для сверки."""
+    validate_archive_path(relative_path)
+    root = _directory(archive_root)
+    staging = _directory(staged.path.parent)
+    if staging == root or staging.is_relative_to(root) or root.is_relative_to(staging):
+        raise ValueError("Рабочий архив и закрытый staging должны быть раздельными.")
+    if staged.path.is_symlink() or not staged.path.is_file():
+        raise ValueError("Staging должен содержать обычный файл.")
+    destination = root / relative_path
+    # Каталоги создаёт вызывающий сервис. Не следуем за ссылками в архиве.
+    if _directory(destination.parent) != destination.parent:
+        raise ValueError("Ссылки в архивном пути недопустимы.")
+    with staged.path.open("rb") as file:
+        if (
+            os.fstat(file.fileno()).st_size != staged.size_bytes
+            or hashlib.file_digest(file, "sha256").hexdigest() != staged.sha256
+        ):
+            raise OSError("Нарушена целостность временного оригинала.")
+    # FileExistsError — коллизия имени. Никакого fallback на rename/copy.
+    os.link(staged.path, destination)
+    _sync_directory(destination.parent)
+    return destination
