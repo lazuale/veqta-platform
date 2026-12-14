@@ -3,7 +3,7 @@
 import os
 import subprocess
 import sys
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, patch
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import CommandError
@@ -55,7 +55,7 @@ class ConfigurationTests(SimpleTestCase):
         self.assertNotEqual(self.settings_process(DB_HOST="db.example.invalid"), 0)
 
     def test_actual_identity_is_checked(self):
-        db = Mock()
+        db = MagicMock()
         db.settings_dict = {"HOST": "127.0.0.1"}
         cursor = db.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = ("veqta_prod", "svc_platform_dev", "svc_platform_dev", True, False)

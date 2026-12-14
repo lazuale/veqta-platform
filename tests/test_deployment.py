@@ -253,12 +253,24 @@ exit 0
         self.assertEqual((self.path / "hook.log").read_text().splitlines(), ["nginx"])
 
 
+def expose_fixture_static(folder):
+    """Для HTTPS-теста открываем на чтение только публичную статику."""
+    public = folder / "static"
+    if folder.is_symlink() or not public.is_dir() or public.is_symlink():
+        raise RuntimeError("Некорректный каталог статики HTTPS-стенда")
+    paths = [public, *public.rglob("*")]
+    if any(path.is_symlink() or not (path.is_file() or path.is_dir()) for path in paths):
+        raise RuntimeError("Неожиданная ссылка или тип объекта в тестовой статике")
+    # Каталог можно проходить, но читать разрешено только публичную статику.
+    for path in paths:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    folder.chmod(0o711)
+
+
 class HttpsStaticPermissionsTests(unittest.TestCase):
     """Приватный ключ остаётся закрытым, а CSS доступен воркеру Nginx."""
 
     def test_public_static_traversable_with_private_key_protected(self):
-        from .browser_support import expose_fixture_static
-
         with tempfile.TemporaryDirectory(prefix="veqta-https-test-") as temporary:
             folder = Path(temporary)
             static = folder / "static" / "admin" / "css"
@@ -279,8 +291,6 @@ class HttpsStaticPermissionsTests(unittest.TestCase):
                 self.assertEqual(directory.stat().st_mode & 0o777, 0o755)
 
     def test_public_static_symlink_is_rejected_without_exposing_private_key(self):
-        from .browser_support import expose_fixture_static
-
         with tempfile.TemporaryDirectory(prefix="veqta-https-test-") as temporary:
             folder = Path(temporary)
             (folder / "static").mkdir()
@@ -528,7 +538,7 @@ class ServerApplyTests(unittest.TestCase):
         config = config.replace("DB_PASSWORD=\n", "DB_PASSWORD=synthetic\n")
         config = config.replace("/var/www/", str(self.path) + "/var/www/")
         (self.path / "etc/veqta/dev.env").write_text(config)
-        (self.path / "etc/veqta/prod-migrate.env").write_text(
+        (self.path / "etc/veqta/dev-migrate.env").write_text(
             config.replace("DB_USER=svc_platform_dev\n", "DB_USER=svc_platform_dev_migrator\n")
         )
         self.site = self.path / "etc/nginx/sites-available/veqta-dev"
@@ -617,7 +627,12 @@ fi
         )
         self.fake_curl()
         curl = self.bin / "curl"
-        curl.write_text(curl.read_text().replace("veqta_prod_csrf", "veqta_dev_csrf"))
+        curl.write_text(
+            curl.read_text()
+            .replace("veqta_dev_csrf", "SWAP_COOKIE")
+            .replace("veqta_prod_csrf", "veqta_dev_csrf")
+            .replace("SWAP_COOKIE", "veqta_prod_csrf")
+        )
 
     def apply(self, mode="ok"):
         return subprocess.run(

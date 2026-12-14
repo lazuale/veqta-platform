@@ -29,7 +29,7 @@ jobs:
           echo "$RUNNER_TEMP/veqta-python/bin" >> "$GITHUB_PATH"
       - name: Install locked dependencies
         run: |
-          python -m pip install --require-hashes -r requirements-browser.lock
+          python -m pip install --require-hashes -r requirements-dev.lock
           python -m pip check
       - name: Install PostgreSQL 19
         run: |

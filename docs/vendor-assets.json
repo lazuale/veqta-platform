@@ -30,50 +30,50 @@
       "license": "0BSD",
       "sha256": "d3d2456f76414f2456104660ebd65aff1c04cd7966b942bdabd63f3cdb316a38"
     },
-    "portal/static/portal/vendor/lucide/1.89.0/LICENSE.txt": {
-      "version": "1.89.0",
-      "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/LICENSE",
+    "portal/static/portal/vendor/lucide/1.91.0/LICENSE.txt": {
+      "version": "1.91.0",
+      "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/LICENSE",
       "license": "ISC AND MIT",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
     }
   },
   "lucide": {
     "path": "portal/static/portal/icons.js",
-    "version": "1.89.0",
+    "version": "1.91.0",
     "license": "ISC AND MIT",
     "icons": {
       "plus": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/icons/plus.svg",
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/plus.svg",
         "license": "MIT",
         "upstream_sha256": "7f6af73bf1ff6c4bca3f18351c8d1bdec6749c0c2530c4de5da85d520c21df17",
         "sha256": "f02e46ace9961a4e9422ac487b80995bd978723607649e7e6ce1a012e818ad17"
       },
       "back": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/icons/arrow-left.svg",
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/arrow-left.svg",
         "license": "MIT",
         "upstream_sha256": "c5f4b88076108eb1a0d95336e1aa7e7bb1419a3a92af96f6247d88cd3456f933",
         "sha256": "f42ebb50fc6b41d842fc450916ffdaeeb29f97fa400aacee89993a4000ad061e"
       },
       "chevron-right": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/icons/chevron-right.svg",
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/chevron-right.svg",
         "license": "MIT",
         "upstream_sha256": "2758143d7b2434e4aa7307dfd34405c87909ff4052f21b5f3f40d45224b4f19b",
         "sha256": "611c1e6af61a2d30b3ade5200a69cff6633af60fa60eda925651f5ce293dbcc7"
       },
       "chevron-down": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/icons/chevron-down.svg",
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/chevron-down.svg",
         "license": "MIT",
         "upstream_sha256": "66ea878e72ed3488bb3b464c39dfdccee8d1f78e560dccea40e5e12da0e87e87",
         "sha256": "e93126a59aad94691131f016a87f80c8c5d6648ad97c7b3756626ea1b6ac642b"
       },
       "shirt": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/icons/shirt.svg",
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/shirt.svg",
         "license": "ISC",
         "upstream_sha256": "63ea6aee67ee3536a2f9047666a6841f8ee56c5dea4d9472688ca08637beef95",
         "sha256": "6ad3d78b09332e7651f76ce30334e602fa049c14c4b4de74d6dcacf449092627"
       },
       "list-checks": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.89.0/icons/list-checks.svg",
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/list-checks.svg",
         "license": "ISC",
         "upstream_sha256": "08d26ab05aaf724222c4c0cd5a19d5eae753b2a5fff0eb2d81759dde11bac6b6",
         "sha256": "f07674f1f44efecbd4ff9c26e05b1042871d03baec1b1141e7c4baccd27897a8"

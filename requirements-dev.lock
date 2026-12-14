@@ -1,0 +1,4 @@
+# Только инструменты текущего среза. Playwright возвращается вместе с браузерными сценариями.
+-r requirements.lock
+ruff==0.17.7 \
+    --hash=sha256:2efb76d650e55ea77211887e8ebfad1ba419e289fe17ec2db543bdc07553489f
