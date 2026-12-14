@@ -98,6 +98,7 @@ task.deleted_at = timezone.now()
 task.save(update_fields=["deleted_at"])
 Event.objects.create(task=task, actor_id=task.assignee_id, kind="deleted", text="Ошибка регистрации")
 PY
+python manage.py migrate tasks 0005 --noinput
 python manage.py migrate --noinput
 python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 4 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is not None and t.events.get(kind="deleted").text == "Ошибка регистрации"; print("Данные G03a/G03b/G03c/G03d сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
@@ -110,10 +111,12 @@ python manage.py test tests --settings=tests.settings --keepdb --noinput --verbo
 export DB_PASSWORD=$runtime_password DB_USER=svc_platform_dev DJANGO_SETTINGS_MODULE=config.settings
 python manage.py check
 python manage.py shell <<'PY'
+from datetime import date
 from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from directories.models import Direction
+from documents.models import Document, DocumentEvent, DocumentType, OrganizationScope
 from tasks.models import TaskStatus, TaskEvent
 from tasks.services import register_task, apply_command
 
@@ -150,10 +153,20 @@ apply_command(task_id=task.pk, actor=target, kind=TaskEvent.Kind.EDITED,
 task.refresh_from_db()
 assert task.priority == 2 and task.events.count() == 8 and task.title == "Уточнённая работа"
 print("Аддитивная миграция и Runtime Tasks: PASS")
+
+# Только синтетическая метаданная запись в одноразовом кластере CI, без реального архива.
+kind = DocumentType.objects.create(code="report", name="Отчёт")
+document = Document.objects.create(title="Проверка метаданных", document_type=kind,
+    direction=task.direction, organization_scope=OrganizationScope.COMMON,
+    document_date=date(2026, 12, 14), registered_by=actor, original_filename="probe.pdf",
+    relative_path="Общие/2026/probe.pdf", size_bytes=123, sha256="a"*64)
+DocumentEvent.objects.create(document=document, actor=actor, kind=DocumentEvent.Kind.REGISTERED)
+assert document.events.count() == 1
+print("Runtime Documents metadata: PASS")
 PY
 runtime_sql() { PGPASSWORD="$runtime_password" psql -X -w -h "$DB_HOST" -U svc_platform_dev -d veqta_dev -v ON_ERROR_STOP=1 "$@"; }
 runtime_sql -c 'SELECT count(*) FROM accounts_user'
-for statement in 'SELECT * FROM django_migrations' 'CREATE TABLE denied_probe (id int)' 'TRUNCATE accounts_user' 'UPDATE tasks_taskevent SET text = text' 'DELETE FROM tasks_task WHERE false' 'DELETE FROM tasks_taskevent' 'TRUNCATE tasks_taskevent'; do
+for statement in 'SELECT * FROM django_migrations' 'CREATE TABLE denied_probe (id int)' 'TRUNCATE accounts_user' 'UPDATE tasks_taskevent SET text = text' 'DELETE FROM tasks_task WHERE false' 'DELETE FROM tasks_taskevent' 'TRUNCATE tasks_taskevent' 'DELETE FROM documents_document WHERE false' 'UPDATE documents_documentevent SET text=text' 'DELETE FROM documents_documentevent' 'UPDATE documents_document SET size_bytes=size_bytes+1'; do
     if runtime_sql -c "$statement"; then
         echo "FAIL: Runtime: $statement" >&2
         exit 1
@@ -185,4 +198,8 @@ test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_plat
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 12
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_taskevent','UPDATE, DELETE, TRUNCATE')")" = f
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_task','DELETE')")" = f
-echo 'Восстановление фундамента: PASS'
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM documents_document WHERE sha256=repeat('a',64) AND size_bytes=123")" = 1
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM documents_documentevent")" = 1
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.documents_document','DELETE')")" = f
+test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.documents_documentevent','UPDATE, DELETE, TRUNCATE')")" = f
+echo 'Восстановление фундамента и метаданных Documents: PASS'

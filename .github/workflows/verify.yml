@@ -52,7 +52,7 @@ jobs:
           python scripts/check_source.py
           python scripts/check_vendor.py
           ruff check
-          python -m compileall -q config accounts directories portal tasks scripts tests
+          python -m compileall -q config accounts directories portal tasks documents scripts tests
           for script in scripts/*.sh tests/*.sh; do bash -n "$script"; done
           sudo bash tests/linux_permissions.sh
       - name: PostgreSQL cold start, permissions, Django and restore

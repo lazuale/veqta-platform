@@ -31,8 +31,8 @@ def verify_database():
                 "runtime": database_role("dev"),
                 "other_runtime": database_role("prod"),
                 "other_database": "veqta_prod",
-                "append_tables": ["tasks_taskevent"],
-                "delete_restricted_tables": ["tasks_task"],
+                "append_tables": ["tasks_taskevent", "documents_documentevent"],
+                "delete_restricted_tables": ["tasks_task", "documents_document"],
             },
         )
         problems = [problem for (problem,) in cursor.fetchall()]
@@ -57,6 +57,14 @@ def verify_database():
         """)
         if cursor.fetchone() != (1,):
             problems.append("Нет активной защиты идентичности организации")
+        cursor.execute("""
+            SELECT count(*) FROM pg_trigger
+            WHERE tgrelid = 'public.documents_document'::regclass
+              AND tgname = 'documents_original_bu'
+              AND tgenabled = 'O' AND NOT tgisinternal
+        """)
+        if cursor.fetchone() != (1,):
+            problems.append("Нет активной защиты оригиналов документов")
     if problems:
         raise CommandError("Отклонения в PostgreSQL:\n" + "\n".join(problems))
 

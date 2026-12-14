@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "directories.apps.DirectoriesConfig",
     "accounts.apps.AccountsConfig",
     "tasks.apps.TasksConfig",
+    "documents.apps.DocumentsConfig",
 ]
 AUTH_USER_MODEL = "accounts.User"
 VEQTA_APPLICATIONS = (
