@@ -7,7 +7,7 @@ from uuid import UUID, uuid4, uuid5
 
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError
 from django.forms.models import model_to_dict
@@ -40,6 +40,7 @@ from .reclassification import (
 )
 from .registration import (
     DuplicateOriginals,
+    RegistrationConflict,
     finish_registration,
     register_employee_original,
     registration_payload,
@@ -123,9 +124,9 @@ LIFECYCLE_SALT = "documents.lifecycle"
 TICKET_MAX_AGE = 3600
 
 
-def _registration_response(request, form, *, duplicates=(), confirmation="", status=200, source=None):
+def _registration_response(request, form, *, duplicates=(), confirmation="", status=200, source=None, task=None):
     return render(request, "documents/register.html", {
-        "form": form, "duplicates": duplicates, "confirmation": confirmation, "source": source,
+        "form": form, "duplicates": duplicates, "confirmation": confirmation, "source": source, "task": task,
     }, status=status)
 
 
@@ -168,9 +169,15 @@ def register(request):
     )
 
 
-def _resume_original(existing, payload, replacement, archive, staging, form):
+def _resume_original(existing, payload, replacement, archive, staging, form, *, context=None, resume=None):
     if existing.payload != payload:
         form.add_error(None, "Этот идентификатор уже использован для другой регистрации.")
+        return {"status": 409}
+    if resume is not None:
+        result = resume(existing.pk, context)
+        return {"status": 302, "document_id": result.pk}
+    if hasattr(existing, "task_intent"):
+        form.add_error(None, "Идентификатор относится к регистрации из задачи.")
         return {"status": 409}
     movement = DocumentMovement.objects.filter(replacement_registration=existing).first()
     if replacement is None:
@@ -190,7 +197,7 @@ def _resume_original(existing, payload, replacement, archive, staging, form):
     return {"status": 302, "document_id": existing.document_id}
 
 
-def _submit_original(actor, form, key, *, replacement=None):
+def _submit_original(actor, form, key, *, replacement=None, context=None, submit=None, resume=None):
     """Единственный HTTP-протокол одного оригинала, включая повтор и дубликаты."""
     data = form.cleaned_data
     original = data["original"]
@@ -214,6 +221,7 @@ def _submit_original(actor, form, key, *, replacement=None):
                 if (
                     decision["key"] != key.hex or decision["payload"] != payload
                     or decision.get("replacement") != replacement
+                    or decision.get("context") != context
                 ):
                     raise signing.BadSignature("Wrong original or metadata")
                 confirmed = tuple(decision["ids"])
@@ -223,7 +231,9 @@ def _submit_original(actor, form, key, *, replacement=None):
 
         existing = DocumentRegistration.objects.filter(pk=key).first()
         if existing is not None:
-            return _resume_original(existing, payload, replacement, archive, staging, form)
+            return _resume_original(
+                existing, payload, replacement, archive, staging, form, context=context, resume=resume,
+            )
 
         try:
             staged = stage_upload(staging, [content], key=key)
@@ -239,10 +249,17 @@ def _submit_original(actor, form, key, *, replacement=None):
                 form.add_error(None, f"Операция {key} требует операторской проверки.")
                 return {"status": 409}
             staged.path.unlink()
-            return _resume_original(existing, payload, replacement, archive, staging, form)
+            return _resume_original(
+                existing, payload, replacement, archive, staging, form, context=context, resume=resume,
+            )
 
         try:
-            if replacement is None:
+            if submit is not None:
+                result = submit(
+                    actor=actor, document=document, staged=staged, context=context,
+                    organization_ids=organization_ids, confirmed_duplicate_ids=confirmed,
+                )
+            elif replacement is None:
                 result = register_employee_original(
                     actor=actor, document=document, staged=staged,
                     organization_ids=organization_ids, confirmed_duplicate_ids=confirmed,
@@ -261,24 +278,28 @@ def _submit_original(actor, form, key, *, replacement=None):
             confirmation = signing.dumps(
                 {
                     "key": key.hex, "payload": payload, "ids": conflict.document_ids,
-                    "replacement": replacement,
+                    "replacement": replacement, "context": context,
                 },
                 salt=CONFIRMATION_SALT,
             )
             duplicates = Document.objects.filter(pk__in=conflict.document_ids)
             return {"status": 409, "duplicates": duplicates, "confirmation": confirmation}
+        except PermissionDenied:
+            if not DocumentRegistration.objects.filter(pk=key).exists():
+                staged.path.unlink()
+            raise
         except ValidationError:
             # При обычном отказе до намерения разрешаем исправить форму.
             # При наличии намерения или ошибке БД не удаляем staging.
             if not DocumentRegistration.objects.filter(pk=key).exists():
                 staged.path.unlink()
-            elif replacement is not None:
-                logger.exception("Замена %s требует восстановления", key)
+            elif replacement is not None or submit is not None:
+                logger.exception("Связанная регистрация %s требует восстановления", key)
                 form.add_error(None, f"Операция {key} не завершена. Обратитесь к администратору.")
                 return {"status": 503}
             raise
         return {"status": 302, "document_id": result.pk}
-    except ReclassificationConflict as error:
+    except (ReclassificationConflict, RegistrationConflict) as error:
         form.add_error(None, error.messages)
         return {"status": 409}
     except ValidationError as error:

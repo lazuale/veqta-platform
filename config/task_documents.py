@@ -1,11 +1,12 @@
 """Композиция Tasks и Documents на уровне проекта; без прямых импортов между приложениями."""
 
 from urllib.parse import urlencode
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django import forms
 from django.contrib.auth.decorators import login_required, permission_required
-from django.core.exceptions import PermissionDenied
+from django.core import signing
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import Http404, QueryDict
@@ -14,11 +15,19 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from documents.forms import DocumentFilterForm
-from documents.models import Document
+from documents.forms import DocumentFilterForm, DocumentRegistrationForm
+from documents.models import Document, DocumentRegistration, OrganizationScope
 from documents.queries import registry_documents
 from documents.reclassification import pending_movements
-from tasks.models import DocumentRole, Task, TaskDocument, TaskEvent
+from documents.registration import (
+    RegistrationConflict,
+    _cleanup_registration,
+    _prepare_registration,
+    _publish_registration,
+)
+from documents.storage import storage_roots, verify_original
+from documents.views import TICKET_MAX_AGE, _registration_response, _submit_original
+from tasks.models import DocumentRole, Task, TaskDocument, TaskDocumentRegistration, TaskEvent
 from tasks.services import OPEN_STATUSES, TaskConflict, active_actor, can_complete
 
 
@@ -170,3 +179,132 @@ def detach(request, pk, document_id, role):
         "task": task, "document": document, "role_label": DocumentRole(role).label,
         "form": form, "back_url": reverse("tasks:detail", args=[pk]),
     }, status=status)
+
+
+TASK_REGISTRATION_SALT = "tasks.document_registration"
+
+
+class TaskOriginalForm(DocumentRegistrationForm):
+    role = forms.ChoiceField(
+        label="Назначение", choices=DocumentRole, initial=DocumentRole.BASIS,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+
+def prepare_task_original(*, actor, document, staged, context, organization_ids, confirmed_duplicate_ids):
+    actor = active_actor(actor, "tasks.view_task", "documents.view_document", "documents.add_document")
+    archive, staging = storage_roots()
+    if staged.path.parent != staging or staged.path.is_symlink() or not staged.path.is_file():
+        raise ValueError("Оригинал должен находиться в штатном staging.")
+    verify_original(staged.path, staged)
+    with transaction.atomic(durable=True):
+        task = Task.objects.select_for_update().get(pk=context["task_id"])
+        if task.deleted_at is not None or task.status not in OPEN_STATUSES:
+            raise RegistrationConflict("Регистрация доступна только по открытой неудалённой задаче.")
+        if task.version != context["version"] or context["role"] not in DocumentRole.values:
+            raise RegistrationConflict("Задача изменилась. Откройте актуальную карточку.")
+        document.registered_by = actor
+        registration = _prepare_registration(
+            document, staged, organization_ids, archive_root=archive,
+            confirmed_duplicates=tuple(sorted(set(confirmed_duplicate_ids))),
+        )
+        return TaskDocumentRegistration.objects.create(
+            registration=registration, task=task, role=context["role"], task_version=task.version,
+        )
+
+
+def finish_task_original(key, context=None):
+    """Восстанавливает документ, связь и историю одной транзакцией PostgreSQL."""
+    archive, staging = storage_roots()
+    intent = TaskDocumentRegistration.objects.filter(pk=key).first()
+    if intent is None:
+        raise RegistrationConflict("Идентификатор не относится к регистрации из задачи.")
+    if context is not None and context != {
+        "task_id": intent.task_id, "version": intent.task_version, "role": intent.role,
+    }:
+        raise RegistrationConflict("Идентификатор относится к другой задаче или назначению.")
+    with transaction.atomic(durable=True):
+        # Единый порядок: Task, затем намерение регистрации. Закрытие
+        # задачи проверяет наличие незавершённых намерений под той же блокировкой.
+        task = Task.objects.select_for_update().get(pk=intent.task_id)
+        registration = DocumentRegistration.objects.select_for_update().get(pk=key)
+        already_registered = registration.document_id is not None
+        if already_registered:
+            document = registration.document
+        else:
+            if task.deleted_at is not None or task.status not in OPEN_STATUSES:
+                raise ValidationError("Нарушен контекст незавершённой регистрации задачи.")
+            document = _publish_registration(registration, archive, staging)
+            TaskDocument.objects.create(task=task, document=document, role=intent.role)
+            TaskEvent.objects.create(
+                task=task, actor_id=document.registered_by_id,
+                kind=TaskEvent.Kind.DOCUMENT_ATTACHED,
+                details={
+                    "version": task.version, "document_id": document.pk, "role": intent.role,
+                    "document_title": document.title, "document_sha256": document.sha256,
+                    "registration_id": str(key),
+                },
+            )
+            task.version += 1
+            task.save(update_fields=["version"])
+    _cleanup_registration(
+        document, staging / f"{key.hex}.part", archive, already_registered=already_registered,
+    )
+    return document
+
+
+def register_task_original(**kwargs):
+    intent = prepare_task_original(**kwargs)
+    return finish_task_original(intent.pk)
+
+
+@never_cache
+@login_required
+@permission_required(
+    ("tasks.view_task", "documents.view_document", "documents.add_document"), raise_exception=True,
+)
+@require_http_methods(["GET", "POST"])
+def register_original(request, pk):
+    task = get_object_or_404(Task.objects.prefetch_related("organizations"), pk=pk)
+    if request.method == "GET":
+        if task.deleted_at is not None or task.status not in OPEN_STATUSES:
+            return redirect("tasks:detail", pk=pk)
+        initial = {
+            "direction": task.direction_id, "period_start": task.period_start,
+            "period_end": task.period_end,
+            "registration_key": signing.dumps(
+                {"actor": request.user.pk, "task_id": pk, "version": task.version, "key": uuid4().hex},
+                salt=TASK_REGISTRATION_SALT,
+            ),
+        }
+        organizations = list(task.organizations.all())
+        if len(organizations) == 1:
+            initial.update(organization_scope=OrganizationScope.ORGANIZATIONS, organizations=organizations)
+        form = TaskOriginalForm(initial=initial)
+        return _registration_response(request, form, task=task)
+    form = TaskOriginalForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return _registration_response(request, form, task=task, status=400)
+    if len(request.FILES.getlist("original")) != 1:
+        form.add_error("original", "Выберите один оригинал.")
+        return _registration_response(request, form, task=task, status=400)
+    try:
+        ticket = signing.loads(
+            form.cleaned_data["registration_key"], salt=TASK_REGISTRATION_SALT, max_age=TICKET_MAX_AGE,
+        )
+        if ticket["actor"] != request.user.pk or ticket["task_id"] != pk:
+            raise signing.BadSignature("Wrong task or actor")
+        key = UUID(ticket["key"])
+        context = {"task_id": pk, "version": ticket["version"], "role": form.cleaned_data["role"]}
+    except (signing.BadSignature, KeyError, TypeError, ValueError):
+        form.add_error(None, "Форма устарела. Откройте актуальную карточку.")
+        return _registration_response(request, form, task=task, status=400)
+    result = _submit_original(
+        request.user, form, key, context=context, submit=register_task_original, resume=finish_task_original,
+    )
+    if result["status"] == 302:
+        return redirect("tasks:detail", pk=pk)
+    return _registration_response(
+        request, form, task=task, duplicates=result.get("duplicates", ()),
+        confirmation=result.get("confirmation", ""), status=result["status"],
+    )

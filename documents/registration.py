@@ -34,6 +34,10 @@ from .storage import (
 logger = logging.getLogger(__name__)
 
 
+class RegistrationConflict(ValidationError):
+    """Контекст регистрации изменился."""
+
+
 class DuplicateOriginals(ValidationError):
     """Точное множество существующих оригиналов для решения сотрудника."""
 
@@ -215,6 +219,8 @@ def finish_registration(
     staged_path = staging_root / f"{key.hex}.part"
     with transaction.atomic(durable=True):
         operation = DocumentRegistration.objects.select_for_update().get(pk=key)
+        if hasattr(operation, "task_intent"):
+            raise ValidationError("Завершите регистрацию через task_document_registrations --resume UUID.")
         if DocumentMovement.objects.filter(replacement_registration=operation).exists():
             # Связанный оригинал нельзя зарегистрировать отдельно от замены.
             raise ValidationError("Завершите связанную операцию перемещения оригинала.")

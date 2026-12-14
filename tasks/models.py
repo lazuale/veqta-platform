@@ -159,6 +159,27 @@ class TaskDocument(models.Model):
         ]
 
 
+class TaskDocumentRegistration(models.Model):
+    """Долговечный контекст штатной регистрации оригинала из задачи."""
+
+    registration = models.OneToOneField(
+        "documents.DocumentRegistration", primary_key=True, on_delete=models.PROTECT,
+        related_name="task_intent",
+    )
+    task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="document_registrations")
+    role = models.CharField(max_length=16, choices=DocumentRole)
+    task_version = models.PositiveIntegerField()
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=Q(role__in=DocumentRole.values, task_version__gte=1),
+                name="tasks_document_registration_context_ck",
+            ),
+        ]
+
+
 class TaskEvent(models.Model):
     class Kind(models.TextChoices):
         REGISTERED = "registered", "Задача зарегистрирована"

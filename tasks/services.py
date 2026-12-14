@@ -319,6 +319,10 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
         raise PermissionDenied
     if task.version != version:
         raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
+    if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED} and (
+        task.document_registrations.filter(registration__document__isnull=True).exists()
+    ):
+        raise TaskConflict("Сначала завершите регистрацию прикрепляемого оригинала.")
     previous_assignee_id = next_assignee_id = None
     edited_fields = []
     if kind == TaskEvent.Kind.EDITED:

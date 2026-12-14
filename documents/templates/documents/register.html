@@ -1,5 +1,5 @@
 {% extends "portal/app_shell.html" %}
-{% block title %}{% if source %}Замена оригинала{% else %}Регистрация документа{% endif %} — VEQTA{% endblock %}
+{% block title %}{% if source %}Замена оригинала{% elif task %}Документ задачи{% else %}Регистрация документа{% endif %} — VEQTA{% endblock %}
 {% block content %}
 <header class="mb-3">
     {% if source %}
@@ -7,6 +7,10 @@
         <h1 class="h3 mt-2">Заменить оригинал</h1>
         <p class="fw-semibold text-break mb-1">{{ source.title }}</p>
         <p class="text-body-secondary">Прежний оригинал сохранится с отметкой «Заменён». Новый получит собственный номер.</p>
+    {% elif task %}
+        <a class="small link-secondary" href="{% url 'tasks:detail' task.pk %}">З-{{ task.pk }} — {{ task.title }}</a>
+        <h1 class="h3 mt-2">Добавить оригинал к задаче</h1>
+        <p class="text-body-secondary">Известный контекст подставлен; уточните принадлежность и реквизиты оригинала при необходимости.</p>
     {% else %}
         <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
         <h1 class="h3 mt-2">Добавить документ</h1>
@@ -28,7 +32,7 @@
         {% if duplicates %}
             <div class="alert alert-warning" role="alert">
                 <h2 class="h6">Найдены оригиналы с таким же содержимым</h2>
-                <p>{% if source %}Проверьте совпадение. Для подтверждённой замены повторно выберите тот же файл и сохраните новый самостоятельный оригинал.{% else %}Откройте существующий документ либо повторно выберите тот же файл и сохраните отдельный оригинал.{% endif %}</p>
+                <p>{% if source %}Проверьте совпадение. Для подтверждённой замены повторно выберите тот же файл и сохраните новый самостоятельный оригинал.{% elif task %}Если оригинал уже сохранён, <a href="{% url 'task_document_pick' task.pk %}">прикрепите его из архива</a>. Для нового самостоятельного оригинала повторно выберите тот же файл.{% else %}Откройте существующий документ либо повторно выберите тот же файл и сохраните отдельный оригинал.{% endif %}</p>
                 <ul class="mb-0">
                     {% for document in duplicates %}
                         <li><a href="{% url 'documents:detail' document.pk %}">№ {{ document.pk }} — {{ document.title }}{% if document.is_deleted %} (удалён){% elif document.replaced_by_id %} (заменён){% endif %}</a></li>
@@ -48,6 +52,8 @@
     <div class="card-footer d-flex justify-content-end gap-2">
         {% if source %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:detail' source.pk %}">Отмена</a>
+        {% elif task %}
+            <a class="btn btn-outline-secondary" href="{% url 'tasks:detail' task.pk %}">Отмена</a>
         {% else %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:index' %}">Отмена</a>
         {% endif %}
