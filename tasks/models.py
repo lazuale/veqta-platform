@@ -136,6 +136,29 @@ class TaskOrganization(models.Model):
         ]
 
 
+class DocumentRole(models.TextChoices):
+    BASIS = "basis", "Основание"
+    MATERIAL = "material", "Материалы"
+    RESULT = "result", "Результат"
+
+
+class TaskDocument(models.Model):
+    """Назначение конкретного оригинала в конкретной задаче."""
+
+    task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="document_links")
+    document = models.ForeignKey(
+        "documents.Document", on_delete=models.PROTECT, related_name="task_links",
+    )
+    role = models.CharField(max_length=16, choices=DocumentRole)
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["task", "document", "role"], name="tasks_document_role_uq"),
+            models.CheckConstraint(condition=Q(role__in=DocumentRole.values), name="tasks_document_role_ck"),
+        ]
+
+
 class TaskEvent(models.Model):
     class Kind(models.TextChoices):
         REGISTERED = "registered", "Задача зарегистрирована"
@@ -151,6 +174,8 @@ class TaskEvent(models.Model):
         DELETED = "deleted", "Задача удалена"
         RESTORED = "restored", "Задача восстановлена"
         EDITED = "edited", "Сведения о задаче изменены"
+        DOCUMENT_ATTACHED = "document_attached", "Документ прикреплён"
+        DOCUMENT_DETACHED = "document_detached", "Документ исключён"
 
     task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="events")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -177,11 +202,11 @@ class TaskEvent(models.Model):
                 | Q(kind="comment") | Q(kind="waiting") | Q(kind="resumed")
                 | Q(kind="claimed") | Q(kind="assigned")
                 | Q(kind="cancelled") | Q(kind="reopened") | Q(kind="deleted") | Q(kind="restored")
-                | Q(kind="edited"),
+                | Q(kind="edited") | Q(kind="document_attached") | Q(kind="document_detached"),
                 name="tasks_event_kind_valid",
             ),
             models.CheckConstraint(
-                condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(kind="edited") | Q(text__regex=r"\S"),
+                condition=Q(kind="registered") | Q(kind="taken") | Q(kind="resumed") | Q(kind="edited") | Q(kind="document_attached") | Q(text__regex=r"\S"),
                 name="tasks_event_text_present",
             ),
             models.CheckConstraint(

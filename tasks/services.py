@@ -1,4 +1,4 @@
-"""Атомарные предметные операции первого текстового среза Tasks."""
+"""Атомарные предметные операции Tasks."""
 
 from datetime import UTC
 
@@ -10,8 +10,10 @@ from django.db.models import Q
 from django.utils import timezone
 
 from directories.models import Direction, Organization
+from documents.models import Document
+from documents.reclassification import pending_movements
 
-from .models import Task, TaskEvent, TaskPriority, TaskStatus
+from .models import DocumentRole, Task, TaskDocument, TaskEvent, TaskPriority, TaskStatus
 
 
 class TaskConflict(Exception):
@@ -388,5 +390,59 @@ def apply_command(*, task_id, actor, kind, version, command_key, text="", wait_u
     TaskEvent.objects.create(
         task=task, actor=actor, kind=kind, text=text, command_key=command_key,
         details=details, previous_assignee_id=previous_assignee_id, next_assignee_id=next_assignee_id,
+    )
+    return task
+
+
+@transaction.atomic
+def change_task_document(
+    *, task_id, actor, kind, version, command_key, document_id, role, text="",
+):
+    """Изменяет только связь; оригинал и архивное размещение не затрагиваются."""
+    actor = active_actor(actor, "tasks.view_task", "documents.view_document")
+    task = Task.objects.select_for_update().get(pk=task_id)
+    text = text.strip()
+    attaching = kind == TaskEvent.Kind.DOCUMENT_ATTACHED
+    if (
+        kind not in (TaskEvent.Kind.DOCUMENT_ATTACHED, TaskEvent.Kind.DOCUMENT_DETACHED)
+        or not command_key or version < 1 or role not in DocumentRole.values
+        or (attaching and text) or (not attaching and not text)
+    ):
+        raise TaskConflict("Недопустимое действие или отсутствует причина исключения.")
+    details = {"version": version, "document_id": document_id, "role": role}
+    previous = task.events.filter(actor=actor, command_key=command_key).first()
+    if previous:
+        if previous.kind != kind or previous.text != text or any(
+            previous.details.get(key) != value for key, value in details.items()
+        ):
+            raise TaskConflict("Ключ действия уже использован с другими данными.")
+        return task
+    if task.deleted_at is not None or task.status not in OPEN_STATUSES:
+        raise TaskConflict("Изменить связи можно только по открытой неудалённой задаче.")
+    if not attaching and not can_complete(actor, task):
+        raise PermissionDenied
+    if task.version != version:
+        raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
+    # Блокируем тот же Document, что и операции архивного жизненного цикла.
+    document = Document.objects.select_for_update().get(pk=document_id)
+    link = TaskDocument.objects.filter(task=task, document=document, role=role)
+    if attaching:
+        if document.is_deleted or pending_movements(document).exists():
+            raise TaskConflict("Оригинал удалён или его перемещение ещё не завершено.")
+        if link.exists():
+            raise TaskConflict("Документ уже прикреплён с этим назначением.")
+        TaskDocument.objects.create(task=task, document=document, role=role)
+    else:
+        if not link.exists():
+            raise TaskConflict("Связь уже отсутствует.")
+        link.delete()
+    task.version += 1
+    task.save(update_fields=["version"])
+    TaskEvent.objects.create(
+        task=task, actor=actor, kind=kind, text=text, command_key=command_key,
+        details=details | {
+            "document_title": document.title,
+            "document_sha256": document.sha256,
+        },
     )
     return task
