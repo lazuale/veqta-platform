@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -10,6 +12,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import close_old_connections, connections
 from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -23,13 +26,14 @@ from documents.models import (
     DocumentType,
 )
 from documents.reclassification import (
+    ReclassificationConflict,
     classification_snapshot,
     finish_reclassification,
     prepare_lifecycle_movement,
     prepare_reclassification,
     prepare_replacement,
 )
-from documents.registration import finish_registration, prepare_archive_registration
+from documents.registration import finish_registration, prepare_archive_registration, register_employee_original
 from documents.storage import stage_upload
 
 
@@ -81,6 +85,73 @@ class DocumentMovementTests(TransactionTestCase):
         return prepare_reclassification(
             actor=self.actor, document_id=self.document.pk, metadata=self.metadata("Новый контекст"),
         )
+
+    def test_revoked_permissions_and_inactive_actor_reject_new_intent(self):
+        permissions = Permission.objects.filter(
+            content_type__app_label="documents",
+            codename__in=("view_document", "add_document", "change_document"),
+        )
+        self.actor.user_permissions.add(*permissions)
+        self.assertTrue(self.actor.has_perms((
+            "documents.view_document", "documents.add_document", "documents.change_document",
+        )))
+        # Старый объект User сохраняет кэш, но операции читают актуальные права.
+        self.actor.user_permissions.remove(*permissions)
+        self.assertTrue(self.actor.has_perm("documents.change_document"))
+        metadata = self.metadata("Новый отчёт")
+        metadata.original_filename = "new.txt"
+        staged = stage_upload(self.staging, [b"new original"])
+        for operation in (
+            lambda: register_employee_original(actor=self.actor, document=metadata, staged=staged),
+            self.prepare,
+            lambda: self.lifecycle(DocumentMovement.Kind.DELETED),
+            lambda: prepare_replacement(
+                actor=self.actor, document_id=self.document.pk, metadata=metadata,
+                staged=staged, reason="Исправление",
+            ),
+        ):
+            with self.assertRaises(PermissionDenied):
+                operation()
+        self.actor.user_permissions.add(*permissions)
+        get_user_model().objects.filter(pk=self.actor.pk).update(is_active=False)
+        self.assertTrue(self.actor.is_active)
+        with self.assertRaises(PermissionDenied):
+            self.prepare()
+        self.assertEqual(DocumentRegistration.objects.count(), 1)
+        self.assertFalse(DocumentMovement.objects.exists())
+        self.assertEqual(self.old.read_bytes(), b"original")
+        self.assertEqual(staged.path.read_bytes(), b"new original")
+
+    def test_concurrent_reclassification_accepts_only_one_snapshot(self):
+        self.other.user_permissions.add(*self.actor.user_permissions.all())
+        snapshot = classification_snapshot(self.document)
+        barrier = Barrier(2)
+
+        def change(actor_id):
+            close_old_connections()
+            try:
+                actor = get_user_model().objects.get(pk=actor_id)
+                barrier.wait(timeout=10)
+                operation = prepare_reclassification(
+                    actor=actor, document_id=self.document.pk,
+                    metadata=self.metadata(f"Уточнение {actor_id}"),
+                    expected_snapshot=snapshot,
+                )
+                finish_reclassification(operation.pk)
+                return "applied"
+            except ReclassificationConflict:
+                return "conflict"
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(change, (self.actor.pk, self.other.pk)))
+        self.assertCountEqual(outcomes, ["applied", "conflict"])
+        self.document.refresh_from_db()
+        self.assertEqual(self.document.events.filter(kind="reclassified").count(), 1)
+        self.assertEqual(DocumentMovement.objects.count(), 1)
+        self.assertEqual((self.archive / self.document.relative_path).read_bytes(), b"original")
+        call_command("document_reconcile", hash=True, stdout=StringIO())
 
     def test_identity_and_history_preserved(self):
         operation = self.prepare()

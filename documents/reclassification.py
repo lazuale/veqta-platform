@@ -4,7 +4,7 @@ from datetime import date
 from uuid import UUID, uuid4
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from directories.models import Organization
@@ -26,6 +26,7 @@ from .registration import (
     _prepare_registration,
     _publish_registration,
     _reserve_path,
+    active_document_actor,
 )
 from .storage import (
     StagedFile,
@@ -93,12 +94,11 @@ def prepare_reclassification(
     *, actor, document_id, metadata: Document, organization_ids=(), expected_snapshot=None,
 ):
     """metadata — только проверенные предметные реквизиты; оригинал берём из БД."""
-    if not actor.is_active or not actor.has_perms(("documents.view_document", "documents.change_document")):
-        raise PermissionDenied
     archive, staging = storage_roots()
     organization_ids = sorted(set(organization_ids))
     with transaction.atomic(durable=True):
         document = Document.objects.select_for_update().get(pk=document_id)
+        actor = active_document_actor(actor, "documents.view_document", "documents.change_document")
         _check_movement(document, staging, expected_snapshot)
         if document.is_deleted:
             raise ReclassificationConflict("Сначала восстановите удалённый документ.")
@@ -130,8 +130,6 @@ def prepare_reclassification(
 
 def prepare_lifecycle_movement(*, actor, document_id, kind, reason, expected_snapshot=None):
     """Только обратимое удаление и восстановление; без изменения реквизитов."""
-    if not actor.is_active or not actor.has_perms(("documents.view_document", "documents.change_document")):
-        raise PermissionDenied
     if kind not in (DocumentMovement.Kind.DELETED, DocumentMovement.Kind.RESTORED):
         raise ValidationError("Недопустимое действие с документом.")
     reason = reason.strip()
@@ -141,6 +139,7 @@ def prepare_lifecycle_movement(*, actor, document_id, kind, reason, expected_sna
     trash = trash_root(archive)
     with transaction.atomic(durable=True):
         document = Document.objects.select_for_update().get(pk=document_id)
+        actor = active_document_actor(actor, "documents.view_document", "documents.change_document")
         _check_movement(document, staging, expected_snapshot)
         deleting = kind == DocumentMovement.Kind.DELETED
         if document.is_deleted == deleting:
@@ -168,10 +167,6 @@ def prepare_replacement(
     reason, organization_ids=(), confirmed_duplicate_ids=(), expected_snapshot=None,
 ):
     """Намерения регистрации и замены создаются одной транзакцией."""
-    if not actor.is_active or not actor.has_perms((
-        "documents.view_document", "documents.add_document", "documents.change_document",
-    )):
-        raise PermissionDenied
     reason = reason.strip()
     if not reason or len(reason) > 2000:
         raise ValidationError("Укажите причину (до 2000 символов).")
@@ -181,6 +176,7 @@ def prepare_replacement(
     verify_original(staged.path, staged)
     with transaction.atomic(durable=True):
         document = Document.objects.select_for_update().get(pk=document_id)
+        actor = active_document_actor(actor, "documents.view_document", "documents.add_document", "documents.change_document")
         _check_movement(document, staging, expected_snapshot)
         if document.is_deleted or document.replaced_by_id:
             raise ReclassificationConflict("Заменить можно только актуальный документ.")

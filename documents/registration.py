@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import Q, Value
@@ -69,24 +70,33 @@ def _check_duplicates(sha256: str, confirmed_ids: tuple[int, ...]) -> None:
         raise DuplicateOriginals(matches)
 
 
+def active_document_actor(actor, *permissions):
+    """Актуальные штатные права при принятии нового намерения."""
+    if not actor.is_authenticated:
+        raise PermissionDenied
+    current = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
+    if current is None or not current.has_perms(permissions):
+        raise PermissionDenied
+    return current
+
+
 def register_employee_original(
     *, actor, document: Document, staged: StagedFile,
     organization_ids=(), confirmed_duplicate_ids=(),
 ) -> Document:
     """Регистрация сотрудником; staging и реквизиты подготовлены сервером."""
-    if not actor.is_active or not actor.has_perms((
-        "documents.view_document", "documents.add_document",
-    )):
-        raise PermissionDenied
     archive, staging = storage_roots()
     if staged.path.parent != staging or staged.path.is_symlink() or not staged.path.is_file():
         raise ValueError("Оригинал должен находиться в штатном staging.")
     verify_original(staged.path, staged)
-    document.registered_by = actor
-    operation = prepare_registration(
-        document, staged, organization_ids, archive_root=archive,
-        confirmed_duplicates=tuple(sorted(set(confirmed_duplicate_ids))),
-    )
+    with transaction.atomic(durable=True):
+        document.registered_by = active_document_actor(
+            actor, "documents.view_document", "documents.add_document",
+        )
+        operation = _prepare_registration(
+            document, staged, organization_ids, archive_root=archive,
+            confirmed_duplicates=tuple(sorted(set(confirmed_duplicate_ids))),
+        )
     return finish_registration(operation.pk, archive_root=archive, staging_root=staging)
 
 

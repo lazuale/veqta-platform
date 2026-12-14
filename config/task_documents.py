@@ -49,8 +49,8 @@ def change_task_document(
     *, task_id, actor, kind, version, command_key, document_id, role, text="",
 ):
     """Сквозная транзакция: только связь и история, без файловых операций."""
-    actor = active_actor(actor, "tasks.view_task", "documents.view_document")
     task = Task.objects.select_for_update().get(pk=task_id)
+    actor = active_actor(actor, "tasks.view_task", "documents.view_document")
     text = text.strip()
     attaching = kind == TaskEvent.Kind.DOCUMENT_ATTACHED
     if (
@@ -231,13 +231,13 @@ def _task_initial(task):
 
 
 def prepare_task_original(*, actor, document, staged, context, organization_ids, confirmed_duplicate_ids):
-    actor = active_actor(actor, "tasks.view_task", "documents.view_document", "documents.add_document")
     archive, staging = storage_roots()
     if staged.path.parent != staging or staged.path.is_symlink() or not staged.path.is_file():
         raise ValueError("Оригинал должен находиться в штатном staging.")
     verify_original(staged.path, staged)
     with transaction.atomic(durable=True):
         task = Task.objects.select_for_update().get(pk=context["task_id"])
+        actor = active_actor(actor, "tasks.view_task", "documents.view_document", "documents.add_document")
         if task.deleted_at is not None or task.status not in OPEN_STATUSES:
             raise RegistrationConflict("Регистрация доступна только по открытой неудалённой задаче.")
         expected_version = context["version"]
