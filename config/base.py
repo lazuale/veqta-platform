@@ -68,6 +68,14 @@ VEQTA_APPLICATIONS = (
         "url_name": "tasks:index",
         "permission": "tasks.view_task",
     },
+    {
+        "key": "documents",
+        "icon": "file-text",
+        "label": "Документы",
+        "description": "Единый архив оригиналов департамента.",
+        "url_name": "documents:index",
+        "permission": "documents.view_document",
+    },
 )
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

@@ -1,0 +1,44 @@
+{% extends "portal/app_shell.html" %}
+{% block title %}{{ document.title }} — VEQTA{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div class="min-w-0">
+        <a class="small link-secondary" href="{% url 'documents:index' %}">Документы</a>
+        <h1 class="h3 mt-2 mb-1 text-break">{{ document.title }}</h1>
+        <p class="small text-body-secondary mb-0">Документ № {{ document.pk }} · {{ document.document_type }}</p>
+    </div>
+    <a class="btn btn-primary" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>
+</header>
+<section class="card mb-3" aria-labelledby="document-metadata">
+    <div class="card-body">
+        <h2 class="h5 mb-3" id="document-metadata">Реквизиты</h2>
+        <dl class="row mb-0">
+            <dt class="col-sm-4 text-body-secondary">Направление</dt><dd class="col-sm-8">{{ document.direction }}</dd>
+            <dt class="col-sm-4 text-body-secondary">Организации</dt><dd class="col-sm-8">{% if document.organization_scope == 'common' %}Общие{% else %}{{ document.organizations.all|join:", " }}{% endif %}</dd>
+            <dt class="col-sm-4 text-body-secondary">Дата документа</dt><dd class="col-sm-8">{{ document.document_date|date:"d.m.Y"|default:"—" }}</dd>
+            {% if document.period_start %}
+                <dt class="col-sm-4 text-body-secondary">Отчётный период</dt><dd class="col-sm-8">{{ document.period_start|date:"d.m.Y" }} – {{ document.period_end|date:"d.m.Y" }}</dd>
+            {% endif %}
+            <dt class="col-sm-4 text-body-secondary">Зарегистрировал</dt><dd class="col-sm-8">{{ document.registered_by }}</dd>
+            <dt class="col-sm-4 text-body-secondary">Дата регистрации</dt><dd class="col-sm-8">{{ document.registered_at|date:"d.m.Y H:i" }}</dd>
+            <dt class="col-sm-4 text-body-secondary">Исходное имя</dt><dd class="col-sm-8 text-break">{{ document.original_filename }}</dd>
+            <dt class="col-sm-4 text-body-secondary">Путь в архиве</dt><dd class="col-sm-8 text-break">{{ document.relative_path }}</dd>
+            <dt class="col-sm-4 text-body-secondary">Размер</dt><dd class="col-sm-8">{{ document.size_bytes|filesizeformat }}</dd>
+            <dt class="col-sm-4 text-body-secondary">SHA-256</dt><dd class="col-sm-8 text-break font-monospace mb-0">{{ document.sha256 }}</dd>
+        </dl>
+    </div>
+</section>
+<section class="card" aria-labelledby="document-history">
+    <div class="card-header bg-body"><h2 class="h5 mb-0" id="document-history">История</h2></div>
+    <ul class="list-group list-group-flush">
+        {% for event in document.events.all %}
+            <li class="list-group-item">
+                <div class="fw-semibold">{{ event.get_kind_display }}</div>
+                <div class="small text-body-secondary">{{ event.created_at|date:"d.m.Y H:i" }} · {{ event.actor }}</div>
+            </li>
+        {% empty %}
+            <li class="list-group-item text-body-secondary">Нет событий.</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endblock %}
