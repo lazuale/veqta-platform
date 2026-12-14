@@ -344,6 +344,19 @@ offcanvas.addEventListener("shown.bs.offcanvas", () => {
     setOffcanvasBackgroundInert(true);
 });
 
+offcanvas.addEventListener("keydown", event => {
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+
+    // У изолированного фона нет следующей цели для штатного переноса фокуса Bootstrap.
+    const controls = Array.from(offcanvas.querySelectorAll("button:enabled, a[href]"))
+        .filter(control => control.tabIndex >= 0 && control.checkVisibility({visibilityProperty: true}));
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.target !== (event.shiftKey ? first : last)) return;
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+});
+
 offcanvas.addEventListener("hide.bs.offcanvas", () => {
     setOffcanvasBackgroundInert(false);
     const history = element("load-employee-history");

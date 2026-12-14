@@ -576,7 +576,7 @@ const dated = value => value ? dateFormat.format(new Date(value.slice(0, 10) + "
 
 const task = (id, title, state, owner, extra = {}) => ({
   id, title, state, owner, dept: people[owner]?.dept ?? "analysis", priority: "normal", deleted:false, description:"",
-  due: "", check: "", reason: "", result: "", source: "", context: "", facts: {}, operation: "", docs: [], handover: "", rev: 1,
+  due: "", check: "", reason: "", result: "", source: "", context: "", facts: {}, operation: "", docs: [], handover: "", waybillFixed: false, rev: 1,
   timeline: [{text: "Работа зарегистрирована", actor: owner || "lead", time: "2026-12-11T09:00"}],
   ...extra
 });
@@ -699,7 +699,8 @@ const priorityRank = entry => ({normal:0,high:1,critical:2}[entry.priority] || 0
 const overdue = entry => openState(entry) && Boolean(entry.due && entry.due <= now);
 const checkDue = entry => openState(entry) && entry.state === "waiting" && Boolean(entry.check && entry.check <= now);
 const ready = entry => openState(entry) && ((!entry.owner && entry.state === "new") || (entry.handover && entry.handover === people[persona].dept));
-const canTake = entry => canEdit() && openState(entry) && entry.owner !== persona;
+const canStartTimesheet = (entry, id) => entry?.operation !== "mixed-fix" || entry.waybillFixed || people[id].dept !== "timesheet";
+const canTake = entry => canEdit() && openState(entry) && entry.owner !== persona && canStartTimesheet(entry,persona);
 const owns = entry => canEdit() && entry.owner === persona;
 const coordinates = entry => persona === "shiftLead" && entry.dept === "analysis";
 const canAssign = () => canManage() || persona === "shiftLead";
@@ -710,14 +711,15 @@ function taskPermission(key,entry) {
   if (key === "take") return canTake(entry);
   if (["comment","link"].includes(key)) return true;
   if (key === "delete-task") return responsible;
-  if (key === "reopen") return entry.state === "done" && (responsible || coordinates(entry));
+  if (key === "reopen") return entry.state === "done" ? responsible || coordinates(entry)
+    : entry.state === "cancelled" && responsible;
   if (!openState(entry)) return false;
   if (["edit-task","due","cancel","unlink"].includes(key)) return responsible;
   if (["priority","transfer"].includes(key)) return responsible || coordinates(entry);
-  if (key === "handover") return responsible && entry.operation === "mixed-fix" && entry.dept !== "timesheet" && !entry.handover;
+  if (key === "handover") return responsible && entry.operation === "mixed-fix" && !entry.waybillFixed;
   if (key === "wait") return responsible && Boolean(entry.owner);
   if (key === "answer") return responsible && entry.state === "waiting";
-  if (key === "finish") return responsible && Boolean(entry.owner) && (entry.operation !== "mixed-fix" || entry.dept === "timesheet");
+  if (key === "finish") return responsible && Boolean(entry.owner) && (entry.operation !== "mixed-fix" || (entry.waybillFixed && entry.dept === "timesheet"));
   return false;
 }
 const own = entry => openState(entry) && entry.owner === persona;
@@ -733,9 +735,10 @@ const scopes = {
 const currentNotices = () => data.notifications[persona] || [];
 function notify(recipient, text, id) {
   if (!recipient || recipient === persona) return;
-  if ((data.notifications[recipient] || []).some(item => item.id === id && item.text === text && !item.read)) return;
+  const rev = findTask(id)?.rev;
+  if ((data.notifications[recipient] || []).some(item => item.id === id && item.text === text && item.rev === rev)) return;
   data.notifications[recipient] ??= [];
-  data.notifications[recipient].unshift(notification(text,id));
+  data.notifications[recipient].unshift({...notification(text,id),rev});
 }
 function action(label, command, id = "", kind = "btn-outline-secondary", glyph = "", edition = "") {
   return `<button type="button" class="btn ${kind}" data-command="${command}" data-id="${escapeText(id)}" data-edition="${escapeText(edition)}">${icon(glyph)}${glyph ? " " : ""}${label}</button>`;
@@ -1261,12 +1264,23 @@ function resultFields() {
   const proposal=resultFor(command.entry?.operation);
   return textArea("result","Результат работы",proposal)+attachmentFields("Документ с результатом",true);
 }
+function archiveFolderContext(params) {
+  const folder=String(params.folder||"").split("/").filter(Boolean);
+  if (params.view!=="documents"||!folder.length) return {};
+  const sample=data.documents.find(row=>!row.void&&folder.every((part,index)=>archiveSegments(row)[index]===part));
+  if (!sample) return {};
+  return {
+    subject:subjectKeys(sample.facts.subject)[0],
+    organization:Object.hasOwn(organizations,folder[1])?folder[1]:"",
+    period:folder[3]?folder[2]+"-"+folder[3].slice(0,2):""
+  };
+}
 function registrationFields(mode) {
   const box=$("#mode-fields"),type=mode==="doc"?"doc":"task";
   if (box.dataset.type!==type) {
     command.references=[];
     box.dataset.type=type;
-    box.innerHTML=type==="doc"?documentFields({}, {standalone:true}):
+    box.innerHTML=type==="doc"?documentFields({facts:archiveFolderContext(route())}, {standalone:true}):
       contextFields("context",command.defaults,true)
       +selectField("source","Источник основания",{email:"Общая почта",oral:"Устное поручение",chat:"Чат",other:"Иное основание",document:"Архивный документ"},command.docId?"document":"email")
       +`<fieldset id="registration-due">${inputDate("due-at","Срок исполнения")}</fieldset>
@@ -1281,9 +1295,9 @@ function registrationFields(mode) {
   $("#command-save").textContent={doc:"Сохранить документы",new:"Зарегистрировать",person:"Зарегистрировать и назначить",completed:"Зарегистрировать завершённой",task:"Зарегистрировать и принять"}[mode];
   refreshForm();
 }
-function memberChoices(skip = "", department = persona === "shiftLead" ? "analysis" : "") {
+function memberChoices(skip = "", department = persona === "shiftLead" ? "analysis" : "", entry = null) {
   return Object.fromEntries(Object.entries(people).filter(([id,person]) =>
-    !["reader","stress",skip].includes(id) && (!department || person.dept === department)).map(([id,person]) => [id,person.name]));
+    !["reader","stress",skip].includes(id) && (!department || person.dept === department) && canStartTimesheet(entry,id)).map(([id,person]) => [id,person.name]));
 }
 function waitFields(entry) {
   if (entry.state==="waiting") {
@@ -1294,7 +1308,7 @@ function waitFields(entry) {
     +textArea("reason","Уточнение причины")+inputDate("check-at","Срок ожидания / следующего контроля","",true);
 }
 function transferFields(entry) {
-  return selectField("assignee","Новый ответственный",{"":"Выберите сотрудника",...memberChoices(entry.owner,coordinates(entry)&&!owns(entry)?"analysis":"")},"","required")
+  return selectField("assignee","Новый ответственный",{"":"Выберите сотрудника",...memberChoices(entry.owner,coordinates(entry)&&!owns(entry)?"analysis":"",entry)},"","required")
     +textArea("reason","Что сделано и что осталось","",true);
 }
 function refreshForm() {
@@ -1392,7 +1406,9 @@ function actionFields(entry,key) {
     case "answer":return textArea("note","Что изменилось","",true);
     case "wait":return waitFields(entry);
     case "finish":return resultFields();
-    case "reopen":case "cancel":case "annul":case "restore-doc":case "delete-task":case "restore-task":return reason();
+    case "reopen":
+      return (!entry.owner?selectField("assignee","Ответственный",{"":"Выберите сотрудника",...memberChoices(undefined,undefined,entry)},"","required"):"")+reason();
+    case "cancel":case "annul":case "restore-doc":case "delete-task":case "restore-task":return reason();
     case "comment":return textArea("note","Комментарий","",true);
     case "due":return inputDate("due-at","Срок исполнения",entry.due)+reason();
     case "priority":return selectField("priority-field","Приоритет",priorityLabels,entry.priority);
@@ -1451,7 +1467,7 @@ function saveRegistration(form,links) {
   const entry=task("З-"+data.nextTask++,formValue(form,"title"),state,owner,{
     source:sources[source],requiresBasis:source==="email"||source==="document",
     description:formValue(form,"description"),facts,operation:formValue(form,"operation"),assignedBy:mode==="person"?persona:"",
-    dept:people[owner]?.dept||"",due:formValue(form,"due-at"),
+    dept:people[owner]?.dept||"",due:formValue(form,"due-at"),waybillFixed:state==="done"&&formValue(form,"operation")==="mixed-fix",
     timeline:[{text:owner===persona&&state==="active"?"Задача зарегистрирована и принята":"Задача зарегистрирована",actor:persona,time:now}]
   });
   for (const link of links) addReference(entry,link.id,link.role);
@@ -1475,6 +1491,7 @@ function recordCompletion(entry,result) {
 function saveTask(form,links) {
   const {entry,key}=command, reason=formValue(form,"reason"),note=formValue(form,"note");
   let event="";
+  const notices=[];
   switch(key){
     case "take":
     case "transfer":{
@@ -1485,14 +1502,14 @@ function saveTask(form,links) {
       if (entry.dept===entry.handover) entry.handover="";
       event=previous?"Ответственный: "+roleName(previous)+" → "+roleName(entry.owner):"Задача принята в работу";
       if (reason) event+="\n"+reason;
-      notify(previous,"Изменён ответственный",entry.id);
-      notify(entry.owner,"Вам передана задача",entry.id);
+      notices.push([previous,"Изменён ответственный"],[entry.owner,"Вам передана задача"]);
       break;
     }
     case "handover":
+      entry.waybillFixed=true;
       entry.handover="timesheet";
       event="Передан контекст в отдел «Табель»\n"+reason;
-      notify("timesheet","Можно продолжить исправление табеля",entry.id);
+      notices.push(["timesheet","Можно продолжить исправление табеля"]);
       break;
     case "answer":Object.assign(entry,{state:"active",check:"",reason:""});event="Работа продолжена\n"+note;break;
     case "wait":{
@@ -1511,30 +1528,52 @@ function saveTask(form,links) {
       Object.assign(entry,{state:"active",check:"",reason:"",result:""});
       for (const ref of entry.docs.filter(ref=>ref.role==="result")) ref.historical=true;
       event="Задача возобновлена\n"+reason;
-      notify(entry.owner,"Задача возобновлена",entry.id);
+      if (!entry.owner) {
+        entry.owner=formValue(form,"assignee");
+        entry.dept=people[entry.owner].dept;
+        event+="\nОтветственный: "+roleName(entry.owner);
+      }
+      notices.push([entry.owner,"Задача возобновлена"]);
       break;
-    case "cancel":entry.state="cancelled";event="Задача отменена\n"+reason;break;
-    case "comment":event=note;notify(entry.owner,"Новый комментарий к задаче",entry.id);break;
-    case "due":{const old=entry.due;entry.due=formValue(form,"due-at");event="Срок исполнения: "+timeText(old)+" → "+timeText(entry.due)+"\n"+reason;notify(entry.owner,"Изменён срок задачи",entry.id);break;}
-    case "priority":{const old=entry.priority;entry.priority=formValue(form,"priority-field");event="Приоритет: "+priorityLabels[old]+" → "+priorityLabels[entry.priority];break;}
+    case "cancel":entry.state="cancelled";event="Задача отменена\n"+reason;notices.push([entry.owner,"Задача отменена"]);break;
+    case "comment":event=note;notices.push([entry.owner,"Новый комментарий к задаче"]);break;
+    case "due":{const old=entry.due;entry.due=formValue(form,"due-at");event="Срок исполнения: "+timeText(old)+" → "+timeText(entry.due)+"\n"+reason;notices.push([entry.owner,"Изменён срок задачи"]);break;}
+    case "priority":{
+      const old=entry.priority;
+      entry.priority=formValue(form,"priority-field");
+      if (priorityRank(entry)>priorityRank({priority:old})) notices.push([entry.owner,"Повышен приоритет задачи"]);
+      event="Приоритет: "+priorityLabels[old]+" → "+priorityLabels[entry.priority];
+      break;
+    }
     case "edit-task":{
       const old=entry.title,description=entry.description;entry.title=formValue(form,"title");entry.description=formValue(form,"description");
-      event="Содержание изменено\n"+old+" → "+entry.title+"\n"+description+" → "+entry.description;break;
+      if (old!==entry.title||description!==entry.description) {
+        event="Содержание изменено\n"+old+" → "+entry.title+"\n"+description+" → "+entry.description;
+        notices.push([entry.owner,"Изменено содержание задачи"]);
+      }break;
     }
     case "link":{
       const added=links.filter(link=>addReference(entry,link.id,link.role));
-      if (added.length) logEvent(entry,"Добавлены документы",added.map(link=>link.id));
+      if (added.length) {
+        logEvent(entry,"Добавлены документы",added.map(link=>link.id));
+        notices.push([entry.owner,"К задаче добавлены документы"]);
+      }
       break;
     }
     case "unlink":{
       const index=Number(formValue(form,"unlink-ref").slice(4));const ref=entry.docs[index];
-      if(ref){entry.docs.splice(index,1);logEvent(entry,"Исключена связь\n"+reason,[ref.id]);}
+      if (ref) {
+        entry.docs.splice(index,1);
+        logEvent(entry,"Исключена связь\n"+reason,[ref.id]);
+        notices.push([entry.owner,"Исключена связь с документом"]);
+      }
       break;
     }
     case "delete-task":entry.deleted=true;event="Ошибочная задача удалена\n"+reason;break;
     case "restore-task":entry.deleted=false;event="Задача восстановлена\n"+reason;break;
   }
   if (event) logEvent(entry,event);
+  for (const [recipient,message] of notices) notify(recipient,message,entry.id);
   return {view:"task",id:entry.id};
 }
 function saveDocumentCommand(form,documents) {
@@ -1657,10 +1696,13 @@ async function saveCommand(event) {
   const links=selectedDocuments(form);
   if (links.some(link=>!findDocument(link.id)||findDocument(link.id).void)) return commandError("Один из выбранных документов удалён или недоступен.");
   if ((basis==="existing"||basis==="both")&&!command.references.length) return commandError("Выберите документы из архива.");
-  if (key==="transfer"&&!Object.hasOwn(memberChoices(entry.owner,coordinates(entry)&&!owns(entry)?"analysis":""),formValue(form,"assignee"))) {
+  if (key==="transfer"&&!Object.hasOwn(memberChoices(entry.owner,coordinates(entry)&&!owns(entry)?"analysis":"",entry),formValue(form,"assignee"))) {
     return commandError("Выберите доступного сотрудника.");
   }
-  if (mode==="person"&&(!canAssign()||!Object.hasOwn(memberChoices(),formValue(form,"assignee")))) return commandError("Назначение недоступно.");
+  if (key==="reopen"&&!entry.owner&&!Object.hasOwn(memberChoices(undefined,undefined,entry),formValue(form,"assignee"))) {
+    return commandError("Выберите ответственного.");
+  }
+  if (mode==="person"&&(!canAssign()||!Object.hasOwn(memberChoices(undefined,undefined,{operation:formValue(form,"operation")}),formValue(form,"assignee")))) return commandError("Назначение недоступно.");
   if (!validPeriod(readFacts(form,"context"))) return commandError("Проверьте границы отчётного периода.");
   if (key==="wait"&&formValue(form,"check-at")<=now) return commandError("Срок ожидания должен быть позже текущего момента.");
   if (key==="wait"&&formValue(form,"wait-kind")==="other"&&!formValue(form,"reason")) return commandError("Уточните причину ожидания.");
