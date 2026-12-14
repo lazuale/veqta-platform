@@ -33,6 +33,7 @@ class ConfigurationTests(SimpleTestCase):
         return subprocess.run(
             [sys.executable, "-c", f"import {module}"],
             env=environment,
+            check=False,
             capture_output=True,
             timeout=10,
         ).returncode
@@ -65,6 +66,8 @@ class ConfigurationTests(SimpleTestCase):
         verify_connection(db, "veqta_dev", "svc_platform_dev")
 
     def test_runtime_does_not_accept_migration_settings(self):
-        with patch("config.database.settings.VEQTA_MIGRATION", True):
-            with self.assertRaises(ImproperlyConfigured):
-                require_runtime_settings()
+        with (
+            patch("config.database.settings.VEQTA_MIGRATION", True),
+            self.assertRaises(ImproperlyConfigured),
+        ):
+            require_runtime_settings()

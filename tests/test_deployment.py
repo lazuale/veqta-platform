@@ -36,6 +36,7 @@ class DeploymentChecks(unittest.TestCase):
     def shell(self, body, **env):
         return subprocess.run(
             ["bash", "-c", 'set -Eeuo pipefail; source "$1"\n' + body, "bash", str(CHECKS)],
+            check=False,
             env=self.env | env,
             cwd=ROOT,
             capture_output=True,
@@ -178,7 +179,7 @@ sys.exit(7 if mode=="transport_failure" else 0)
         self.assertIn("Git не смог", result.stderr)
         self.assertEqual(
             subprocess.run(
-                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], check=False, capture_output=True
             ).returncode,
             0,
         )
@@ -233,6 +234,7 @@ exit 0
         )
         return subprocess.run(
             ["sh", str(hook)],
+            check=False,
             env=self.env
             | {"RENEWED_DOMAINS": domains, "VEQTA_TEST_NGINX_STATUS": str(nginx_status)},
             capture_output=True,
@@ -327,7 +329,7 @@ class InstallationConfigurationTests(unittest.TestCase):
         ]
         if hostname is not None:
             args += ["--hostname", hostname]
-        return subprocess.run(args, capture_output=True, text=True, timeout=10)
+        return subprocess.run(args, check=False, capture_output=True, text=True, timeout=10)
 
     def test_independent_credentials_and_domains_for_both_contours(self):
         secrets_seen = []
@@ -637,6 +639,7 @@ fi
     def apply(self, mode="ok"):
         return subprocess.run(
             ["bash", str(self.scripts / "server_apply.sh"), "dev", "--migrate"],
+            check=False,
             env=self.env | {"VEQTA_TEST_MODE": mode},
             capture_output=True,
             text=True,

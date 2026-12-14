@@ -45,9 +45,9 @@ class FoundationTests(TestCase):
     def test_directory_codes_and_deactivation(self):
         for model in (Department, Direction):
             model.objects.create(code="known", name="Наименование")
-            self.rejects(lambda: model.objects.create(code="known", name="Дубль"))
-            self.rejects(lambda: model.objects.create(code="Bad code", name="Ошибка"))
-            self.rejects(lambda: model.objects.create(code="blank", name=" "))
+            self.rejects(lambda model=model: model.objects.create(code="known", name="Дубль"))
+            self.rejects(lambda model=model: model.objects.create(code="Bad code", name="Ошибка"))
+            self.rejects(lambda model=model: model.objects.create(code="blank", name=" "))
             model.objects.filter(code="known").update(is_active=False)
             self.assertFalse(model.objects.get(code="known").is_active)
 

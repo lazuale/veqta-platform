@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
@@ -9,10 +11,10 @@ class Department(models.Model):
     is_active = models.BooleanField("Активен", default=True)
 
     class Meta:
-        ordering = ["name", "pk"]
+        ordering: ClassVar[list[str]] = ["name", "pk"]
         verbose_name = "Отдел"
         verbose_name_plural = "Отделы"
-        constraints = [
+        constraints: ClassVar[list[models.BaseConstraint]] = [
             models.CheckConstraint(
                 condition=Q(code__regex=r"^[a-z][a-z0-9_]*$"), name="directories_department_code_ck"
             ),
@@ -36,10 +38,10 @@ class Organization(models.Model):
     is_active = models.BooleanField("Активна", default=True)
 
     class Meta:
-        ordering = ["name", "pk"]
+        ordering: ClassVar[list[str]] = ["name", "pk"]
         verbose_name = "Организация"
         verbose_name_plural = "Организации"
-        constraints = [
+        constraints: ClassVar[list[models.BaseConstraint]] = [
             models.CheckConstraint(
                 condition=Q(name__regex=r"\S"), name="directories_organization_name_ck"
             ),
@@ -65,10 +67,10 @@ class Direction(models.Model):
     is_active = models.BooleanField("Активно", default=True)
 
     class Meta:
-        ordering = ["name", "pk"]
+        ordering: ClassVar[list[str]] = ["name", "pk"]
         verbose_name = "Направление"
         verbose_name_plural = "Направления"
-        constraints = [
+        constraints: ClassVar[list[models.BaseConstraint]] = [
             models.CheckConstraint(
                 condition=Q(code__regex=r"^[a-z][a-z0-9_]*$"), name="directories_direction_code_ck"
             ),
