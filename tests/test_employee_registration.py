@@ -9,7 +9,13 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TransactionTestCase, override_settings
 
 from directories.models import Direction
-from documents.models import ArchivePolicy, Document, DocumentEvent, DocumentRegistration, DocumentType
+from documents.models import (
+    ArchivePolicy,
+    Document,
+    DocumentEvent,
+    DocumentRegistration,
+    DocumentType,
+)
 from documents.registration import (
     DuplicateOriginals,
     finish_registration,
