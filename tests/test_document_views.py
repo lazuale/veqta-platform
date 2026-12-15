@@ -15,7 +15,6 @@ from django.urls import reverse
 from directories.models import Direction, Organization
 from documents.models import Document, DocumentEvent, DocumentType
 
-
 # Реальные 1x1 растровые оригиналы; библиотеки декодирования для тестов не нужны.
 PNG = b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
