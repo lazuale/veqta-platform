@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from directories.models import Direction
 from tasks.models import Notification, Task, TaskEvent, TaskStatus
-from tasks.notification_times import deliver_time, sync_time_notifications
+from tasks.notification_times import deliver_time, due_anchor, sync_time_notifications, wait_anchor
 from tasks.services import apply_command, register_task
 from tests.test_tasks import registration, worker
 
@@ -34,6 +34,96 @@ def run(now):
     errors = []
     counts = sync_time_notifications(now, report=errors.append)
     return counts, errors
+
+
+def build_anchor_cases(actor, direction, now):
+    """Known event IDs from actual commands, plus deliberately inconsistent fixtures."""
+    first_date = now - timedelta(hours=1)
+    second_date = now - timedelta(hours=2)
+    cases = []
+
+    def create(**fields):
+        return register_task(**registration(actor, direction, **(
+            {"status": TaskStatus.IN_PROGRESS} | fields
+        )))
+
+    def registered(task):
+        return task.events.get(kind=TaskEvent.Kind.REGISTERED).pk
+
+    def command(task, kind, **fields):
+        key = uuid4()
+        apply_command(task_id=task.pk, actor=actor, kind=kind, version=task.version,
+                      command_key=key, **fields)
+        task.refresh_from_db()
+        return task.events.get(command_key=key).pk
+
+    def due_case(label, task, expected):
+        cases.append((label, task.pk, Notification.Kind.OVERDUE, expected))
+
+    def wait_case(label, task, expected):
+        cases.append((label, task.pk, Notification.Kind.WAIT_DUE, expected))
+
+    task = create(due_at=first_date)
+    due_case("initial_due", task, registered(task))
+    task = create(due_at=first_date)
+    command(task, TaskEvent.Kind.EDITED, changes={"due_at": second_date})
+    due_case("due_a_b_a", task, command(task, TaskEvent.Kind.EDITED, changes={"due_at": first_date}))
+    task = create(due_at=first_date)
+    command(task, TaskEvent.Kind.EDITED, changes={"due_at": None})
+    due_case("due_reset", task, command(task, TaskEvent.Kind.EDITED, changes={"due_at": first_date}))
+    task = create(due_at=first_date)
+    command(task, TaskEvent.Kind.COMPLETED, text="Готово")
+    due_case("reopened", task, command(task, TaskEvent.Kind.REOPENED, text="Уточнение"))
+    task = create()
+    Task.objects.filter(pk=task.pk).update(due_at=first_date)
+    due_case("missing_due", task, None)
+    task = create(due_at=first_date)
+    Task.objects.filter(pk=task.pk).update(due_at=second_date)
+    due_case("inconsistent_due", task, None)
+
+    def waiting():
+        return create(status=TaskStatus.WAITING, wait_until=first_date, wait_reason="Ответ")
+
+    task = waiting()
+    wait_case("initial_wait", task, registered(task))
+    task = waiting()
+    wait_case("wait_changed", task, command(task, TaskEvent.Kind.WAITING,
+                                             wait_until=second_date, text="Новый контроль"))
+    task = waiting()
+    expected = registered(task)
+    command(task, TaskEvent.Kind.WAITING, wait_until=first_date, text="Уточнена причина")
+    wait_case("wait_reason_only", task, expected)
+    task = waiting()
+    command(task, TaskEvent.Kind.RESUMED)
+    wait_case("wait_reentry", task, command(task, TaskEvent.Kind.WAITING,
+                                             wait_until=first_date, text="Новый цикл"))
+    task = create()
+    Task.objects.filter(pk=task.pk).update(status=TaskStatus.WAITING, wait_until=first_date, wait_reason="Без факта")
+    wait_case("missing_wait", task, None)
+    task = waiting()
+    Task.objects.filter(pk=task.pk).update(wait_until=second_date)
+    wait_case("inconsistent_wait", task, None)
+    return cases
+
+
+def anchor_case_results(cases):
+    results = {}
+    for label, pk, kind, expected in cases:
+        task = Task.objects.select_for_update().get(pk=pk)
+        actual = due_anchor(task) if kind == Notification.Kind.OVERDUE else wait_anchor(task)
+        assert actual == expected, (label, actual, expected)
+        results[label] = actual
+    return results
+
+
+def anchor_case_facts(cases, actor):
+    expected = {(actor.pk, anchor, kind) for _, _, kind, anchor in cases if anchor is not None}
+    facts = set(Notification.objects.filter(
+        event__task_id__in=[pk for _, pk, _, _ in cases],
+        kind__in=(Notification.Kind.OVERDUE, Notification.Kind.WAIT_DUE),
+    ).values_list("recipient_id", "event_id", "kind"))
+    assert facts == expected, (facts, expected)
+    return sorted(facts)
 
 
 class NotificationTimeTests(TestCase):
@@ -55,6 +145,17 @@ class NotificationTimeTests(TestCase):
 
     def timed(self, task):
         return Notification.objects.filter(event__task=task).exclude(kind__in=("event", "commission_completed"))
+
+    def test_anchor_ids_and_semantic_keys(self):
+        cases = build_anchor_cases(self.manager, self.direction, self.now)
+        results = anchor_case_results(cases)
+        self.assertEqual(len(results), 12)
+        counts, errors = run(self.now)
+        self.assertEqual((counts["created"], counts["inconsistent"], len(errors)), (8, 4, 4))
+        facts = anchor_case_facts(cases, self.manager)
+        counts, errors = run(self.now)
+        self.assertEqual((counts["created"], counts["existing"], counts["inconsistent"]), (0, 8, 4))
+        self.assertEqual(anchor_case_facts(cases, self.manager), facts)
 
     def test_boundaries_deduplication_change_and_reopen(self):
         task = self.create(due_at=self.now + timedelta(hours=24))

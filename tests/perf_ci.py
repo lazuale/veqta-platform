@@ -52,6 +52,7 @@ from tasks.notification_times import deliver_time, due_anchor, sync_time_notific
 from tasks.notifications import available_notifications
 from tasks.queries import completed_filter, management_summary, registered_filter
 from tasks.services import register_task
+from tests.test_notification_times import anchor_case_facts, anchor_case_results, build_anchor_cases
 
 User = get_user_model()
 MIB = 1024**2
@@ -456,6 +457,8 @@ def index_probe(owner, reader, client):
 
 
 P2_INDEX = "tasks_event_task_pk_idx"
+P2_RELEVANT_INDEX = "tasks_event_anchor_idx"
+P2_KINDS = ("registered", "edited", "reopened", "waiting", "resumed", "completed", "cancelled", "assigned")
 
 
 def p2_index_inventory(profile, variant):
@@ -505,10 +508,15 @@ def p2_reads(profile, variant, hot):
         results[f"history_{offset}"] = p2_read(
             profile, variant, f"history_{offset}", lambda offset=offset: page(offset),
         )
-    results["issuer"] = p2_read(profile, variant, "issuer", lambda: hot.events.filter(
-        kind=TaskEvent.Kind.ASSIGNED, details__assigned_by_management=True,
-    ).values_list("actor_id", flat=True).first())
-    assert results["issuer"] == User.objects.get(username="perf-manager-1").pk
+    results["history_old_count"] = p2_read(profile, variant, "history_old_count", old.events.count)
+    results["history_old_0"] = p2_read(profile, variant, "history_old_0", lambda: [
+        event.pk for event in old.events.select_related("actor", "previous_assignee", "next_assignee")[:25]
+    ])
+    for label, task in (("issuer", hot), ("issuer_old", old)):
+        results[label] = p2_read(profile, variant, label, lambda task=task: task.events.filter(
+            kind=TaskEvent.Kind.ASSIGNED, details__assigned_by_management=True,
+        ).values_list("actor_id", flat=True).first())
+        assert results[label] == User.objects.get(username="perf-manager-1").pk
     return results
 
 
@@ -555,8 +563,17 @@ def p2_command(profile, variant):
     return first, first_facts, mixed, mixed_facts, repeat
 
 
+def p2_ddl(name):
+    if name == P2_INDEX:
+        return f"CREATE INDEX {name} ON tasks_taskevent (task_id, id)"
+    kinds = ", ".join(f"'{kind}'" for kind in P2_KINDS)
+    return f"CREATE INDEX {name} ON tasks_taskevent (task_id, id) WHERE kind IN ({kinds})"
+
+
 def p2_compare(profile, hot, owner):
-    installed = P2_INDEX in p2_index_inventory(profile, "initial")
+    initial = p2_index_inventory(profile, "initial")
+    installed = [name for name in (P2_INDEX, P2_RELEVANT_INDEX) if name in initial]
+    assert len(installed) <= 1
 
     def sample(variant):
         results = p2_reads(profile, variant, hot)
@@ -565,30 +582,65 @@ def p2_compare(profile, hot, owner):
             return results, p2_command(profile, variant)
         return results
 
-    # Both plans are measured at equal outer transaction depth. No planner
-    # settings are changed. All probe DDL is rolled back.
+    # Drop only the chosen performance index in the baseline probe if present.
+    # Both variants at equal transaction depth; all DDL rolled back.
     with transaction.atomic():
-        if installed:
+        for name in installed:
             with connection.cursor() as cursor:
-                cursor.execute(f"DROP INDEX public.{P2_INDEX}")
+                cursor.execute(f"DROP INDEX public.{name}")
         before = sample("base")
         transaction.set_rollback(True)
+    for variant, name in (("composite", P2_INDEX), ("relevant", P2_RELEVANT_INDEX)):
+        with transaction.atomic():
+            if name not in installed:
+                with connection.cursor() as cursor:
+                    for current in installed:
+                        cursor.execute(f"DROP INDEX public.{current}")
+                    started = perf_counter()
+                    cursor.execute(p2_ddl(name))
+                    elapsed = (perf_counter() - started) * 1000
+                    cursor.execute("SELECT pg_relation_size(%s::regclass)", [name])
+                    size = cursor.fetchone()[0]
+                emit("P2_BUILD", profile=profile, variant=variant, ms=round(elapsed, 3), bytes=size)
+            p2_index_inventory(profile, variant)
+            after = sample(variant)
+            transaction.set_rollback(True)
+        assert before == after
+        emit("P2_EQUAL", profile=profile, variant=variant, installed=name in installed,
+             anchor_and_history=True, command=profile == "stress")
+    assert set(p2_index_inventory(profile, "restored")) == set(initial)
+
+
+def p2_semantics(owner, direction):
+    # Independent semantic fixtures, created once with real commands. Keep
+    # their exact PKs unchanged across plans; rollback each delivery and DDL.
+    now = NOW + timedelta(days=3)
     with transaction.atomic():
-        if not installed:
-            started = perf_counter()
-            with connection.cursor() as cursor:
-                cursor.execute(f"CREATE INDEX {P2_INDEX} ON tasks_taskevent (task_id, id)")
-                elapsed = (perf_counter() - started) * 1000
-                cursor.execute("SELECT pg_relation_size(%s::regclass)", [P2_INDEX])
-                size = cursor.fetchone()[0]
-            emit("P2_BUILD", profile=profile, ms=round(elapsed, 3), bytes=size)
-        p2_index_inventory(profile, "composite")
-        after = sample("composite")
+        cases = build_anchor_cases(owner, direction, now)
+        initial = p2_index_inventory("contract", "initial")
+        installed = [name for name in (P2_INDEX, P2_RELEVANT_INDEX) if name in initial]
+        before = None
+        for variant, name in (("base", None), ("composite", P2_INDEX), ("relevant", P2_RELEVANT_INDEX)):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    for current in installed:
+                        if current != name:
+                            cursor.execute(f"DROP INDEX public.{current}")
+                    if name and name not in installed:
+                        cursor.execute(p2_ddl(name))
+                anchors = anchor_case_results(cases)
+                errors = []
+                counts = sync_time_notifications(now, report=errors.append)
+                facts = anchor_case_facts(cases, owner)
+                assert counts["created"] == 8 and counts["inconsistent"] == len(errors) == 4
+                result = anchors, facts, counts, errors
+                if before is None:
+                    before = result
+                else:
+                    assert before == result
+                emit("P2_CONTRACT", variant=variant, anchors=anchors, keys=facts, counts=counts)
+                transaction.set_rollback(True)
         transaction.set_rollback(True)
-    assert before == after
-    assert (P2_INDEX in p2_index_inventory(profile, "restored")) == installed
-    emit("P2_EQUAL", profile=profile, installed=installed, anchor_and_history=True,
-         command=profile == "stress")
 
 
 def inventory():
@@ -679,6 +731,8 @@ def database_profiles():
             repeat = temporal(name, "repeat_extra_manager")
             assert repeat["created"] == 0
             concurrent_probe()
+        if name == "stress" and P2_ONLY:
+            p2_semantics(owner, dirs[0])
         if name == "stress" and not P2_ONLY:
             p1_compare("repeat", readonly=True)
             if not P1_ONLY:
