@@ -36,6 +36,7 @@ ALLOWED_SUFFIXES = {
     ".txt",
     ".lock",
     ".service",
+    ".timer",
     ".conf",
     ".example",
     ".yml",

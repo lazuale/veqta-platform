@@ -1,0 +1,180 @@
+from concurrent.futures import ThreadPoolExecutor
+from configparser import ConfigParser
+from datetime import timedelta
+from pathlib import Path
+from threading import Barrier
+from time import monotonic
+from uuid import uuid4
+
+from django.contrib.auth.models import Permission
+from django.db import close_old_connections, connection, connections
+from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from directories.models import Direction
+from tasks.models import Notification, Task, TaskEvent, TaskStatus
+from tasks.notification_times import sync_time_notifications
+from tasks.services import apply_command, register_task
+from tests.test_tasks import registration, worker
+
+
+def manager(username):
+    user = worker(username)
+    user.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+    return user
+
+
+def run(now):
+    errors = []
+    counts = sync_time_notifications(now, report=errors.append)
+    return counts, errors
+
+
+class NotificationTimeTests(TestCase):
+    def setUp(self):
+        self.actor = worker("analyst")
+        self.manager = manager("manager")
+        self.other = worker("other")
+        self.direction = Direction.objects.create(code="fuel", name="ГСМ")
+        self.now = timezone.now() + timedelta(days=3)
+
+    def create(self, **fields):
+        return register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS, **fields))
+
+    def command(self, task, kind, actor=None, **fields):
+        task.refresh_from_db()
+        apply_command(task_id=task.pk, actor=actor or self.actor, kind=kind,
+                      version=task.version, command_key=uuid4(), **fields)
+        task.refresh_from_db()
+
+    def timed(self, task):
+        return Notification.objects.filter(event__task=task).exclude(kind__in=("event", "commission_completed"))
+
+    def test_boundaries_deduplication_change_and_reopen(self):
+        task = self.create(due_at=self.now + timedelta(hours=24))
+        self.create(due_at=None)
+        outside = self.create(due_at=self.now + timedelta(hours=24, microseconds=1))
+        counts, errors = run(self.now)
+        self.assertFalse(errors)
+        self.assertEqual(counts["created"], 1)
+        self.assertEqual(self.timed(task).get().kind, "due_soon")
+        self.command(outside, TaskEvent.Kind.CANCELLED, text="Вне проверки")
+        self.command(task, TaskEvent.Kind.EDITED, changes={"title": "Переименование"})
+        self.command(task, TaskEvent.Kind.COMMENT, text="Комментарий")
+        self.assertEqual(run(self.now)[0]["created"], 0)
+        self.assertEqual(run(task.due_at)[0]["created"], 1)
+        self.assertEqual(self.timed(task).count(), 2)
+        self.command(task, TaskEvent.Kind.EDITED, changes={"due_at": self.now})
+        self.assertEqual(run(self.now)[0]["created"], 1)
+        self.command(task, TaskEvent.Kind.EDITED, changes={"due_at": self.now + timedelta(hours=24)})
+        self.assertEqual(run(self.now)[0]["created"], 1)
+        self.command(task, TaskEvent.Kind.EDITED, changes={"due_at": None})
+        run(self.now)
+        self.assertEqual(self.timed(task).count(), 4)
+        self.command(task, TaskEvent.Kind.EDITED, changes={"due_at": self.now})
+        run(self.now)
+        self.command(task, TaskEvent.Kind.COMPLETED, text="Готово")
+        run(self.now)
+        self.command(task, TaskEvent.Kind.REOPENED, actor=self.manager, text="Уточнить")
+        run(self.now)
+        self.assertEqual(self.timed(task).count(), 6)
+        self.assertEqual(self.timed(task).first().event.kind, "reopened")
+
+    def test_wait_cycle_critical_audience_and_transfer(self):
+        task = register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.WAITING, due_at=self.now,
+            wait_until=self.now, wait_reason="Ответ",
+        ))
+        counts, errors = run(self.now)
+        self.assertFalse(errors)
+        self.assertEqual(counts["created"], 2)
+        self.command(task, TaskEvent.Kind.WAITING, text="Причина уточнена", wait_until=self.now)
+        self.assertEqual(run(self.now)[0]["created"], 0)
+        self.command(task, TaskEvent.Kind.EDITED, changes={"priority": 3})
+        self.assertEqual(run(self.now)[0]["created"], 2)
+        self.assertEqual(self.timed(task).filter(management_only=True).count(), 2)
+        self.command(task, TaskEvent.Kind.EDITED, changes={"priority": 1})
+        self.command(task, TaskEvent.Kind.EDITED, changes={"priority": 3})
+        self.assertEqual(run(self.now)[0]["created"], 0)
+        self.command(task, TaskEvent.Kind.ASSIGNED, assignee=self.manager, text="Передача")
+        counts, errors = run(self.now)
+        self.assertFalse(errors)
+        self.assertEqual((counts["created"], counts["promoted"]), (0, 2))
+        self.command(task, TaskEvent.Kind.ASSIGNED, actor=self.manager, assignee=self.actor, text="Возврат")
+        self.assertEqual(run(self.now)[0]["created"], 0)
+        self.command(task, TaskEvent.Kind.RESUMED)
+        self.command(task, TaskEvent.Kind.WAITING, text="Новый цикл", wait_until=self.now)
+        self.assertEqual(run(self.now)[0]["created"], 2)
+        self.command(task, TaskEvent.Kind.DELETED, text="Дубликат")
+        self.assertEqual(run(self.now)[0]["candidates"], 0)
+        self.command(task, TaskEvent.Kind.RESTORED, text="Возврат")
+        self.assertEqual(run(self.now)[0]["created"], 0)
+
+    def test_missing_anchor_and_cost(self):
+        for _ in range(20):
+            task = self.create(due_at=self.now)
+            TaskEvent.objects.bulk_create([
+                TaskEvent(task=task, actor=self.actor, kind="comment", text=f"Комментарий {j}")
+                for j in range(30)
+            ])
+        for _ in range(30):
+            self.create(due_at=self.now + timedelta(days=5))
+        broken = self.create(due_at=None)
+        Task.objects.filter(pk=broken.pk).update(due_at=self.now)
+        started = monotonic()
+        with CaptureQueriesContext(connection) as first:
+            counts, errors = run(self.now)
+        elapsed = monotonic() - started
+        self.assertEqual((counts["candidates"], counts["created"], counts["inconsistent"]), (21, 20, 1))
+        self.assertEqual(len(errors), 1)
+        self.assertIn(f"task={broken.pk}", errors[0])
+        anchors = [query for query in first.captured_queries if 'FROM "tasks_taskevent"' in query["sql"]]
+        self.assertEqual(len(anchors), 41)
+        self.assertTrue(all("LIMIT 1" in query["sql"] for query in anchors))
+        started = monotonic()
+        with CaptureQueriesContext(connection) as repeat:
+            counts, errors = run(self.now)
+        self.assertEqual(counts["created"], 0)
+        print(f"G05-N TIME: candidates=21; events=41 SQL; first={len(first)} SQL/{elapsed:.3f}s; "
+              f"repeat={len(repeat)} SQL/{monotonic() - started:.3f}s", flush=True)
+
+    def test_timer_contract(self):
+        for env in ("dev", "prod"):
+            root = Path("deploy/systemd")
+            service = ConfigParser()
+            service.read(root / f"veqta-{env}-notifications.service")
+            timer = ConfigParser()
+            timer.read(root / f"veqta-{env}-notifications.timer")
+            self.assertEqual(service["Service"]["User"], f"veqta-{env}")
+            self.assertEqual(service["Service"]["Type"], "oneshot")
+            self.assertEqual(service["Service"]["EnvironmentFile"], f"/etc/veqta/{env}.env")
+            self.assertTrue(service["Service"]["ExecStart"].endswith("manage.py task_notifications"))
+            self.assertEqual(timer["Timer"]["OnCalendar"], "*-*-* *:0/5:00")
+            self.assertEqual(timer["Timer"]["Unit"], f"veqta-{env}-notifications.service")
+
+
+class ConcurrentNotificationTimeTests(TransactionTestCase):
+    def test_two_runs_one_fact(self):
+        actor = worker("analyst")
+        direction = Direction.objects.create(code="fuel", name="ГСМ")
+        now = timezone.now()
+        task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS, due_at=now))
+        barrier = Barrier(2)
+
+        def run_parallel():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                return run(now)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: run_parallel(), range(2)))
+        self.assertEqual(sum(counts["created"] for counts, _ in results), 1)
+        self.assertTrue(all(not errors for _, errors in results))
+        self.assertEqual(Notification.objects.filter(event__task=task, kind="overdue").count(), 1)
+        task.refresh_from_db()
+        self.assertEqual(task.version, 1)
+        self.assertEqual(task.events.count(), 2)

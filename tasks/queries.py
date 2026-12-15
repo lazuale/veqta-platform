@@ -21,6 +21,10 @@ from .services import OPEN_STATUSES
 OPEN_TASKS = Q(deleted_at__isnull=True, status__in=OPEN_STATUSES)
 
 
+def due_soon_filter(now):
+    return OPEN_TASKS & Q(due_at__gt=now, due_at__lte=now + timedelta(hours=24))
+
+
 def overdue_filter(now):
     return OPEN_TASKS & Q(due_at__lte=now)
 
