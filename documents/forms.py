@@ -1,11 +1,11 @@
 from typing import ClassVar
 
 from django import forms
+from django.conf import settings
 
 from directories.models import Direction, Organization
 
 from .models import ArchivePolicy, Document, DocumentType, OrganizationScope
-from .registration import BATCH_MAX_FILES
 
 
 class DocumentFilterForm(forms.Form):
@@ -40,9 +40,6 @@ class DocumentFilterForm(forms.Form):
         if start and end and start > end:
             self.add_error("date_to", "Конец периода должен быть не раньше начала.")
         return data
-
-
-DEV_MAX_ORIGINAL_BYTES = 1024 * 1024
 
 
 class DocumentMetadataForm(forms.ModelForm):
@@ -104,15 +101,20 @@ class DocumentRegistrationForm(DocumentMetadataForm):
     original = forms.FileField(
         label="Оригинальный файл", max_length=255,
         widget=forms.ClearableFileInput(attrs={"class": "form-control"}),
-        help_text="Один синтетический файл DEV, до 1 МиБ.",
+
     )
     registration_key = forms.CharField(widget=forms.HiddenInput)
     confirmation = forms.CharField(required=False, widget=forms.HiddenInput)
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        limit = settings.DOCUMENTS_MAX_ORIGINAL_BYTES // 1024**2
+        self.fields["original"].help_text = f"Один оригинал, до {limit} МиБ."
+
     def clean_original(self):
         original = self.cleaned_data["original"]
-        if original.size > DEV_MAX_ORIGINAL_BYTES:
-            raise forms.ValidationError("В DEV допустим файл до 1 МиБ.")
+        if original.size > settings.DOCUMENTS_MAX_ORIGINAL_BYTES:
+            raise forms.ValidationError("Превышен допустимый размер оригинала.")
         return original
 
 
@@ -163,6 +165,7 @@ class BatchOriginalForm(forms.Form):
 
 
 BatchOriginalFormSet = forms.formset_factory(
-    BatchOriginalForm, extra=BATCH_MAX_FILES, max_num=BATCH_MAX_FILES,
-    absolute_max=BATCH_MAX_FILES, validate_max=True,
+    BatchOriginalForm, extra=settings.DOCUMENTS_MAX_BATCH_FILES,
+    max_num=settings.DOCUMENTS_MAX_BATCH_FILES,
+    absolute_max=settings.DOCUMENTS_MAX_BATCH_FILES, validate_max=True,
 )

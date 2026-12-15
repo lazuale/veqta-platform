@@ -27,6 +27,7 @@ from documents.views import (
     batch_response,
     process_batch,
     registration_response,
+    single_original,
     submit_original,
 )
 
@@ -207,7 +208,7 @@ def register_original(request, pk):
     form = TaskOriginalForm(request.POST, request.FILES)
     if not form.is_valid():
         return registration_response(request, form, task=task, status=400)
-    if len(request.FILES.getlist("original")) != 1:
+    if not single_original(request):
         form.add_error("original", "Выберите один оригинал.")
         return registration_response(request, form, task=task, status=400)
     try:

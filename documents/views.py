@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
+from django.conf import settings
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -21,7 +22,6 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from .forms import (
     CONTEXT_FIELDS,
-    DEV_MAX_ORIGINAL_BYTES,
     BatchOriginalFormSet,
     DocumentFilterForm,
     DocumentLifecycleForm,
@@ -218,6 +218,10 @@ LIFECYCLE_SALT = "documents.lifecycle"
 TICKET_MAX_AGE = 3600
 
 
+def single_original(request):
+    return set(request.FILES) == {"original"} and len(request.FILES.getlist("original")) == 1
+
+
 def registration_response(request, form, *, duplicates=(), confirmation="", status=200, source=None, task=None):
     return render(request, "documents/register.html", {
         "form": form, "duplicates": duplicates, "confirmation": confirmation, "source": source, "task": task,
@@ -239,7 +243,7 @@ def register(request):
     form = DocumentRegistrationForm(request.POST, request.FILES)
     if not form.is_valid():
         return registration_response(request, form, status=400)
-    if len(request.FILES.getlist("original")) != 1:
+    if not single_original(request):
         form.add_error("original", "Выберите один оригинал.")
         return registration_response(request, form, status=400)
     data = form.cleaned_data
@@ -424,6 +428,9 @@ BATCH_SALT = "documents.batch"
 def batch_response(request, common, originals, ticket, *, status=200, task=None):
     return render(request, "documents/register_batch.html", {
         "common": common, "originals": originals, "ticket": ticket, "task": task,
+        "batch_max_files": settings.DOCUMENTS_MAX_BATCH_FILES,
+        "batch_max_mib": settings.DOCUMENTS_MAX_BATCH_BYTES // 1024**2,
+        "original_max_mib": settings.DOCUMENTS_MAX_ORIGINAL_BYTES // 1024**2,
     }, status=status)
 
 
@@ -470,8 +477,14 @@ def process_batch(
             return respond(400)
         if original:
             selected.append((index, row, original))
-    if not selected or sum(original.size for _, _, original in selected) > DEV_MAX_ORIGINAL_BYTES:
-        common.add_error(None, "Выберите файлы суммарным размером до 1 МиБ.")
+    if set(request.FILES) != {row.add_prefix("original") for _, row, _ in selected}:
+        common.add_error(None, "Файлы допустимы только в выбранных позициях группы.")
+        return respond(400)
+    if (
+        not selected or len(selected) > settings.DOCUMENTS_MAX_BATCH_FILES
+        or sum(original.size for _, _, original in selected) > settings.DOCUMENTS_MAX_BATCH_BYTES
+    ):
+        common.add_error(None, "Выберите файлы в пределах количества и суммарного размера группы.")
         return respond(400)
 
     keys = batch_registration_keys(batch_key)
@@ -678,7 +691,7 @@ def replace_original(request, pk):
     form = DocumentReplacementForm(request.POST, request.FILES)
     if not form.is_valid():
         return registration_response(request, form, source=source, status=400)
-    if len(request.FILES.getlist("original")) != 1:
+    if not single_original(request):
         form.add_error("original", "Выберите один исправленный оригинал.")
         return registration_response(request, form, source=source, status=400)
     try:

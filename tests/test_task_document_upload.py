@@ -87,6 +87,15 @@ class TaskDocumentUploadTests(TransactionTestCase):
             "original": SimpleUploadedFile("source.txt", content), **overrides,
         })
 
+    @override_settings(DOCUMENTS_MAX_ORIGINAL_BYTES=1024**2)
+    def test_linked_original_size_contract(self):
+        ticket = self.ticket()
+        self.assertEqual(self.post(ticket, content=b"x" * (1024**2 + 1)).status_code, 400)
+        self.assertFalse(DocumentRegistration.objects.exists())
+        self.assertEqual(self.post(ticket, content=b"x" * 1024**2).status_code, 302)
+        self.assertEqual(self.task.document_links.count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
+
     def test_context_registration_and_retry(self):
         ticket = self.ticket()
         result = self.post(ticket)

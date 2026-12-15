@@ -42,12 +42,11 @@ from .storage import (
 )
 
 logger = logging.getLogger(__name__)
-BATCH_MAX_FILES = 3
 
 
 def batch_registration_keys(batch_key: UUID) -> tuple[UUID, ...]:
     """Те же UUID позиций для первого POST, повтора и проверки контекста задачи."""
-    return tuple(uuid5(batch_key, str(index)) for index in range(BATCH_MAX_FILES))
+    return tuple(uuid5(batch_key, str(index)) for index in range(settings.DOCUMENTS_MAX_BATCH_FILES))
 
 
 class RegistrationConflict(ValidationError):

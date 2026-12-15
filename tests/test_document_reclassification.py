@@ -894,6 +894,16 @@ class DocumentMovementTests(TransactionTestCase):
             **fields, "original": SimpleUploadedFile("corrected.txt", content),
         })
 
+    @override_settings(DOCUMENTS_MAX_ORIGINAL_BYTES=1024**2)
+    def test_replacement_size_contract(self):
+        url, fields = self.replacement_form()
+        self.assertEqual(self.post_replacement(url, fields, b"x" * (1024**2 + 1)).status_code, 400)
+        self.assertEqual(DocumentRegistration.objects.count(), 1)
+        self.assertFalse(DocumentMovement.objects.exists())
+        self.assertEqual(self.post_replacement(url, fields, b"x" * 1024**2).status_code, 302)
+        self.assertEqual(DocumentRegistration.objects.count(), 2)
+        self.assertFalse(list(self.staging.iterdir()))
+
     def test_http_replacement_and_retry(self):
         url, fields = self.replacement_form()
         self.assertEqual(self.post_replacement(url, fields, b"original").status_code, 400)

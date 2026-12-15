@@ -1,20 +1,24 @@
 import hashlib
+import resource
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Event
+from time import perf_counter
 from unittest.mock import patch
+from uuid import uuid4, uuid5
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
+from django.core.handlers.wsgi import WSGIRequest
 from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
 from django.db import close_old_connections, connections
-from django.test import Client, TransactionTestCase, override_settings
+from django.test import Client, RequestFactory, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from directories.models import Direction
-from documents.forms import DEV_MAX_ORIGINAL_BYTES
 from documents.models import (
     ArchivePolicy,
     Document,
@@ -22,7 +26,9 @@ from documents.models import (
     DocumentRegistration,
     DocumentType,
 )
+from documents.registration import batch_registration_keys
 from documents.storage import stage_upload
+from documents.views import register, register_batch
 
 
 @override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive")
@@ -102,10 +108,9 @@ class DocumentUploadTests(TransactionTestCase):
         self.assertEqual(DocumentEvent.objects.count(), 1)
         self.assertFalse(staged.exists())
 
-    @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=0)
     def test_disk_backed_upload_uses_bounded_reads_and_preserves_original(self):
         ticket = self.ticket()
-        content = b"0123456789abcdef" * 32768
+        content = b"0123456789abcdef" * (3 * 1024**2 // 16)
 
         def bounded_read(upload, size=-1):
             self.assertGreater(size, 0)
@@ -145,9 +150,10 @@ class DocumentUploadTests(TransactionTestCase):
         self.assertEqual(Document.objects.count(), 2)
         self.assertFalse(list(self.staging.iterdir()))
 
+    @override_settings(DOCUMENTS_MAX_ORIGINAL_BYTES=1024**2)
     def test_size_csrf_and_invalid_ticket(self):
         ticket = self.ticket()
-        self.assertEqual(self.post(ticket, content=b"x" * (DEV_MAX_ORIGINAL_BYTES + 1)).status_code, 400)
+        self.assertEqual(self.post(ticket, content=b"x" * (settings.DOCUMENTS_MAX_ORIGINAL_BYTES + 1)).status_code, 400)
         self.assertEqual(self.post("invalid").status_code, 400)
         self.assertEqual(self.post(ticket, document_date="").status_code, 400)
         csrf_client = Client(enforce_csrf_checks=True)
@@ -283,11 +289,139 @@ class DocumentUploadTests(TransactionTestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.batch_post(ticket).status_code, 403)
 
+    @override_settings(DOCUMENTS_MAX_BATCH_BYTES=1024**2)
     def test_batch_total_limit(self):
         response = self.batch_post(self.batch_ticket(), **{
-            "form-0-original": SimpleUploadedFile("first.txt", b"x" * DEV_MAX_ORIGINAL_BYTES),
+            "form-0-original": SimpleUploadedFile("first.txt", b"x" * settings.DOCUMENTS_MAX_BATCH_BYTES),
             "form-1-original": SimpleUploadedFile("second.txt", b"y"),
         })
         self.assertEqual(response.status_code, 400)
         self.assertFalse(DocumentRegistration.objects.exists())
         self.assertFalse(list(self.staging.iterdir()))
+
+    @override_settings(DOCUMENTS_MAX_ORIGINAL_BYTES=1024**2, DOCUMENTS_MAX_BATCH_BYTES=2 * 1024**2)
+    def test_batch_exact_limit_and_unexpected_file_fields(self):
+        ticket = self.batch_ticket()
+        for files in (
+            {"form-3-original": SimpleUploadedFile("outside.txt", b"outside")},
+            {"other": SimpleUploadedFile("extra.txt", b"extra")},
+            {"form-1-original": SimpleUploadedFile("too-big.txt", b"x" * (1024**2 + 1))},
+        ):
+            response = self.batch_post(ticket, **{
+                "form-0-original": SimpleUploadedFile("first.txt", b"a" * 1024**2), **files,
+            })
+            self.assertEqual(response.status_code, 400)
+            self.assertFalse(DocumentRegistration.objects.exists())
+        response = self.batch_post(ticket, **{
+            "form-0-original": SimpleUploadedFile("first.txt", b"a" * 1024**2),
+            "form-1-original": SimpleUploadedFile("second.txt", b"b" * 1024**2),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_batch_count_and_single_unexpected_file(self):
+        ticket = self.batch_ticket()
+        response = self.batch_post(ticket, **{"form-TOTAL_FORMS": str(settings.DOCUMENTS_MAX_BATCH_FILES + 1)})
+        self.assertEqual(response.status_code, 400)
+        response = self.batch_post(ticket, **{
+            "form-TOTAL_FORMS": str(settings.DOCUMENTS_MAX_BATCH_FILES),
+            **{f"form-{i}-original": SimpleUploadedFile(f"{i}.txt", b"x")
+               for i in range(settings.DOCUMENTS_MAX_BATCH_FILES + 1)},
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.post(self.ticket(), other=SimpleUploadedFile("other.txt", b"x")).status_code, 400)
+        self.assertFalse(DocumentRegistration.objects.exists())
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_upload_profile_matches_proxy_and_preserves_old_batch_keys(self):
+        nginx = (settings.BASE_DIR / "deploy/nginx/veqta.conf").read_text()
+        self.assertIn(f"client_max_body_size {settings.DOCUMENTS_MAX_REQUEST_BYTES // 1024**2}m;", nginx)
+        self.assertIn("proxy_request_buffering on;", nginx)
+        self.assertGreater(settings.DOCUMENTS_MAX_REQUEST_BYTES, settings.DOCUMENTS_MAX_BATCH_BYTES)
+        self.assertEqual(settings.DATA_UPLOAD_MAX_NUMBER_FILES, settings.DOCUMENTS_MAX_BATCH_FILES)
+        key = uuid4()
+        keys = batch_registration_keys(key)
+        self.assertEqual(len(keys), settings.DOCUMENTS_MAX_BATCH_FILES)
+        self.assertEqual(keys[:3], tuple(uuid5(key, str(index)) for index in range(3)))
+
+    def stream_multipart(self, endpoint, fields, files, view, expected_status):
+        # WSGIRequest с реальным multipart на диске, не encode_multipart Client.
+        boundary = "VEQTA-synthetic-upload-boundary"
+        started = perf_counter()
+        with TemporaryFile() as body, TemporaryDirectory() as upload_dir:
+            for key, value in fields.items():
+                body.write(
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+                )
+            for field, size, byte in files:
+                body.write(
+                    (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; '
+                     f'filename="{field}.bin"\r\nContent-Type: application/octet-stream\r\n\r\n').encode()
+                )
+                chunk = byte * 1024**2
+                full, rest = divmod(size, len(chunk))
+                for _ in range(full):
+                    body.write(chunk)
+                body.write(chunk[:rest])
+                body.write(b"\r\n")
+            body.write(f"--{boundary}--\r\n".encode())
+            length = body.tell()
+            body.seek(0)
+            environ = RequestFactory().post(endpoint).environ
+            environ.update(
+                CONTENT_TYPE=f"multipart/form-data; boundary={boundary}",
+                CONTENT_LENGTH=str(length), **{"wsgi.input": body},
+            )
+            request = WSGIRequest(environ)
+            request.user = self.actor
+            with override_settings(FILE_UPLOAD_TEMP_DIR=upload_dir):
+                try:
+                    parsed = [upload for _, values in request.FILES.lists() for upload in values]
+                    self.assertTrue(all(isinstance(upload, TemporaryUploadedFile) for upload in parsed))
+                    self.assertEqual([upload.size for upload in parsed], [size for _, size, _ in files])
+                    self.assertEqual(sum(path.stat().st_size for path in Path(upload_dir).iterdir()),
+                                     sum(size for _, size, _ in files))
+                    parsed_at = perf_counter()
+                    response = view(request)
+                    self.assertEqual(response.status_code, expected_status)
+                    finished = perf_counter()
+                    print(
+                        f"UPLOAD PROFILE: originals={sum(size for _, size, _ in files)} "
+                        f"multipart={length} status={response.status_code} "
+                        f"parse_with_fixture_s={parsed_at - started:.3f} "
+                        f"registration_s={finished - parsed_at:.3f} "
+                        f"process_peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}",
+                        flush=True,
+                    )
+                finally:
+                    request.close()
+                self.assertFalse(list(Path(upload_dir).iterdir()))
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_real_working_profile_boundaries_and_temporary_cleanup(self):
+        mib = 1024**2
+        fields = {
+            "document_type": self.kind.pk, "title": "Синтетическая граница",
+            "direction": self.direction.pk, "organization_scope": "common",
+            "document_date": "2026-12-14", "registration_key": self.ticket(),
+        }
+        limit = settings.DOCUMENTS_MAX_ORIGINAL_BYTES
+        self.stream_multipart(self.url, fields, [("original", limit + 1, b"a")], register, 400)
+        self.assertFalse(DocumentRegistration.objects.exists())
+        self.stream_multipart(self.url, fields, [("original", limit, b"a")], register, 302)
+        self.assertEqual(Document.objects.get().size_bytes, limit)
+        batch_url = reverse("documents:register_batch")
+        fields.update({"batch_ticket": self.batch_ticket(), "form-TOTAL_FORMS": 3, "form-INITIAL_FORMS": 0})
+        group = [("form-0-original", 100 * mib, b"b"), ("form-1-original", 100 * mib, b"c"),
+                 ("form-2-original", 50 * mib, b"d")]
+        self.assertEqual(sum(size for _, size, _ in group), settings.DOCUMENTS_MAX_BATCH_BYTES)
+        self.stream_multipart(batch_url, fields, [*group[:2], ("form-2-original", 50 * mib + 1, b"d")],
+                              register_batch, 400)
+        self.assertEqual(DocumentRegistration.objects.count(), 1)
+        self.stream_multipart(batch_url, fields, group, register_batch, 200)
+        self.assertEqual(DocumentRegistration.objects.count(), 4)
+        self.assertEqual(DocumentEvent.objects.count(), 4)
+        for document in Document.objects.all():
+            with (self.archive / document.relative_path).open("rb") as handle:
+                self.assertEqual(hashlib.file_digest(handle, "sha256").hexdigest(), document.sha256)

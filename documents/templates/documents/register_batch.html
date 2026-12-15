@@ -9,7 +9,7 @@
         <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
         <h1 class="h3 mt-2">Добавить несколько документов</h1>
     {% endif %}
-    <p class="text-body-secondary">DEV: до трёх синтетических файлов, суммарно до 1 МиБ. Каждый оригинал регистрируется отдельно.{% if task %} Назначение общее для группы; другие назначения можно добавить отдельно.{% endif %}</p>
+    <p class="text-body-secondary">До {{ batch_max_files }} файлов, до {{ original_max_mib }} МиБ каждый, суммарно до {{ batch_max_mib }} МиБ. Каждый оригинал регистрируется отдельно.{% if task %} Назначение общее для группы; другие назначения можно добавить отдельно.{% endif %}</p>
 </header>
 <form method="post" enctype="multipart/form-data" hx-history="false">
     {% csrf_token %}
