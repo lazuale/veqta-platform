@@ -1,0 +1,81 @@
+{% extends "portal/app_shell.html" %}
+{% block title %}Управленческая сводка — VEQTA{% endblock %}
+{% block content %}
+<header class="mb-4">
+    <h1 class="h3 mb-1">Управленческая сводка</h1>
+    <p class="text-body-secondary mb-0">Состояние департамента на {{ as_of|date:"d.m.Y H:i" }}.</p>
+</header>
+<section aria-labelledby="current-title" class="mb-4">
+    <h2 class="h5" id="current-title">Текущая работа</h2>
+    <div class="row row-cols-2 row-cols-lg-4 g-3">
+        {% for metric in metrics %}
+            <div class="col">
+                <a class="card h-100 text-decoration-none text-body" href="{{ metric.url }}">
+                    <div class="card-body">
+                        <div class="small text-body-secondary">{{ metric.label }}</div>
+                        <strong class="fs-3">{{ metric.count }}</strong>
+                    </div>
+                </a>
+            </div>
+        {% endfor %}
+    </div>
+    <p class="small text-body-secondary mt-2 mb-0">Просрочка, ожидание и другие признаки могут пересекаться.</p>
+</section>
+<div class="row g-3 mb-4">
+    <section class="col-12 col-lg-6" aria-labelledby="assignees-title">
+        <div class="card">
+            <h2 class="h5 card-header" id="assignees-title">По ответственным</h2>
+            <ul class="list-group list-group-flush">
+                {% for row in assignees %}
+                    <li class="list-group-item d-flex justify-content-between gap-3">
+                        <a class="text-break" href="{{ row.url }}">{{ row.assignee__username|default_if_none:"Без ответственного" }}{% if row.assignee_id and not row.assignee__is_active %} (неактивен){% endif %}</a>
+                        <strong>{{ row.count }}</strong>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item text-body-secondary">Нет открытых задач.</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </section>
+    <section class="col-12 col-lg-6" aria-labelledby="directions-title">
+        <div class="card">
+            <h2 class="h5 card-header" id="directions-title">По направлениям</h2>
+            <ul class="list-group list-group-flush">
+                {% for row in directions %}
+                    <li class="list-group-item d-flex justify-content-between gap-3">
+                        <a class="text-break" href="{{ row.url }}">{{ row.name }}{% if not row.active %} (неактивно){% endif %}</a>
+                        <strong>{{ row.count }}</strong>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item text-body-secondary">Нет открытых задач.</li>
+                {% endfor %}
+            </ul>
+            <p class="card-footer small text-body-secondary mb-0">Смешанная задача входит в оба направления; суммы могут превышать общий итог.</p>
+        </div>
+    </section>
+</div>
+<section class="card" aria-labelledby="movement-title">
+    <h2 class="h5 card-header" id="movement-title">Движение задач за период</h2>
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-start">
+            {% for field in form %}
+                <div class="col-12 col-sm-4">{% include "tasks/field.html" with field=field %}</div>
+            {% endfor %}
+            <div class="col-12 col-sm-auto align-self-sm-end">
+                <button type="submit" class="btn btn-outline-primary">Применить</button>
+                <a class="btn btn-link" href="{% url 'tasks:summary' %}">Текущий месяц</a>
+            </div>
+        </form>
+        {% if form.non_field_errors %}<div class="text-danger small">{{ form.non_field_errors }}</div>{% endif %}
+    </div>
+    <ul class="list-group list-group-flush">
+        {% for metric in movement %}
+            <li class="list-group-item d-flex justify-content-between gap-3">
+                <a href="{{ metric.url }}">{{ metric.label }}</a>
+                <strong>{{ metric.count }}</strong>
+            </li>
+        {% endfor %}
+    </ul>
+    <p class="card-footer small text-body-secondary mb-0">Уникальные неудалённые задачи. Повторное завершение внутри периода не увеличивает счётчик.</p>
+</section>
+{% endblock %}

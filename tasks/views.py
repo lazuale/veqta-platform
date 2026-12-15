@@ -11,9 +11,9 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
-from .forms import TaskCommandForm, TaskEditForm, TaskFilterForm, TaskRegistrationForm
+from .forms import SummaryPeriodForm, TaskCommandForm, TaskEditForm, TaskFilterForm, TaskRegistrationForm
 from .models import Task, TaskEvent, TaskPriority, TaskStatus
-from .queries import registry_tasks, task_card, task_rows
+from .queries import management_summary, registry_tasks, task_card, task_rows
 from .services import (
     CARD_COMMANDS,
     TaskConflict,
@@ -59,6 +59,52 @@ def index(request):
             "registry_query": registry_query(request),
         },
     )
+
+
+@never_cache
+@login_required
+@permission_required(("tasks.view_task", "tasks.change_task"), raise_exception=True)
+@require_safe
+def summary(request):
+    now = timezone.now()
+    today = timezone.localdate(now, timezone=timezone.get_default_timezone())
+    defaults = {"date_from": today.replace(day=1), "date_to": today}
+    form = SummaryPeriodForm(request.GET if "date_from" in request.GET or "date_to" in request.GET else defaults)
+    period = (form.cleaned_data["date_from"], form.cleaned_data["date_to"]) if form.is_valid() else None
+    data = management_summary(now, period=period)
+    registry = reverse("tasks:index")
+
+    def link(**filters):
+        return registry + "?" + urlencode(filters)
+
+    metrics = [
+        {"label": label, "count": data["current"][key], "url": link(scope="flow", **filters)}
+        for key, label, filters in (
+            ("opened", "Открытые", {}),
+            ("new", "Новые", {"state": TaskStatus.NEW}),
+            ("in_progress", "В работе", {"state": TaskStatus.IN_PROGRESS}),
+            ("waiting", "В ожидании", {"state": TaskStatus.WAITING}),
+            ("overdue", "Просроченные", {"overdue": 1}),
+            ("wait_due", "Истекло ожидание", {"wait_due": 1}),
+            ("critical", "Критические", {"priority": TaskPriority.CRITICAL}),
+            ("unassigned", "Без ответственного", {"unassigned": 1}),
+        )
+    ]
+    movement = [
+        {"label": label, "count": data["movement"][key],
+         "url": link(**{f"{key}_from": period[0], f"{key}_to": period[1]})}
+        for key, label in (("registered", "Поступило"), ("completed", "Завершалось"))
+    ] if period is not None else []
+    for row in data["assignees"]:
+        row["url"] = link(scope="flow", assignee=row["assignee_id"]) if row["assignee_id"] else (
+            link(scope="flow", unassigned=1)
+        )
+    for row in data["directions"]:
+        row["url"] = link(scope="flow", direction=row["id"])
+    return render(request, "tasks/summary.html", {
+        "form": form, "metrics": metrics, "movement": movement, "as_of": now,
+        "assignees": data["assignees"], "directions": data["directions"],
+    })
 
 
 @never_cache

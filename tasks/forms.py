@@ -1,3 +1,4 @@
+from datetime import date
 from typing import ClassVar
 from uuid import uuid4
 
@@ -168,6 +169,34 @@ class TaskEditForm(TaskFieldsForm):
         }
 
 
+def validate_movement_period(form, start_name, end_name):
+    start, end = form.cleaned_data.get(start_name), form.cleaned_data.get(end_name)
+    if start == date.min:
+        form.add_error(start_name, "Дата выходит за допустимые календарные границы.")
+    if end == date.max:
+        form.add_error(end_name, "Дата выходит за допустимые календарные границы.")
+    if bool(start) != bool(end):
+        form.add_error(end_name if start else start_name, "Укажите обе границы периода.")
+    elif start and end and start > end:
+        form.add_error(end_name, "Конец периода должен быть не раньше начала.")
+
+
+class SummaryPeriodForm(forms.Form):
+    date_from = forms.DateField(
+        label="Движение с",
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    date_to = forms.DateField(
+        label="Движение по",
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+
+    def clean(self):
+        data = super().clean()
+        validate_movement_period(self, "date_from", "date_to")
+        return data
+
+
 class TaskFilterForm(forms.Form):
     q = forms.CharField(
         label="Поиск по названию и содержанию",
@@ -235,11 +264,30 @@ class TaskFilterForm(forms.Form):
         coerce=int, empty_value=None, required=False, widget=forms.Select(attrs={"class": "form-select"}),
     )
 
+    registered_from = forms.DateField(
+        label="Регистрация с", required=False,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    registered_to = forms.DateField(
+        label="Регистрация по", required=False,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    completed_from = forms.DateField(
+        label="Завершалось с", required=False,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    completed_to = forms.DateField(
+        label="Завершалось по", required=False,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+
     def clean(self):
         data = super().clean()
         start, end = data.get("date_from"), data.get("date_to")
         if start and end and start > end:
             self.add_error("date_to", "Конец периода должен быть не раньше начала.")
+        for name in ("registered", "completed"):
+            validate_movement_period(self, f"{name}_from", f"{name}_to")
         return data
 
 

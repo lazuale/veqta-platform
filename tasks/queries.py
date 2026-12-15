@@ -1,8 +1,10 @@
-from django.db.models import Case, Count, DateTimeField, F, IntegerField, Q, Value, When
+from datetime import datetime, time, timedelta
+
+from django.db.models import Case, Count, DateTimeField, Exists, F, IntegerField, OuterRef, Q, Value, When
 from django.db.models.functions import Least
 from django.utils import timezone
 
-from .models import Task, TaskStatus
+from .models import Task, TaskEvent, TaskPriority, TaskStatus
 from .services import OPEN_STATUSES
 
 OPEN_TASKS = Q(deleted_at__isnull=True, status__in=OPEN_STATUSES)
@@ -36,6 +38,66 @@ def workspace_counts(actor, now):
     ).aggregate(**{name: Count("pk", filter=filters[name]) for name in ("attention", "check", "overdue", "unassigned")})
 
 
+def calendar_bounds(start, end):
+    zone = timezone.get_default_timezone()
+    return (
+        timezone.make_aware(datetime.combine(start, time.min), zone),
+        timezone.make_aware(datetime.combine(end + timedelta(days=1), time.min), zone),
+    )
+
+
+def registered_filter(start, end):
+    lower, upper = calendar_bounds(start, end)
+    return Q(deleted_at__isnull=True, created_at__gte=lower, created_at__lt=upper)
+
+
+def completed_filter(start, end):
+    lower, upper = calendar_bounds(start, end)
+    events = TaskEvent.objects.filter(
+        task_id=OuterRef("pk"), kind=TaskEvent.Kind.COMPLETED,
+        created_at__gte=lower, created_at__lt=upper,
+    )
+    return Q(deleted_at__isnull=True) & Q(Exists(events))
+
+
+def management_summary(now, *, period=None):
+    """Пять предметных запросов; в Python объединяются только агрегаты направлений."""
+    opened = Task.objects.filter(OPEN_TASKS)
+    current = opened.aggregate(
+        opened=Count("pk"),
+        new=Count("pk", filter=Q(status=TaskStatus.NEW)),
+        in_progress=Count("pk", filter=Q(status=TaskStatus.IN_PROGRESS)),
+        waiting=Count("pk", filter=Q(status=TaskStatus.WAITING)),
+        overdue=Count("pk", filter=overdue_filter(now)),
+        wait_due=Count("pk", filter=wait_due_filter(now)),
+        critical=Count("pk", filter=Q(priority=TaskPriority.CRITICAL)),
+        unassigned=Count("pk", filter=Q(assignee__isnull=True)),
+    )
+    movement = None
+    if period is not None:
+        movement = Task.objects.filter(deleted_at__isnull=True).aggregate(
+            registered=Count("pk", filter=registered_filter(*period)),
+            completed=Count("pk", filter=completed_filter(*period)),
+        )
+    assignees = list(opened.values("assignee_id", "assignee__username", "assignee__is_active")
+                     .annotate(count=Count("pk")).order_by("assignee__username", "assignee_id"))
+    directions = {}
+    for field in ("direction", "additional_direction"):
+        rows = (opened.exclude(**{f"{field}__isnull": True})
+                .values(f"{field}_id", f"{field}__name", f"{field}__is_active")
+                .annotate(count=Count("pk")).order_by())
+        for row in rows:
+            key = row[f"{field}_id"]
+            item = directions.setdefault(key, {
+                "id": key, "name": row[f"{field}__name"], "active": row[f"{field}__is_active"], "count": 0,
+            })
+            item["count"] += row["count"]
+    return {
+        "current": current, "movement": movement, "assignees": assignees,
+        "directions": sorted(directions.values(), key=lambda item: (item["name"].casefold(), item["id"])),
+    }
+
+
 def registry_tasks(filters, actor, *, now=None):
     now = now if now is not None else timezone.now()
     scope = filters.get("scope")
@@ -55,6 +117,9 @@ def registry_tasks(filters, actor, *, now=None):
         tasks = tasks.filter(period_end__gte=start)
     if end := filters.get("date_to"):
         tasks = tasks.filter(period_start__lte=end)
+    for name, predicate in (("registered", registered_filter), ("completed", completed_filter)):
+        if filters.get(f"{name}_from") and filters.get(f"{name}_to"):
+            tasks = tasks.filter(predicate(filters[f"{name}_from"], filters[f"{name}_to"]))
     for name, predicate in (
         ("overdue", overdue_filter(now)),
         ("wait_due", wait_due_filter(now)),
