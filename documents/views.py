@@ -75,7 +75,8 @@ def detail(request, pk):
     )
     pending = pending_movements(document).first()
     related_tasks = (
-        document.task_links.select_related("task").order_by("task_id", "role")
+        Paginator(document.task_links.select_related("task").order_by("task_id", "role"), 25)
+        .get_page(request.GET.get("tasks"))
         if request.user.has_perm("tasks.view_task") else ()
     )
     history = Paginator(document.events.select_related("actor"), 25).get_page(request.GET.get("history"))

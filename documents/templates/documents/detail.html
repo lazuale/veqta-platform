@@ -77,6 +77,13 @@
             </li>
         {% empty %}<li class="list-group-item text-body-secondary">Нет связанных задач.</li>{% endfor %}
     </ul>
+    {% if related_tasks.has_other_pages %}
+        <nav class="card-footer d-flex flex-wrap gap-2 align-items-center" aria-label="Страницы связанных задач">
+            {% if related_tasks.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring tasks=related_tasks.previous_page_number %}#document-tasks">Назад</a>{% endif %}
+            <span class="small text-body-secondary">{{ related_tasks.number }} из {{ related_tasks.paginator.num_pages }}</span>
+            {% if related_tasks.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring tasks=related_tasks.next_page_number %}#document-tasks">Далее</a>{% endif %}
+        </nav>
+    {% endif %}
 </section>
 {% endif %}
 <section class="card" aria-labelledby="document-history">

@@ -70,6 +70,13 @@
                                 <li class="list-group-item px-0 text-body-secondary">Документы не прикреплены.</li>
                             {% endfor %}
                         </ul>
+                        {% if document_links.has_other_pages %}
+                            <nav class="d-flex flex-wrap gap-2 align-items-center mt-3" aria-label="Страницы связанных документов">
+                                {% if document_links.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring documents=document_links.previous_page_number %}#task-documents">Назад</a>{% endif %}
+                                <span class="small text-body-secondary">{{ document_links.number }} из {{ document_links.paginator.num_pages }}</span>
+                                {% if document_links.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring documents=document_links.next_page_number %}#task-documents">Далее</a>{% endif %}
+                            </nav>
+                        {% endif %}
                     </div>
                 </section>
             {% endif %}

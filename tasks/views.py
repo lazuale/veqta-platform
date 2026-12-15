@@ -176,7 +176,8 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     show_documents = request.user.has_perm("documents.view_document")
     can_attach = show_documents and task.deleted_at is None and task.status in OPEN_STATUSES
     document_links = (
-        task.document_links.select_related("document").order_by("role", "document_id")
+        Paginator(task.document_links.select_related("document").order_by("role", "document_id"), 25)
+        .get_page(request.GET.get("documents"))
         if show_documents else ()
     )
     status = 409 if conflict else 400 if failed_form is not None else 200

@@ -176,6 +176,46 @@ class TaskDocumentTests(TestCase):
         self.assertNotContains(self.client.get(detail), self.document.title)
 
 
+    def test_related_cards_paginate_without_limiting_result_selection(self):
+        originals = Document.objects.bulk_create([
+            Document(
+                title=f"Материал {index}", document_type=self.document.document_type,
+                direction=self.direction, organization_scope="common", document_date=date(2026, 12, 14),
+                registered_by=self.owner, original_filename="source.txt",
+                relative_path=f"ГСМ/Общие/2026/material-{index}.txt", sha256="a" * 64, size_bytes=8,
+            )
+            for index in range(25)
+        ])
+        result = originals[-1]
+        other_tasks = [self.second, *(self.make_task() for _ in range(24))]
+        TaskDocument.objects.bulk_create([
+            TaskDocument(task=task, document=self.document, role=DocumentRole.BASIS)
+            for task in [self.task, *other_tasks]
+        ] + [
+            TaskDocument(task=self.task, document=document, role=DocumentRole.MATERIAL)
+            for document in originals[:-1]
+        ] + [TaskDocument(task=self.task, document=result, role=DocumentRole.RESULT)])
+        self.client.force_login(self.owner)
+        task_url = reverse("tasks:detail", args=[self.task.pk])
+        first = self.client.get(task_url)
+        self.assertEqual(len(first.context["document_links"]), 25)
+        self.assertEqual(first.context["document_links"].paginator.count, 26)
+        self.assertContains(first, "?documents=2#task-documents")
+        second = self.client.get(task_url, {"documents": 2})
+        self.assertEqual([link.document_id for link in second.context["document_links"]], [result.pk])
+        document_url = reverse("documents:detail", args=[self.document.pk])
+        first = self.client.get(document_url)
+        self.assertEqual(len(first.context["related_tasks"]), 25)
+        self.assertEqual(first.context["related_tasks"].paginator.count, 26)
+        self.assertContains(first, "?tasks=2#document-tasks")
+        second = self.client.get(document_url, {"tasks": 2})
+        self.assertEqual([link.task_id for link in second.context["related_tasks"]], [other_tasks[-1].pk])
+        complete_url = reverse("tasks:command", args=[self.task.pk, "completed"])
+        self.assertRedirects(self.client.post(complete_url, {
+            "version": self.task.version, "command_key": uuid4(), "result_document_ids": [result.pk],
+        }), task_url)
+        self.assertEqual(self.task.events.get(kind="completed").details["result_document_ids"], [result.pk])
+
     def test_picker_preserves_default_context_between_pages(self):
         # Более одной страницы подходящих оригиналов плюс два чужих
         # по направлению и периоду. Проверяем фактическую выборку.
