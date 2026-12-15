@@ -111,10 +111,31 @@ FROM tasks_task WHERE title = 'Прежняя задача';
 ROLLBACK;
 SQL
 echo 'B03: прежний CHECK пропустил результат без SHA-256 (запись откатана)'
+# P5: индекс применяется поверх схемы P4 с существующим уведомлением.
+python manage.py migrate documents --noinput
+python manage.py migrate tasks 0013 --noinput
+python manage.py shell --no-imports <<'PY'
+from django.db import connection
+from django.utils import timezone
+from tasks.models import Notification, Task
+
+task = Task.objects.get(title="Прежняя задача")
+Notification.objects.create(recipient_id=task.assignee_id,
+    event=task.events.get(kind="registered"), kind="event", read_at=timezone.now())
+with connection.cursor() as cursor:
+    cursor.execute("SELECT to_regclass('public.tasks_notice_order_idx')")
+    assert cursor.fetchone()[0] is None
+print("P5: исходная схема P4 с существующим уведомлением: PASS")
+PY
+psql -XAtw -d veqta_dev -c 'SELECT row_to_json(n) FROM tasks_notification n ORDER BY id' > "$lab/p5-before.json"
 python manage.py migrate --noinput
+psql -XAtw -d veqta_dev -c 'SELECT row_to_json(n) FROM tasks_notification n ORDER BY id' > "$lab/p5-after.json"
+diff -u "$lab/p5-before.json" "$lab/p5-after.json"
+echo 'P5: аддитивная миграция, исходные уведомления сохранены: PASS'
 python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 4 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is not None and t.events.get(kind="deleted").text == "Ошибка регистрации"; print("Данные G03a/G03b/G03c/G03d сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
 psql -XAtw -d veqta_dev -c "SELECT 'P2 created: ' || pg_get_indexdef('public.tasks_event_anchor_idx'::regclass)"
+psql -XAtw -d veqta_dev -c "SELECT 'P5 created: ' || pg_get_indexdef('public.tasks_notice_order_idx'::regclass)"
 python -m scripts.database_access
 python manage.py migrate --check
 
@@ -285,6 +306,7 @@ for statement in (
     "TRUNCATE accounts_user",
     "UPDATE tasks_taskevent SET text = text",
     "DROP INDEX public.tasks_event_anchor_idx",
+    "DROP INDEX public.tasks_notice_order_idx",
     "DELETE FROM tasks_task WHERE false",
     "DELETE FROM tasks_taskevent",
     "TRUNCATE tasks_taskevent",
@@ -415,6 +437,7 @@ read -r _ backup_path <<< "$backup_receipt"
 psql -Xw -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE veqta_dev RENAME TO veqta_dev_before_restore'
 pg_restore --create --exit-on-error -d postgres "$backup_path"
 psql -XAtw -d veqta_dev -c "SELECT 'P2 restored: ' || pg_get_indexdef('public.tasks_event_anchor_idx'::regclass)"
+psql -XAtw -d veqta_dev -c "SELECT 'P5 restored: ' || pg_get_indexdef('public.tasks_notice_order_idx'::regclass)"
 python -m scripts.database_access
 python manage.py migrate --check
 restore_facts > "$lab/restored-facts.json"
@@ -431,6 +454,7 @@ psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE svc_platform_dev_migrator;
 DROP INDEX public.tasks_event_anchor_idx;
+DROP INDEX public.tasks_notice_order_idx;
 COMMIT;
 SQL
 if missing_index=$(python -m scripts.database_access 2>&1); then
@@ -442,6 +466,11 @@ if ! grep -Fxq 'нет индекса: public.tasks_event_anchor_idx' <<< "$miss
     exit 1
 fi
 echo 'P2: отсутствие индекса обнаружено: PASS'
+if ! grep -Fxq 'нет индекса: public.tasks_notice_order_idx' <<< "$missing_index"; then
+    printf '%s\n' "$missing_index" >&2
+    exit 1
+fi
+echo 'P5: отсутствие индекса обнаружено: PASS'
 
 # Имитируем дрейф только после положительной проверки восстановленной БД.
 psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
@@ -449,6 +478,7 @@ BEGIN;
 SET LOCAL ROLE svc_platform_dev_migrator;
 CREATE INDEX tasks_event_anchor_idx ON public.tasks_taskevent (task_id, id)
     WHERE kind IN ('registered', 'edited', 'reopened', 'waiting', 'resumed', 'completed', 'cancelled');
+CREATE INDEX tasks_notice_order_idx ON public.tasks_notification (recipient_id, created_at, id DESC);
 ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
 ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_semantic_uq;
 SELECT format('ALTER TABLE public.tasks_notification DROP CONSTRAINT %I', conname)
@@ -474,6 +504,7 @@ if drift=$(python -m scripts.database_access 2>&1); then
 fi
 for expected in \
     'изменён индекс: public.tasks_event_anchor_idx' \
+    'изменён индекс: public.tasks_notice_order_idx' \
     'нет CHECK: public.tasks_notification.tasks_notification_kind_ck' \
     'нет уникального индекса: public.tasks_notification_semantic_uq' \
     'нет или изменён FK: public.tasks_notification.event_id' \

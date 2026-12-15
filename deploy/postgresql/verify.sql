@@ -323,6 +323,15 @@ WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready AND i.indislive
         AND pg_get_indexdef(i.indexrelid) IS DISTINCT FROM $index$CREATE INDEX tasks_event_anchor_idx ON public.tasks_taskevent USING btree (task_id, id) WHERE ((kind)::text = ANY (ARRAY[('registered'::character varying)::text, ('edited'::character varying)::text, ('reopened'::character varying)::text, ('waiting'::character varying)::text, ('resumed'::character varying)::text, ('completed'::character varying)::text, ('cancelled'::character varying)::text, ('assigned'::character varying)::text]))$index$
     )
 UNION ALL
+SELECT CASE WHEN i.indexrelid IS NULL THEN 'нет индекса: ' ELSE 'изменён индекс: ' END
+       || 'public.tasks_notice_order_idx'
+FROM (SELECT to_regclass('public.tasks_notification') AS table_oid,
+             to_regclass('public.tasks_notice_order_idx') AS index_oid) AS expected
+LEFT JOIN pg_index AS i ON i.indrelid = expected.table_oid AND i.indexrelid = expected.index_oid
+WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready AND i.indislive AND NOT i.indisunique)
+    OR pg_get_indexdef(i.indexrelid) IS DISTINCT FROM
+        $index$CREATE INDEX tasks_notice_order_idx ON public.tasks_notification USING btree (recipient_id, created_at DESC, id DESC)$index$
+UNION ALL
 SELECT 'нет или изменён FK: public.' || expected.table_name || '.' || expected.column_name
 FROM required_fks AS expected
 WHERE NOT EXISTS (

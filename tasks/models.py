@@ -354,6 +354,9 @@ class Notification(models.Model):
     class Meta:
         default_permissions = ()
         ordering: ClassVar[list[str]] = ["-created_at", "-pk"]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=["recipient", "-created_at", "-id"], name="tasks_notice_order_idx"),
+        ]
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.UniqueConstraint(fields=["recipient", "event", "kind"], name="tasks_notification_semantic_uq"),
             models.CheckConstraint(

@@ -5,6 +5,7 @@ from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from directories.models import Direction
 from tasks.models import Notification, TaskEvent, TaskStatus
@@ -115,3 +116,23 @@ class NotificationViewTests(TestCase):
         self.assertIsNotNone(personal.read_at)
         self.manager.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
         self.assertEqual(self.client.get(self.url).context["unread_notifications"], 1)
+
+    def test_equal_timestamp_pages_have_no_duplicates_or_missing_facts(self):
+        self.comment(77)
+        now = timezone.now()
+        Notification.objects.all().update(created_at=now)
+        expected = list(Notification.objects.filter(recipient=self.owner).order_by("-pk").values_list("pk", flat=True))
+        read_ids = expected[::3]
+        Notification.objects.filter(pk__in=read_ids).update(read_at=now)
+        before = list(Notification.objects.order_by("pk").values_list("pk", "read_at"))
+        actual = []
+        for number in range(1, 5):
+            response = self.client.get(self.url, {"page": number})
+            self.assertEqual(response.status_code, 200)
+            page = response.context["page"]
+            self.assertEqual(page.paginator.count, 77)
+            self.assertEqual([notice.pk for notice in page], expected[(number - 1) * 25:number * 25])
+            actual.extend(notice.pk for notice in page)
+            self.assertEqual(response.context["unread_notifications"], 77 - len(read_ids))
+        self.assertEqual(actual, expected)
+        self.assertEqual(list(Notification.objects.order_by("pk").values_list("pk", "read_at")), before)
