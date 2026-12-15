@@ -62,5 +62,6 @@ jobs:
           sudo bash tests/linux_permissions.sh
       - name: PostgreSQL cold start, permissions, Django and restore
         env:
-          VEQTA_PERF_CI: ${{ inputs.perf_ci && '1' || '0' }}
+          VEQTA_PERF_CI: '1'
+          VEQTA_PERF_P1: '1'
         run: bash tests/postgresql_release.sh

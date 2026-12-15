@@ -1,3 +1,4 @@
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from configparser import ConfigParser
 from datetime import timedelta
@@ -18,7 +19,7 @@ from django.utils import timezone
 
 from directories.models import Direction
 from tasks.models import Notification, Task, TaskEvent, TaskStatus
-from tasks.notification_times import sync_time_notifications
+from tasks.notification_times import deliver_time, sync_time_notifications
 from tasks.services import apply_command, register_task
 from tests.test_tasks import registration, worker
 
@@ -114,6 +115,82 @@ class NotificationTimeTests(TestCase):
         self.assertEqual(run(self.now)[0]["candidates"], 0)
         self.command(task, TaskEvent.Kind.RESTORED, text="Возврат")
         self.assertEqual(run(self.now)[0]["created"], 0)
+
+    def test_batch_existing_and_mixed_recipients(self):
+        task = self.create(due_at=self.now, priority=3)
+        self.assertEqual(run(self.now)[0], Counter(
+            candidates=1, created=2, existing=0, promoted=0, skipped=0, inconsistent=0,
+        ))
+        original = self.timed(task).get(recipient=self.manager)
+        Notification.objects.filter(pk=original.pk).update(read_at=self.now)
+        new_manager = manager("new-manager")
+        self.command(task, TaskEvent.Kind.ASSIGNED, assignee=self.manager, text="Передача")
+        counts, errors = run(self.now)
+        self.assertFalse(errors)
+        self.assertEqual(counts, Counter(
+            candidates=1, created=1, existing=1, promoted=1, skipped=0, inconsistent=0,
+        ))
+        original.refresh_from_db()
+        self.assertFalse(original.management_only)
+        self.assertEqual(original.read_at, self.now)
+        self.assertTrue(self.timed(task).get(recipient=new_manager).management_only)
+        self.assertFalse(self.timed(task).get(recipient=self.actor).management_only)
+        with self.assertNumQueries(1):
+            repeated = Counter()
+            deliver_time(original.event_id, Notification.Kind.OVERDUE, self.manager.pk,
+                         [self.manager.pk, new_manager.pk], self.now, repeated)
+        self.assertEqual(repeated, Counter(existing=2))
+        self.assertEqual(run(self.now)[0]["existing"], 2)
+        self.assertEqual(self.timed(task).count(), 3)
+        new_manager.user_permissions.clear()
+        counts, errors = run(self.now)
+        self.assertFalse(errors)
+        self.assertEqual((counts["existing"], counts["created"], counts["promoted"]), (1, 0, 0))
+        self.assertEqual(self.timed(task).count(), 3)
+
+    def test_batch_lookup_scoped_by_event_kind_and_recipient(self):
+        task = self.create(due_at=self.now)
+        event = task.events.get(kind=TaskEvent.Kind.REGISTERED)
+        Notification.objects.create(recipient=self.actor, event=event, kind=Notification.Kind.DUE_SOON)
+        Notification.objects.create(recipient=self.other, event=event, kind=Notification.Kind.OVERDUE)
+        other_task = self.create(due_at=self.now)
+        other_event = other_task.events.get(kind=TaskEvent.Kind.REGISTERED)
+        Notification.objects.create(recipient=self.actor, event=other_event, kind=Notification.Kind.OVERDUE)
+        counts = Counter()
+        deliver_time(event.pk, Notification.Kind.OVERDUE, self.actor.pk, [], self.now, counts)
+        self.assertEqual(counts, Counter(created=1))
+        self.assertEqual(Notification.objects.filter(kind=Notification.Kind.OVERDUE).count(), 3)
+        with self.assertNumQueries(0):
+            deliver_time(event.pk, Notification.Kind.OVERDUE, None, [], self.now, Counter())
+
+    def test_batch_rollback_promotion_and_insertion(self):
+        task = self.create(due_at=self.now, priority=3)
+        run(self.now)
+        original = self.timed(task).get(recipient=self.manager)
+        Notification.objects.filter(pk=original.pk).update(read_at=self.now)
+        self.command(task, TaskEvent.Kind.ASSIGNED, assignee=self.manager, text="Передача")
+        first = manager("new-first")
+        last = manager("new-last")
+        get_or_create = Notification.objects.get_or_create
+
+        def fail_last(**kwargs):
+            if kwargs["recipient_id"] == last.pk:
+                raise RuntimeError("rollback after promotion and insert")
+            return get_or_create(**kwargs)
+
+        with patch.object(Notification.objects, "get_or_create", side_effect=fail_last):
+            with self.assertRaisesMessage(RuntimeError, "rollback after promotion and insert"):
+                run(self.now)
+        original.refresh_from_db()
+        self.assertTrue(original.management_only)
+        self.assertEqual(original.read_at, self.now)
+        self.assertFalse(self.timed(task).filter(recipient__in=[first, last]).exists())
+        counts, errors = run(self.now)
+        self.assertFalse(errors)
+        self.assertEqual((counts["created"], counts["existing"], counts["promoted"]), (2, 1, 1))
+        original.refresh_from_db()
+        self.assertFalse(original.management_only)
+        self.assertEqual(original.read_at, self.now)
 
     def test_wait_extension_and_lead_not_escalated(self):
         self.other.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task"))
@@ -213,3 +290,39 @@ class ConcurrentNotificationTimeTests(TransactionTestCase):
         task.refresh_from_db()
         self.assertEqual(task.version, 1)
         self.assertEqual(task.events.count(), 2)
+
+    def test_two_mixed_runs_promote_once_and_keep_read_at(self):
+        actor = worker("analyst")
+        boss = manager("boss")
+        direction = Direction.objects.create(code="fuel", name="ГСМ")
+        now = timezone.now()
+        task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS,
+                                            due_at=now, priority=3))
+        self.assertEqual(run(now)[0]["created"], 2)
+        original = Notification.objects.get(event__task=task, kind="overdue", recipient=boss)
+        Notification.objects.filter(pk=original.pk).update(read_at=now)
+        apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.ASSIGNED,
+                      version=task.version, command_key=uuid4(), assignee=boss, text="Передача")
+        new_boss = manager("new-boss")
+        barrier = Barrier(2)
+
+        def parallel():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                return run(now)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: parallel(), range(2)))
+        self.assertTrue(all(not errors for _, errors in results))
+        self.assertEqual(sum(counts["created"] for counts, _ in results), 1)
+        self.assertEqual(sum(counts["existing"] for counts, _ in results), 3)
+        self.assertEqual(sum(counts["promoted"] for counts, _ in results), 1)
+        original.refresh_from_db()
+        self.assertFalse(original.management_only)
+        self.assertEqual(original.read_at, now)
+        self.assertTrue(Notification.objects.get(event__task=task, kind="overdue",
+                                                 recipient=new_boss).management_only)
+        self.assertEqual(Notification.objects.filter(event__task=task, kind="overdue").count(), 3)

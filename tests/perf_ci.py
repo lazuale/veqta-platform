@@ -48,7 +48,7 @@ from documents.reclassification import (
     prepare_reclassification,
 )
 from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskStatus
-from tasks.notification_times import due_anchor, sync_time_notifications
+from tasks.notification_times import deliver_time, due_anchor, sync_time_notifications
 from tasks.notifications import available_notifications
 from tasks.queries import completed_filter, management_summary, registered_filter
 from tasks.services import register_task
@@ -58,6 +58,7 @@ MIB = 1024**2
 TABLES = ("tasks_task", "tasks_taskevent", "tasks_notification", "documents_document",
           "documents_documentevent", "documents_documentregistration")
 NOW = timezone.now()
+P1_ONLY = os.environ.get("VEQTA_PERF_P1") == "1"
 
 
 def emit(kind, **data):
@@ -273,23 +274,73 @@ def temporal(profile, label):
     return counts
 
 
-def repeat_batch_probe(profile):
-    # Read-only A/B: только уже доставленные факты. Не заменяет прикладную реализацию.
-    def existing_batch(anchor_id, kind, personal_id, managers, now, counts):
-        recipients = set(managers)
-        if personal_id is not None:
-            recipients.add(personal_id)
-        rows = dict(Notification.objects.filter(
-            event_id=anchor_id, kind=kind, recipient_id__in=recipients,
-        ).values_list("recipient_id", "management_only"))
-        assert set(rows) == recipients
-        assert personal_id is None or not rows[personal_id]
-        counts["existing"] += len(rows)
+# Exact pre-P1 deliver_time from 969e542dd48ec1a18f86e89d52f06ae465740ecb.
+# Only the name differs. Diagnostic baseline, never imported by the application.
+def deliver_time_before_p1(anchor_id, kind, personal_id, managers, now, counts):
+    recipients = set(managers)
+    if personal_id is not None:
+        recipients.add(personal_id)
+    for recipient_id in sorted(recipients):
+        management_only = recipient_id != personal_id
+        notice, created = Notification.objects.get_or_create(
+            recipient_id=recipient_id, event_id=anchor_id, kind=kind,
+            defaults={"management_only": management_only, "created_at": now},
+        )
+        counts["created" if created else "existing"] += 1
+        if not created and notice.management_only and not management_only:
+            Notification.objects.filter(pk=notice.pk).update(management_only=False)
+            counts["promoted"] += 1
 
-    original = temporal(profile, "ab_original")
-    with patch("tasks.notification_times.deliver_time", new=existing_batch):
-        alternate = temporal(profile, "ab_batch_read_only")
-    assert alternate == original and original["created"] == 0
+
+def p1_snapshot():
+    return list(Notification.objects.filter(
+        kind__in=("due_soon", "overdue", "wait_due"),
+    ).order_by("recipient_id", "event_id", "kind").values_list(
+        "recipient_id", "event_id", "kind", "management_only", "created_at", "read_at",
+    ))
+
+
+def p1_compare(label, *, readonly=False):
+    before = p1_snapshot()
+
+    def variant(name, original):
+        if readonly:
+            with patch("tasks.notification_times.deliver_time", new=original):
+                counts = temporal("stress", f"p1_{label}_{name}")
+            return counts, p1_snapshot()
+        # Same transaction depth for both variants; rollback outside measurement.
+        with transaction.atomic():
+            with patch("tasks.notification_times.deliver_time", new=original):
+                counts = temporal("stress", f"p1_{label}_{name}")
+            facts = p1_snapshot()
+            transaction.set_rollback(True)
+        assert p1_snapshot() == before
+        return counts, facts
+
+    baseline_result = variant("before", deliver_time_before_p1)
+    current_result = variant("after", deliver_time)
+    assert baseline_result == current_result
+    counts, facts = current_result
+    if readonly:
+        assert counts["created"] == 0 and counts["promoted"] == 0 and facts == before
+    elif label == "first":
+        assert counts["created"] > 0 and counts["existing"] == 0
+    else:
+        assert counts["created"] > 0 and counts["existing"] > 0
+    emit("P1_EQUAL", stage=label, counts=counts, facts=len(facts),
+         initial_facts=len(before), outer_transaction=not readonly)
+
+
+def p1_first_and_mixed():
+    # Only the guarded disposable migrator lab: remove temporal facts in a
+    # rolled-back fixture transaction to replay first delivery on identical tasks.
+    before = p1_snapshot()
+    with transaction.atomic():
+        Notification.objects.filter(kind__in=("due_soon", "overdue", "wait_due")).delete()
+        p1_compare("first")
+        transaction.set_rollback(True)
+    assert p1_snapshot() == before
+    p1_compare("mixed")
 
 
 def anchor_probe(profile, task, label):
@@ -432,39 +483,42 @@ def database_profiles():
              hot_events=hot.events.count(), hot_links=hot.document_links.count(),
              hot_doc_events=hot_doc.events.count(), managers_added=managers,
              timestamp=NOW.isoformat())
-        for route, url, query in (
-            ("tasks", reverse("tasks:index"), {}),
-            ("tasks_search", reverse("tasks:index"), {"q": "rare-marker"}),
-            ("tasks_direction", reverse("tasks:index"), {"direction": dirs[0].pk}),
-            ("task_deep", reverse("tasks:index"), {"page": max(1, n // 50)}),
-            ("home", reverse("home"), {}),
-            ("flow", reverse("home"), {"scope": "flow"}),
-            ("documents", reverse("documents:index"), {}),
-            ("documents_search", reverse("documents:index"), {"q": "rare-marker"}),
-            ("doc_deep", reverse("documents:index"), {"page": max(1, n // 50)}),
-            ("archive_root", reverse("documents:archive"), {}),
-            ("archive_leaf", reverse("documents:archive"), {"path": "PERF/01/2026/02"}),
-            ("picker", reverse("task_document_pick", args=[hot.pk]), {"q": "rare-marker"}),
-            ("task_card", reverse("tasks:detail", args=[hot.pk]), {"history": 5, "documents": 5}),
-            ("doc_card", reverse("documents:detail", args=[hot_doc.pk]), {"history": 5, "tasks": 5}),
-            ("summary", reverse("tasks:summary"), {}),
-            ("notifications", reverse("tasks:notifications"), {}),
-            ("notification_deep", reverse("tasks:notifications"), {"page": max(1, n // 50)}),
-        ):
-            http(name, client, route, url, query)
-        request = RequestFactory().get("/")
-        request.user = User.objects.get(pk=owner.pk)
-        request.user.has_perm("tasks.view_task")  # isolate shell cost after ordinary Django auth
-        result, meter, elapsed = measure(lambda request=request: notification_context(request))
-        emit("SHELL", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3), unread=result["unread_notifications"])
-        plans(name, "shell", meter)
-        with transaction.atomic():
-            _, meter, elapsed = measure(lambda: registration._check_duplicates("f" * 64, ()))
-            emit("DUPLICATE", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3))
-            plans(name, "duplicate", meter)
-        short = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.IN_PROGRESS, due_at__lt=NOW).exclude(pk=hot.pk).order_by("pk").first()
-        anchor_probe(name, hot, "anchor_long")
-        anchor_probe(name, short, "anchor_short")
+        if not P1_ONLY:
+            for route, url, query in (
+                ("tasks", reverse("tasks:index"), {}),
+                ("tasks_search", reverse("tasks:index"), {"q": "rare-marker"}),
+                ("tasks_direction", reverse("tasks:index"), {"direction": dirs[0].pk}),
+                ("task_deep", reverse("tasks:index"), {"page": max(1, n // 50)}),
+                ("home", reverse("home"), {}),
+                ("flow", reverse("home"), {"scope": "flow"}),
+                ("documents", reverse("documents:index"), {}),
+                ("documents_search", reverse("documents:index"), {"q": "rare-marker"}),
+                ("doc_deep", reverse("documents:index"), {"page": max(1, n // 50)}),
+                ("archive_root", reverse("documents:archive"), {}),
+                ("archive_leaf", reverse("documents:archive"), {"path": "PERF/01/2026/02"}),
+                ("picker", reverse("task_document_pick", args=[hot.pk]), {"q": "rare-marker"}),
+                ("task_card", reverse("tasks:detail", args=[hot.pk]), {"history": 5, "documents": 5}),
+                ("doc_card", reverse("documents:detail", args=[hot_doc.pk]), {"history": 5, "tasks": 5}),
+                ("summary", reverse("tasks:summary"), {}),
+                ("notifications", reverse("tasks:notifications"), {}),
+                ("notification_deep", reverse("tasks:notifications"), {"page": max(1, n // 50)}),
+            ):
+                http(name, client, route, url, query)
+            request = RequestFactory().get("/")
+            request.user = User.objects.get(pk=owner.pk)
+            request.user.has_perm("tasks.view_task")  # isolate shell cost after ordinary Django auth
+            result, meter, elapsed = measure(lambda request=request: notification_context(request))
+            emit("SHELL", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3), unread=result["unread_notifications"])
+            plans(name, "shell", meter)
+            with transaction.atomic():
+                _, meter, elapsed = measure(lambda: registration._check_duplicates("f" * 64, ()))
+                emit("DUPLICATE", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3))
+                plans(name, "duplicate", meter)
+            short = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.IN_PROGRESS, due_at__lt=NOW).exclude(pk=hot.pk).order_by("pk").first()
+            anchor_probe(name, hot, "anchor_long")
+            anchor_probe(name, short, "anchor_short")
+        if name == "stress":
+            p1_first_and_mixed()
         temporal(name, "first")
         repeat = temporal(name, "repeat")
         assert repeat["created"] == 0 and repeat["promoted"] == 0
@@ -475,9 +529,10 @@ def database_profiles():
             assert repeat["created"] == 0
             concurrent_probe()
         if name == "stress":
-            repeat_batch_probe(name)
-            movement_probe(owner)
-            index_probe(owner, employees[0], client)
+            p1_compare("repeat", readonly=True)
+            if not P1_ONLY:
+                movement_probe(owner)
+                index_probe(owner, employees[0], client)
     inventory()
 
 

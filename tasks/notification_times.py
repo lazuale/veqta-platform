@@ -64,12 +64,21 @@ def deliver_time(anchor_id, kind, personal_id, managers, now, counts):
     recipients = set(managers)
     if personal_id is not None:
         recipients.add(personal_id)
+    existing = {
+        notice.recipient_id: notice
+        for notice in Notification.objects.filter(
+            event_id=anchor_id, kind=kind, recipient_id__in=recipients,
+        ).only("pk", "recipient_id", "management_only").order_by()
+    }
     for recipient_id in sorted(recipients):
         management_only = recipient_id != personal_id
-        notice, created = Notification.objects.get_or_create(
-            recipient_id=recipient_id, event_id=anchor_id, kind=kind,
-            defaults={"management_only": management_only, "created_at": now},
-        )
+        notice = existing.get(recipient_id)
+        created = False
+        if notice is None:
+            notice, created = Notification.objects.get_or_create(
+                recipient_id=recipient_id, event_id=anchor_id, kind=kind,
+                defaults={"management_only": management_only, "created_at": now},
+            )
         counts["created" if created else "existing"] += 1
         if not created and notice.management_only and not management_only:
             Notification.objects.filter(pk=notice.pk).update(management_only=False)
