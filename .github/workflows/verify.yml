@@ -15,6 +15,10 @@ on:
         description: Run only P1 performance comparison with shared fixture
         type: boolean
         default: false
+      perf_p2:
+        description: Run isolated P2 event index and anchor comparison
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,6 +70,7 @@ jobs:
           sudo bash tests/linux_permissions.sh
       - name: PostgreSQL cold start, permissions, Django and restore
         env:
-          VEQTA_PERF_CI: '1'
-          VEQTA_PERF_P2: '1'
+          VEQTA_PERF_CI: ${{ (inputs.perf_ci || inputs.perf_p1 || inputs.perf_p2) && '1' || '0' }}
+          VEQTA_PERF_P1: ${{ inputs.perf_p1 && '1' || '0' }}
+          VEQTA_PERF_P2: ${{ inputs.perf_p2 && '1' || '0' }}
         run: bash tests/postgresql_release.sh

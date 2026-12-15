@@ -585,3 +585,282 @@ SQL нет; первый проход +20 SQL. Это ожидаемый ком�
 приёмку; P2–P6, PERF-DEV, G06 не начаты. Сервер не развёртывался,
 остаточные расходы 1787 event SQL и 1789 identity/permission SQL не
 оптимизируются в этом срезе. Реальное время и нагрузка требуют DEV.
+
+## 13. PERF-P2 — адресная оптимизация событий-оснований
+
+Владелец принял P1 на `8e5ff117b2fe7f2a05008e7c29e1141f2fb5df36`,
+CI №613 SUCCESS, 238 тестов за 43,721 с; разрешён только P2.
+Foundation Freeze сохраняется. P3–P6, DEV и G06 не начаты.
+
+### Метод и выбор
+
+Профили P1 (1005/30005/100005 задач) сохранены, добавлены 300/3000/10000
+комментариев к отдельной WAITING-задаче и по одному доказанному ASSIGNED
+для поиска постановщика. Глобальная история 2821/72602/246523 событий;
+длинная задача 303/3003/10003 события, старая 303; длинная WAITING
+302/3002/10002, старая WAITING 302. В stress 511 кандидатов, 766
+обязательств, 8430 адресных ключей, как P1. Истории синтетические,
+не прогноз рабочего объёма. Все сравнения внутри одного runner;
+EXPLAIN ANALYZE BUFFERS FORMAT JSON на фактических SQL и параметрах
+ORM, без отключения альтернативных планов. Медиана трёх прогретых
+вызовов; первый отдельно в PERF P2_READ. Strict cold cache не проверялся.
+У всех указанных планов shared read blocks=0. Индексы пробовались
+по одному, DDL откачен; сохранение исходной схемы проверялось.
+
+- [№614](https://github.com/lazuale/veqta-platform/actions/runs/49601337770)
+  SUCCESS, 238 тестов: простой (task_id,id) на stress улучшает планы,
+  на medium остаются глобальный PK (69780 отброшенных строк) и
+  Seq Scan (72602 строки) для проверки выхода. Не принят.
+- [№615](https://github.com/lazuale/veqta-platform/actions/runs/49602537918)
+  239 штатных тестов и измерения завершены; диагностическая приёмка
+  остановилась на pending deferred FK triggers перед пробным DDL.
+  Частичный индекс без явного фильтра не принят: stress wait_latest
+  173919 отфильтрованных строк глобального PK, medium тоже глобальный
+  проход. Исправление лаборатории SET CONSTRAINTS ALL IMMEDIATE после
+  создания независимых семантических fixtures, не ослабление FK.
+- №616: 239 тестов PASS, диагностический TypeError при выводе поля kind;
+  исправлено имя метрики event_kind.
+- [№617](https://github.com/lazuale/veqta-platform/actions/runs/49604408637/job/152756240862)
+  SUCCESS, 239 тестов за 34,764 с. 270 полных планов; явный фильтр
+  с тем же множеством kind устраняет глобальные проходы на medium/stress.
+  Проба добавления верхней границы pk__lte=latest.pk не дала
+  необходимости в ещё одном предикате. Выбран вариант filtered.
+- №618: синтаксическая ошибка добавленной shell-проверки; исправлена.
+  №619: 239 тестов, миграция и Runtime PASS, буквальная проверка
+  pg_get_indexdef обнаружила эквивалентное представление после restore.
+- [№620](https://github.com/lazuale/veqta-platform/actions/runs/49606096600/job/152762332356)
+  SUCCESS, 239 тестов за 51,317 с, ревизия
+  `257ea3d2c39bdf5549a7a9512af590ad7e4a3307`. Фактически мигрированный
+  и восстановленный индекс, точный исходный код P1 против текущих
+  функций, все семантические ключи, Runtime/restore/drift PASS.
+
+Выбран один partial B-tree `tasks_event_anchor_idx` на (task_id,id),
+WHERE kind IN (registered,edited,reopened,waiting,resumed,completed,
+cancelled,assigned). Общий TASK_EVENT_LOOKUP_KINDS для Meta.indexes
+и явного ограничения событий в due_anchor/wait_anchor. Не изменены
+предметные Q, сравнение срока/ожидания, REOPENED, порядок -pk, exits,
+блокировки, P1 deliver_time, ACL, UNIQUE и существующие индексы.
+Миграция 0013_taskevent_anchor_index — штатный AddIndex, без переписи
+применённых миграций. История и поиск issuer вне anchor не изменены.
+Обычный AddIndex блокирует конкурирующие записи на период построения;
+эксплуатационная миграция требует окна DEV, время CI не SLA.
+
+### Матрица кандидатов №617 (медиана вызова функции, мс)
+
+base — P1; composite — полный (task_id,id); relevant — partial без
+фильтра; filtered — partial + явный ORM-фильтр; bounded — тот же
+фильтр + верхняя граница exit. Последний отвергнут как ненужный.
+
+| Профиль / операция | base | composite | relevant | filtered | bounded |
+|---|---:|---:|---:|---:|---:|
+| small/due_long | 0,975 | 1,236 | 1,285 | 1,190 | 1,339 |
+| small/due_old | 1,205 | 1,220 | 1,275 | 1,375 | 1,330 |
+| small/wait_long | 2,109 | 2,155 | 2,246 | 1,868 | 2,176 |
+| small/wait_old | 2,114 | 2,146 | 2,228 | 2,160 | 2,270 |
+| medium/due_long | 4,622 | 4,722 | 1,238 | 0,933 | 0,923 |
+| medium/due_old | 4,846 | 0,861 | 1,101 | 0,944 | 0,944 |
+| medium/wait_long | 11,632 | 4,211 | 8,152 | 1,666 | 1,615 |
+| medium/wait_old | 5,743 | 1,537 | 5,973 | 1,680 | 1,664 |
+| stress/due_long | 11,757 | 2,279 | 0,846 | 1,183 | 1,480 |
+| stress/due_old | 15,656 | 0,916 | 0,815 | 0,920 | 1,250 |
+| stress/wait_long | 22,564 | 4,056 | 12,498 | 1,557 | 2,122 |
+| stress/wait_old | 1,523 | 1,589 | 2,149 | 1,529 | 2,100 |
+
+### Размер и построение
+
+Свежие пробные индексы №617; фактический установленный partial после
+постепенной загрузки в №620 больше свежего (не REINDEX, не отдельный
+постоянный индекс). Время построения одного пробного индекса включает
+выполнение CREATE INDEX, не эксплуатационную блокировку.
+
+| Профиль | Полный: bytes / build ms | Частичный: bytes / build ms | Фактический partial №620 bytes |
+|---|---:|---:|---:|
+| small | 106496 / 1,190 | 57344 / 0,980 | 73728 |
+| medium | 2318336 / 13,157 | 1146880 / 10,096 | 1777664 |
+| stress | 7798784 / 42,168 | 3801088 / 66,947 | 5840896 |
+
+Исходные семь индексов (не удалены):
+
+| Имя | Определение |
+|---|---|
+| tasks_event_command_unique | `btree (task_id, actor_id, command_key)` |
+| tasks_event_registration_unique | `btree (task_id) WHERE ((kind)::text = 'registered'::text)` |
+| tasks_taskevent_actor_id_20d7cf66 | `btree (actor_id)` |
+| tasks_taskevent_next_assignee_id_740d6265 | `btree (next_assignee_id)` |
+| tasks_taskevent_pkey | `btree (id)` |
+| tasks_taskevent_previous_assignee_id_19317587 | `btree (previous_assignee_id)` |
+| tasks_taskevent_task_id_bfe419b4 | `btree (task_id)` |
+
+### Фактическое сравнение P1 и P2 №620
+
+Старые due_anchor/wait_anchor сохранены в диагностике дословно (только
+имена отличаются). base удаляет только новый индекс в откатываемой
+транзакции и использует старые функции; composite — пробный полный
+индекс и старые функции; relevant — действующий мигрированный partial
+и импорт текущих функций. Все планы и исходные параметры в журнале
+№620, PERF PLAN. Совпадение точных результатов P2_EQUAL.
+
+| Профиль / операция | base, ms | composite, ms | P2, ms |
+|---|---:|---:|---:|
+| small/due_long | 2,087 | 2,078 | 2,326 |
+| small/due_old | 2,053 | 2,097 | 2,319 |
+| small/wait_long | 3,610 | 3,657 | 3,621 |
+| small/wait_old | 3,620 | 3,642 | 3,621 |
+| small/history_0 | 2,479 | 2,547 | 2,533 |
+| small/history_250 | 2,827 | 2,737 | 2,753 |
+| small/history_old_count | 0,596 | 0,577 | 0,582 |
+| small/history_old_0 | 2,901 | 2,486 | 2,504 |
+| small/issuer | 0,957 | 0,875 | 0,916 |
+| small/issuer_old | 0,955 | 1,136 | 0,972 |
+| medium/due_long | 9,138 | 9,035 | 2,114 |
+| medium/due_old | 8,906 | 1,685 | 1,845 |
+| medium/wait_long | 21,230 | 8,181 | 3,041 |
+| medium/wait_old | 10,606 | 3,016 | 3,071 |
+| medium/history_0 | 2,783 | 2,655 | 2,646 |
+| medium/history_250 | 2,848 | 3,207 | 2,863 |
+| medium/history_old_count | 0,548 | 0,591 | 0,542 |
+| medium/history_old_0 | 9,496 | 2,854 | 9,374 |
+| medium/issuer | 1,294 | 1,187 | 1,357 |
+| medium/issuer_old | 0,840 | 0,956 | 0,886 |
+| stress/due_long | 21,160 | 3,810 | 1,964 |
+| stress/due_old | 27,233 | 1,832 | 1,929 |
+| stress/wait_long | 41,674 | 7,962 | 3,097 |
+| stress/wait_old | 3,331 | 3,255 | 3,351 |
+| stress/history_0 | 2,741 | 2,748 | 2,635 |
+| stress/history_250 | 2,953 | 2,969 | 2,794 |
+| stress/history_old_count | 0,565 | 0,574 | 0,552 |
+| stress/history_old_0 | 2,874 | 2,627 | 2,882 |
+| stress/issuer | 1,707 | 1,716 | 2,430 |
+| stress/issuer_old | 0,891 | 0,869 | 0,802 |
+
+#### Все пять запросов anchor — фактические планы №620
+
+Ячейка: server ms; actual/estimated/removed строк узла TaskEvent;
+shared hit/read blocks корневого плана; тип доступа к TaskEvent.
+Для bitmap указывается heap и фактический bitmap index, если есть.
+Планы без отключения Seq Scan/PK. Полный SQL и параметры — журнал.
+
+| Профиль / маршрут / номер SQL (0-based) | P1 | Composite | P2 |
+|---|---|---|---|
+| small/due_long/0 | 0,325; 1/108/2798; 79/0; Index Scan PK | 0,301; 1/108/2798; 86/0; Index Scan PK | 0,375; 1/63/2798; 92/0; Index Scan PK |
+| small/due_long/1 | 0,048; 0/1/303; 10/0; Bitmap Heap Scan task_id | 0,049; 0/1/303; 15/0; Bitmap Heap Scan task_id | 0,022; 0/1/1; 3/0; Bitmap Heap Scan partial |
+| small/due_old/0 | 0,295; 1/108/2798; 79/0; Index Scan PK | 0,302; 1/108/2798; 86/0; Index Scan PK | 0,316; 1/63/2798; 92/0; Index Scan PK |
+| small/due_old/1 | 0,048; 0/1/303; 10/0; Bitmap Heap Scan task_id | 0,048; 0/1/303; 15/0; Bitmap Heap Scan task_id | 0,026; 0/1/1; 3/0; Bitmap Heap Scan partial |
+| small/wait_long/0 | 0,317; 1/22/2797; 79/0; Index Scan PK | 0,322; 1/22/2797; 86/0; Index Scan PK | 0,338; 1/13/2797; 92/0; Index Scan PK |
+| small/wait_long/1 | 0,068; 1/1/301; 9/0; Bitmap Heap Scan task_id | 0,074; 1/1/301; 10/0; Bitmap Heap Scan composite | 0,032; 1/1/0; 3/0; Bitmap Heap Scan partial |
+| small/wait_long/2 | 0,200; 0/22/2821; 47/0; Seq Scan | 0,205; 0/22/2821; 97/0; Seq Scan | 0,290; 0/13/2821; 132/0; Seq Scan |
+| small/wait_old/0 | 0,317; 1/22/2797; 79/0; Index Scan PK | 0,321; 1/22/2797; 86/0; Index Scan PK | 0,350; 1/13/2797; 92/0; Index Scan PK |
+| small/wait_old/1 | 0,070; 1/1/301; 9/0; Bitmap Heap Scan task_id | 0,074; 1/1/301; 10/0; Bitmap Heap Scan composite | 0,027; 1/1/0; 3/0; Bitmap Heap Scan partial |
+| small/wait_old/2 | 0,174; 0/22/2821; 47/0; Seq Scan | 0,183; 0/22/2821; 97/0; Seq Scan | 0,191; 0/13/2821; 132/0; Seq Scan |
+| medium/due_long/0 | 6,873; 1/1213/69780; 2030/0; Index Scan PK | 6,911; 1/1213/69780; 2037/0; Index Scan PK | 0,017; 1/616/1; 4/0; Index Scan partial |
+| medium/due_long/1 | 0,275; 0/1/3003; 47/0; Bitmap Heap Scan task_id | 0,272; 0/1/3003; 47/0; Bitmap Heap Scan task_id | 0,496; 0/1/3003; 47/0; Bitmap Heap Scan task_id |
+| medium/due_old/0 | 7,027; 1/119/72579; 2126/0; Index Scan PK | 0,060; 1/119/302; 12/0; Index Scan composite | 0,017; 1/60/1; 4/0; Index Scan partial |
+| medium/due_old/1 | 0,053; 0/1/303; 26/0; Bitmap Heap Scan task_id | 0,042; 0/1/303; 17/0; Index Scan task_id | 0,023; 0/1/1; 3/0; Bitmap Heap Scan partial |
+| medium/wait_long/0 | 7,057; 1/260/69779; 2030/0; Index Scan PK | 0,659; 1/260/3001; 57/0; Index Scan composite | 0,018; 1/132/0; 3/0; Index Scan partial |
+| medium/wait_long/1 | 6,865; 1/6/69779; 2030/0; Index Scan PK | 0,460; 1/6/3001; 57/0; Index Scan composite | 0,023; 1/3/0; 3/0; Index Scan partial |
+| medium/wait_long/2 | 4,078; 0/244/72602; 1267/0; Seq Scan | 4,156; 0/244/72602; 1317/0; Seq Scan | 0,014; 0/124/0; 2/0; Index Scan partial |
+| medium/wait_old/0 | 7,140; 1/27/72578; 2126/0; Index Scan PK | 0,084; 1/27/301; 11/0; Index Scan composite | 0,018; 1/14/0; 3/0; Index Scan partial |
+| medium/wait_old/1 | 0,072; 1/1/301; 16/0; Bitmap Heap Scan task_id | 0,070; 1/1/301; 16/0; Bitmap Heap Scan task_id | 0,031; 1/1/0; 3/0; Bitmap Heap Scan partial |
+| medium/wait_old/2 | 0,055; 0/27/302; 17/0; Index Scan task_id | 0,109; 0/27/302; 17/0; Index Scan task_id | 0,013; 0/14/0; 2/0; Index Scan partial |
+| stress/due_long/0 | 18,033; 1/4030/173920; 4993/0; Index Scan PK | 1,356; 1/4030/10002; 178/0; Index Scan composite | 0,023; 1/1968/1; 5/0; Index Scan partial |
+| stress/due_long/1 | 0,927; 0/1/10003; 147/0; Bitmap Heap Scan task_id | 1,621; 0/1/10003; 147/0; Bitmap Heap Scan task_id | 0,026; 0/1/1; 4/0; Bitmap Heap Scan partial |
+| stress/due_old/0 | 25,690; 1/162/246500; 7100/0; Index Scan PK | 0,061; 1/162/302; 12/0; Index Scan composite | 0,018; 1/79/1; 5/0; Index Scan partial |
+| stress/due_old/1 | 0,096; 0/1/303; 11/0; Index Scan task_id | 0,041; 0/1/303; 11/0; Index Scan task_id | 0,014; 0/1/1; 4/0; Index Scan partial |
+| stress/wait_long/0 | 18,947; 1/841/173919; 4993/0; Index Scan PK | 2,056; 1/841/10001; 177/0; Index Scan composite | 0,018; 1/411/0; 4/0; Index Scan partial |
+| stress/wait_long/1 | 18,055; 1/21/173919; 4993/0; Index Scan PK | 1,429; 1/21/10001; 177/0; Index Scan composite | 0,022; 1/10/0; 4/0; Index Scan partial |
+| stress/wait_long/2 | 1,399; 0/576/10002; 146/0; Index Scan task_id | 2,614; 0/576/10002; 146/0; Index Scan task_id | 0,015; 0/281/0; 3/0; Index Scan partial |
+| stress/wait_old/0 | 0,084; 1/22/301; 10/0; Index Scan task_id | 0,114; 1/22/301; 11/0; Index Scan composite | 0,022; 1/11/0; 4/0; Index Scan partial |
+| stress/wait_old/1 | 0,064; 1/1/301; 10/0; Index Scan task_id | 0,064; 1/1/301; 10/0; Index Scan task_id | 0,023; 1/1/0; 4/0; Index Scan partial |
+| stress/wait_old/2 | 0,053; 0/22/302; 10/0; Index Scan task_id | 0,054; 0/22/302; 10/0; Index Scan task_id | 0,013; 0/11/0; 3/0; Index Scan partial |
+
+На малом наборе планировщик может выбрать дешёвый глобальный PK
+(менее миллисекунды); не принуждать к индексу. На medium/stress
+дорогие глобальные проходы устранены. В medium один REOPENED lookup
+может предпочесть обычный task_id/bitmap (3003 собственных события);
+не глобальный проход. В stress P2 source на старой задаче:
+246500 отфильтрованных глобальных строк → 1, 25,690 → 0,018 мс,
+7100 → 5 hits. Wait latest: 173919 → 0, 18,947 → 0,018 мс,
+4993 → 4 hits. История (первая/глубокая страница и старая задача)
+и issuer проверены без изменения результата; partial не предназначен
+для полного журнала, ускорение этих выборок не является критерием.
+
+### Стоимость вставки
+
+400 одиночных ORM INSERT каждого вида в существующие задачи, 3 пробы
+на схему, медиана wall и SQL execute; откат, без commit/fsync,
+без предметной доставки. COMMENT исключён из partial, EDITED включён.
+Порядок A/B не рандомизирован, различия малых величин не считать
+достоверной оценкой промышленной стоимости записи.
+
+| Профиль / kind | P1 wall/sql ms | Composite wall/sql ms | P2 wall/sql ms |
+|---|---|---|---|
+| small/comment | 195,566/112,923 | 218,799/131,519 | 201,411/119,498 |
+| small/edited | 191,586/111,672 | 218,823/131,124 | 200,097/117,675 |
+| medium/comment | 209,160/123,307 | 218,828/131,670 | 213,305/126,756 |
+| medium/edited | 191,521/112,058 | 192,478/112,872 | 193,882/114,102 |
+| stress/comment | 194,551/113,699 | 213,411/125,871 | 203,717/119,757 |
+| stress/edited | 215,531/128,414 | 222,336/133,558 | 223,751/134,242 |
+
+### Полная временная команда — №620
+
+На одном наборе до/после, одинаковая внешняя откатываемая транзакция,
+1022 дополнительных savepoint SQL на 511 Task относительно штатного
+прохода. First сбрасывает временные факты только в миграторской
+одноразовой лаборатории, mixed начинается с 1164 актуальных ключей,
+repeat проверяет результат mixed; после каждой пробы исходные факты
+восстановлены. Сравнены все счётчики и состояние всех записей
+по семантическому ключу, management_only, created_at/read_at.
+
+| Проход | Created/existing | SQL P1/P2 | Wall ms P1/P2 | SQL execute ms P1/P2 |
+|---|---|---|---|---|
+| first | 8430/0 | 39599/39599 | 16930,653/17097,283 | 7137,311/7230,466 |
+| mixed | 7266/1164 | 34943/34943 | 15245,545/15390,592 | 6288,414/6386,226 |
+| repeat | 0/8430 | 5879/5879 | 6145,370/6100,617 | 2095,438/2048,507 |
+
+Обычный repeat после миграции: 4857 SQL / 6077,007 ms (1787 event,
+1789 identity/permission, 515 Task, 766 Notification), 8430 existing,
+0 created/promoted. Преимущество P1 сохранено. Полный A/B repeat
+6145,370 → 6100,617 ms (−0,73%), SQL execute −2,24%; first/mixed
+в этом прогоне немного медленнее. Существенного выигрыша полного
+прохода на данной смеси не доказано. P2 принимается как устранение
+доказанного плохого масштабирования дорогих запросов, а не как
+ускорение всей команды: большинство кандидатов имеют короткую
+историю, накладные расходы других SQL не менялись. Не оптимизировать
+полномочия или сокращать количество SQL в этом срезе.
+
+### Семантика, физическая приёмка
+
+Новый `test_anchor_ids_and_semantic_keys` добавляет 12 независимых
+сценариев с точными ID реальных команд. P2_CONTRACT на одной истории:
+
+| Сценарий | ID anchor P1 = P2 |
+|---|---:|
+| initial_due | 268125 |
+| due_a_b_a | 268130 |
+| due_reset | 268134 |
+| reopened | 268138 |
+| missing_due | NULL |
+| inconsistent_due | NULL |
+| initial_wait | 268143 |
+| wait_changed | 268145 |
+| wait_reason_only | 268146 |
+| wait_reentry | 268150 |
+| missing_wait | NULL |
+| inconsistent_wait | NULL |
+
+8 ключей с recipient=6 и kind=overdue/wait_due совпали; 4
+inconsistent, 0 ложных уведомлений, 523 кандидата (511+12), 8430
+existing, 8 created, 0 promoted/skipped. Совпали тексты диагностик.
+Проверены P1 concurrent first/mixed, promotion/read_at, G05-N и
+полная регрессия. Восстановление PostgreSQL сохраняет индекс и факты.
+PostgreSQL 19 после dump/restore преобразует cast массива varchar[]
+в casts отдельных varchar-литералов к text. Проверка допускает
+только два фактически наблюдавшихся эквивалентных определения
+(исходное и восстановленное), с точными именем, таблицей, B-tree,
+порядком полей и всеми восемью видами. Runtime DROP INDEX SQLSTATE 42501,
+отсутствие и неправильное определение — обнаружены. Защита остальных
+таблиц не изменена.
+
+Диагностика воспроизводима через workflow_dispatch perf_p2=true.
+Обычный push без тяжёлого профиля. Прикладная реализация P2 предъявлена
+владельцу; P3–P6 HOLD. Не разворачивать и не активировать timer.

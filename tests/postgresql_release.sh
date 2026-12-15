@@ -447,7 +447,8 @@ echo 'P2: отсутствие индекса обнаружено: PASS'
 psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE svc_platform_dev_migrator;
-CREATE INDEX tasks_event_anchor_idx ON public.tasks_taskevent (id, task_id);
+CREATE INDEX tasks_event_anchor_idx ON public.tasks_taskevent (task_id, id)
+    WHERE kind IN ('registered', 'edited', 'reopened', 'waiting', 'resumed', 'completed', 'cancelled');
 ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
 ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_semantic_uq;
 SELECT format('ALTER TABLE public.tasks_notification DROP CONSTRAINT %I', conname)
