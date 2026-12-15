@@ -156,11 +156,6 @@ class TaskTests(TestCase):
             "command_key": uuid4(), "kind": TaskEvent.Kind.PRIMARY_COMPLETED,
             "text": "ПЛ исправлены, требуется исправить табель", "continuation_department": department,
         }
-        with self.assertRaises(TaskConflict):
-            apply_command(
-                task_id=task.pk, actor=self.actor, version=1, command_key=uuid4(),
-                kind=TaskEvent.Kind.COMPLETED, text="Готово",
-            )
         with self.assertRaises(PermissionDenied):
             apply_command(**(command | {"actor": self.other}))
         self.client.force_login(self.actor)
@@ -179,11 +174,6 @@ class TaskTests(TestCase):
         self.assertEqual(first.details["continuation_department_id"], department.pk)
         self.assertEqual(first.details["direction_id"], self.direction.pk)
         self.assertEqual(first.details["additional_direction_id"], additional.pk)
-        with self.assertRaises(TaskConflict):
-            apply_command(
-                task_id=task.pk, actor=self.actor, version=2, command_key=uuid4(),
-                kind=TaskEvent.Kind.COMPLETED, text="Готово",
-            )
         apply_command(
             task_id=task.pk, actor=self.other, version=2, command_key=uuid4(),
             kind=TaskEvent.Kind.CLAIMED, text="Принимаю исправление табеля",
@@ -195,24 +185,22 @@ class TaskTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.assignee_id, self.other.pk)
         self.assertEqual(task.status, TaskStatus.COMPLETED)
-        self.assertEqual(task.events.get(kind="completed").details["primary_event_id"], first.pk)
+        self.assertEqual(task.events.get(kind="completed").text, "ПЛ и табель исправлены")
+        self.assertEqual(task.events.get(kind="primary_completed").pk, first.pk)
         self.assertEqual(task.events.filter(kind="primary_completed").count(), 1)
         self.assertEqual(Task.objects.count(), 1)
 
-    def test_mixed_retrospective_and_direction_edit_invalidate_primary_fact(self):
+    def test_mixed_work_uses_common_completion_without_extra_requirements(self):
         additional = Direction.objects.create(code="timesheet", name="Табель")
         department = Department.objects.create(code="timesheet", name="Отдел табеля")
         fields = registration(
             self.actor, self.direction, status=TaskStatus.COMPLETED,
             additional_direction=additional, result="Обе части выполнены",
         )
-        with self.assertRaises(TaskConflict):
-            register_task(**fields)
-        historical = register_task(**(fields | {"primary_result": "ПЛ исправлены"}))
-        self.assertEqual(register_task(**(fields | {"primary_result": "ПЛ исправлены"})).pk, historical.pk)
+        historical = register_task(**fields)
+        self.assertEqual(register_task(**fields).pk, historical.pk)
         self.assertEqual(list(historical.events.order_by("pk").values_list("kind", flat=True)),
-                         ["registered", "primary_completed", "completed"])
-        self.assertTrue(historical.events.get(kind="primary_completed").details["retrospective"])
+                         ["registered", "completed"])
         task = register_task(**registration(
             self.actor, self.direction, status=TaskStatus.IN_PROGRESS, additional_direction=additional,
         ))
@@ -225,12 +213,26 @@ class TaskTests(TestCase):
                 task_id=task.pk, actor=self.actor, version=version, command_key=uuid4(),
                 kind=TaskEvent.Kind.EDITED, changes={"additional_direction": value},
             )
-        with self.assertRaises(TaskConflict):
-            apply_command(
-                task_id=task.pk, actor=self.actor, version=4, command_key=uuid4(),
-                kind=TaskEvent.Kind.COMPLETED, text="Готово",
-            )
+        self.assertNotEqual(self.actor.department_id, department.pk)
+        apply_command(
+            task_id=task.pk, actor=self.actor, version=4, command_key=uuid4(),
+            kind=TaskEvent.Kind.COMPLETED, text="Обе части выполнены",
+        )
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.COMPLETED)
+        self.assertEqual(task.assignee_id, self.actor.pk)
+        self.assertEqual(task.events.get(kind="primary_completed").text, "ПЛ исправлены")
         self.assertEqual(task.events.filter(kind="primary_completed").count(), 1)
+        ordinary = register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.IN_PROGRESS, additional_direction=additional,
+        ))
+        apply_command(
+            task_id=ordinary.pk, actor=self.actor, version=1, command_key=uuid4(),
+            kind=TaskEvent.Kind.COMPLETED, text="Обе части выполнены",
+        )
+        ordinary.refresh_from_db()
+        self.assertEqual(ordinary.status, TaskStatus.COMPLETED)
+        self.assertFalse(ordinary.events.filter(kind="primary_completed").exists())
 
     def test_active_classification_and_authorization(self):
         self.organization.is_active = False

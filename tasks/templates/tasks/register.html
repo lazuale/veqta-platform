@@ -48,7 +48,6 @@
                 </details>
                 <details class="border-top pt-3" {% if show_result %}open{% endif %}>
                     <summary class="fw-semibold">Работа уже выполнена</summary>
-                    <div class="mt-3">{% include "tasks/field.html" with field=form.primary_result %}</div>
                     <div class="mt-3">{% include "tasks/field.html" with field=form.result %}</div>
                     <button class="btn btn-outline-primary mt-3" type="submit" name="status" value="completed">Зарегистрировать выполненную</button>
                 </details>

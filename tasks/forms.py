@@ -72,12 +72,6 @@ class TaskRegistrationForm(TaskFieldsForm):
         widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
     )
 
-    primary_result = forms.CharField(
-        label="Результат по основному направлению (для смешанной выполненной работы)",
-        required=False,
-        widget=forms.Textarea(attrs={"class": "form-control", "rows": 2}),
-    )
-
     wait_reason = forms.CharField(
         label="Причина ожидания", required=False,
         widget=forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"}),
@@ -91,9 +85,6 @@ class TaskRegistrationForm(TaskFieldsForm):
             self.add_error("result", "Укажите фактический результат работы.")
         elif data.get("status") != TaskStatus.COMPLETED and data.get("result"):
             self.add_error("result", "Для сохранения результата выберите регистрацию выполненной работы.")
-        needs_primary = data.get("status") == TaskStatus.COMPLETED and data.get("additional_direction") is not None
-        if bool(data.get("primary_result")) != needs_primary:
-            self.add_error("primary_result", "Укажите результат первой части только для смешанной выполненной работы.")
         if data.get("status") == TaskStatus.WAITING:
             if not data.get("wait_reason"):
                 self.add_error("wait_reason", "Укажите причину ожидания.")

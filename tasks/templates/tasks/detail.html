@@ -98,18 +98,15 @@
                     </div>
                 </section>
             {% endif %}
-            {% if task.additional_direction_id %}
+            {% if primary_completion %}
                 <section class="card">
                     <div class="card-body">
-                        <h2 class="h6">Результат по основному направлению</h2>
-                        {% if primary_completion %}
-                            <p class="mb-1">{{ primary_completion.text|linebreaksbr }}</p>
-                            {% if primary_completion.details.continuation_department_name %}
-                                <p class="small text-body-secondary mb-0">Отдел продолжения: {{ primary_completion.details.continuation_department_name }}</p>
-                            {% endif %}
-                        {% else %}
-                            <p class="text-body-secondary mb-0">Первая часть ещё не подтверждена.</p>
+                        <h2 class="h6">Последняя запись по основному направлению</h2>
+                        <p class="mb-1">{{ primary_completion.text|linebreaksbr }}</p>
+                        {% if primary_completion.details.continuation_department_name %}
+                            <p class="small text-body-secondary mb-1">Отдел продолжения: {{ primary_completion.details.continuation_department_name }}</p>
                         {% endif %}
+                        <p class="small text-body-secondary mb-0">{{ primary_completion.created_at|date:"d.m.Y H:i" }}</p>
                     </div>
                 </section>
             {% endif %}

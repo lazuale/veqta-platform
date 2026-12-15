@@ -26,7 +26,6 @@ from .services import (
     can_reopen,
     can_take,
     eligible_assignees,
-    primary_completion,
     register_task,
 )
 
@@ -80,7 +79,7 @@ def register(request):
         {
             "form": form,
             "back_url": reverse("tasks:index") + registry_query(request),
-            "show_result": form["status"].value() == TaskStatus.COMPLETED or bool(form["result"].errors or form["primary_result"].errors),
+            "show_result": form["status"].value() == TaskStatus.COMPLETED or bool(form["result"].errors),
             "show_wait": form["status"].value() == TaskStatus.WAITING or bool(form["wait_reason"].errors or form["wait_until"].errors),
             "show_context": any(
                 form[name].value() or form[name].errors
@@ -148,7 +147,11 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     resume = action(TaskEvent.Kind.RESUMED, task.status == TaskStatus.WAITING and can_complete(request.user, task))
     comment = action(TaskEvent.Kind.COMMENT, True)
     manage = can_complete(request.user, task)
-    first = primary_completion(task)
+    first = task.events.filter(
+        kind=TaskEvent.Kind.PRIMARY_COMPLETED,
+        details__direction_id=task.direction_id,
+        details__additional_direction_id=task.additional_direction_id,
+    ).first() if task.additional_direction_id else None
     lifecycle = [
         (action(TaskEvent.Kind.PRIMARY_COMPLETED, manage and task.additional_direction_id is not None
                 and task.status in {TaskStatus.IN_PROGRESS, TaskStatus.WAITING}),
