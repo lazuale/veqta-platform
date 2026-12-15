@@ -27,6 +27,7 @@
                 {% if field.errors %}<div class="small text-danger mt-1">{{ field.errors }}</div>{% endif %}
             </div>
         {% endfor %}
+        {% if form.non_field_errors %}<div class="col-12 text-danger small">{{ form.non_field_errors }}</div>{% endif %}
         <div class="col-12">
             <button type="submit" class="btn btn-outline-primary">Применить</button>
             <a class="btn btn-link" href="{% url registry_url %}">Сбросить</a>

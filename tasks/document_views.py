@@ -101,9 +101,9 @@ def pick(request, pk):
     # При явном поиске контекст можно изменить или сбросить; не навязываем
     # одну организацию и не скрываем межорганизационные оригиналы.
     picker_query = request.GET if request.GET else QueryDict(urlencode(initial))
-    filters = DocumentFilterForm(picker_query)
+    filters = DocumentFilterForm(picker_query, can_view_tasks=True)
     page = Paginator(
-        registry_documents(filters), 25,
+        available_originals(registry_documents(filters)), 25,
     ).get_page(picker_query.get("page"))
     form = LinkForm(
         request.POST if request.method == "POST" else None,

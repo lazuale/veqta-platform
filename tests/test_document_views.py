@@ -9,7 +9,9 @@ from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from directories.models import Direction, Organization
@@ -198,6 +200,30 @@ class DocumentViewsTests(TestCase):
         ):
             with self.subTest(query=query):
                 self.assertFalse(list(self.client.get(self.index_url, query).context["page"]))
+
+    def test_metadata_search_historical_classifiers_and_no_row_query_growth(self):
+        second = Organization.objects.create(name="Организация дополнительная")
+        self.document.organizations.add(second)
+        Direction.objects.filter(pk=self.direction.pk).update(is_active=False)
+        DocumentType.objects.filter(pk=self.kind.pk).update(is_active=False)
+        Organization.objects.filter(pk=self.org.pk).update(is_active=False)
+        self.client.force_login(self.reader)
+        for query in ({"q": "Организация"}, {"q": "Путевые листы"}, {"q": "Отчёт.txt"},
+                      {"direction": self.direction.pk, "document_type": self.kind.pk, "organization": self.org.pk}):
+            response = self.client.get(self.index_url, query)
+            self.assertEqual(list(response.context["page"]), [self.document])
+        with CaptureQueriesContext(connection) as one:
+            self.client.get(self.index_url)
+        for index in range(26):
+            document = self.original_at(f"ГСМ/Общие/2026/{index}.txt")
+            document.organizations.add(self.org, second)
+        with CaptureQueriesContext(connection) as many:
+            first = self.client.get(self.index_url)
+        self.assertEqual(len(one), len(many))
+        second_page = self.client.get(self.index_url, {"page": 2})
+        expected = list(Document.objects.values_list("pk", flat=True))
+        self.assertEqual([item.pk for item in first.context["page"]] +
+                         [item.pk for item in second_page.context["page"]], expected)
 
     def test_download_original_and_fail_closed(self):
         self.client.force_login(self.reader)

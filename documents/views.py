@@ -58,7 +58,7 @@ from .validators import validate_archive_component
 @permission_required("documents.view_document", raise_exception=True)
 @require_safe
 def index(request, *, deleted=False):
-    form = DocumentFilterForm(request.GET)
+    form = DocumentFilterForm(request.GET, can_view_tasks=request.user.has_perm("tasks.view_task"))
     documents = registry_documents(form, deleted=deleted)
     page = Paginator(documents, 25).get_page(request.GET.get("page"))
     return render(request, "documents/index.html", {

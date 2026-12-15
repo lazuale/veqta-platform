@@ -7,7 +7,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from portal.views import home as applications
-from tasks.queries import registry_tasks, task_rows, work_order, workspace_counts
+from tasks.queries import registry_tasks, task_rows, workspace_counts
 
 
 @never_cache
@@ -36,9 +36,10 @@ def home(request):
     return render(request, "tasks/workspace.html", {
         "portal_is_home": True,
         "scope": scope,
+        "registry_query": f"?scope={scope}",
         "metrics": metrics,
-        "rows": task_rows(work_order(registry(scope=scope), now)[:7], now),
-        "waiting": task_rows(registry(scope="mine", state="waiting").order_by("wait_until", "pk")[:4], now),
+        "rows": task_rows(registry(scope=scope)[:7], now),
+        "waiting": task_rows(registry(scope="mine", state="waiting")[:4], now),
         "available": registry(scope="unassigned")[:3],
         "today": timezone.localdate(now),
     })

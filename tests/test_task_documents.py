@@ -10,6 +10,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, close_old_connections, connections, transaction
 from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from directories.models import Direction, Organization
 from documents.models import Document, DocumentEvent, DocumentMovement, DocumentType
@@ -77,6 +78,52 @@ class TaskDocumentTests(TestCase):
             TaskDocument.objects.create(task=self.task, document=self.document, role=DocumentRole.BASIS)
         error = violation.exception.__cause__
         self.assertEqual((error.sqlstate, error.diag.constraint_name), ("23505", "tasks_document_role_uq"))
+
+    def test_document_registry_link_filter_history_permissions_and_picker_availability(self):
+        change_task_document(**self.command())
+        self.task.refresh_from_db()
+        change_task_document(**self.command(role=DocumentRole.MATERIAL))
+        replacement = Document.objects.create(
+            title="Новый оригинал", document_type=self.document.document_type, direction=self.direction,
+            organization_scope="common", document_date=date(2026, 12, 14), registered_by=self.owner,
+            original_filename="new.txt", relative_path="ГСМ/Общие/2026/new.txt", sha256="b" * 64, size_bytes=8,
+        )
+        Document.objects.filter(pk=self.document.pk).update(replaced_by=replacement)
+        self.client.force_login(self.other)
+        url = reverse("documents:index")
+        query = {"task_id": self.task.pk}
+        self.assertEqual(list(self.client.get(url, query).context["page"]), [self.document])
+        self.assertFalse(list(self.client.get(url, {"task_id": self.second.pk}).context["page"]))
+        picker = reverse("task_document_pick", args=[self.second.pk])
+        self.assertEqual(list(self.client.get(picker, query).context["page"]), [self.document])
+        DocumentMovement.objects.create(
+            id=uuid4(), document=self.document, actor=self.owner,
+            source_path=self.document.relative_path, target_path="ГСМ/Общие/2026/pending.txt", payload={},
+        )
+        self.assertEqual(list(self.client.get(url, query).context["page"]), [self.document])
+        self.assertFalse(list(self.client.get(picker, query).context["page"]))
+        Document.objects.filter(pk=self.document.pk).update(is_deleted=True)
+        self.assertFalse(list(self.client.get(url, query).context["page"]))
+        trash = reverse("documents:trash")
+        self.assertEqual(list(self.client.get(trash, query).context["page"]), [self.document])
+        # Исторические связи удалённой задачи сохраняются и доступны по праву Tasks.
+        Task.objects.filter(pk=self.task.pk).update(deleted_at=timezone.now())
+        self.assertEqual(list(self.client.get(trash, query).context["page"]), [self.document])
+        for bad in ("0", "abc", "999999999999999999999999999"):
+            self.assertFalse(list(self.client.get(trash, {"task_id": bad}).context["page"]))
+        self.client.force_login(self.denied)
+        self.assertEqual(self.client.get(url, query).status_code, 403)
+        reader = get_user_model().objects.create_user(username="documents-only")
+        reader.user_permissions.add(Permission.objects.get(
+            content_type__app_label="documents", codename="view_document",
+        ))
+        self.client.force_login(reader)
+        response = self.client.get(trash, query)
+        self.assertNotIn("task_id", response.context["form"].fields)
+        self.assertFalse(list(response.context["page"]))
+        self.assertContains(response, "Фильтр по задачам недоступен")
+        self.assertEqual(list(self.client.get(trash).context["page"]), [self.document])
+        self.assertEqual(self.client.get(picker, query).status_code, 403)
 
     def test_detach_keeps_original_and_append_only_history(self):
         change_task_document(**self.command())

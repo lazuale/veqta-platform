@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
 from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
@@ -7,8 +7,9 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
-from django.db import IntegrityError, close_old_connections, connections, transaction
+from django.db import IntegrityError, close_old_connections, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -107,6 +108,104 @@ class TaskTests(TestCase):
         denied = User.objects.create_user(username="without-tasks")
         self.client.force_login(denied)
         self.assertNotContains(self.client.get(reverse("home")), own.title)
+
+    def test_registry_filters_historical_classifiers_and_period(self):
+        additional = Direction.objects.create(code="timesheet", name="Табель")
+        second_org = Organization.objects.create(name="Другая", external_id="org-b")
+        task = register_task(**registration(
+            self.actor, self.direction, title="Основная", description="Уникальное основание",
+            status=TaskStatus.IN_PROGRESS, additional_direction=additional,
+            organizations=[self.organization, second_org], priority=TaskPriority.HIGH,
+            period_start=date(2026, 11, 1), period_end=date(2026, 11, 30),
+        ))
+        register_task(**registration(self.other, self.direction, title="Другая"))
+        Direction.objects.filter(pk__in=[self.direction.pk, additional.pk]).update(is_active=False)
+        Organization.objects.filter(pk=self.organization.pk).update(is_active=False)
+        User.objects.filter(pk=self.actor.pk).update(is_active=False)
+        self.client.force_login(self.other)
+        url = reverse("tasks:index")
+        for direction in (self.direction, additional):
+            response = self.client.get(url, {
+                "q": "уникальное основание", "direction": direction.pk,
+                "organization": self.organization.pk, "assignee": self.actor.pk,
+                "priority": 2, "state": "in_progress", "date_from": "2026-11-30", "date_to": "2026-12-01",
+            })
+            self.assertEqual(list(response.context["page"]), [task])
+            self.assertEqual(response.context["page"].paginator.count, 1)
+        for filters in (
+            {"date_from": "2026-12-01"}, {"date_to": "2026-10-31"}, {"priority": "3"},
+            {"assignee": self.other.pk}, {"date_from": "invalid"},
+            {"date_from": "2026-12-01", "date_to": "2026-11-01"},
+            {"overdue": "bad"}, {"scope": "bad"}, {"direction": "bad"},
+        ):
+            with self.subTest(filters=filters):
+                self.assertFalse(list(self.client.get(url, filters).context["page"]))
+
+    def test_work_order_and_computed_flags_at_exact_boundary(self):
+        now = timezone.now()
+        def create(title, **fields):
+            return register_task(**registration(self.actor, self.direction, title=title, **fields))
+        assigned = create("Назначена", due_at=now + timedelta(days=1))
+        Task.objects.filter(pk=assigned.pk).update(assignee=self.actor)
+        free = create("Свободна")
+        overdue = create("Срок", status=TaskStatus.IN_PROGRESS, due_at=now)
+        waiting = create("Контроль", status=TaskStatus.WAITING, wait_reason="Ответ",
+                         wait_until=now + timedelta(hours=1), priority=TaskPriority.HIGH)
+        Task.objects.filter(pk=waiting.pk).update(wait_until=now)
+        future = create("Будущее", status=TaskStatus.IN_PROGRESS, due_at=now + timedelta(seconds=1),
+                        priority=TaskPriority.CRITICAL)
+        completed = create("Завершена", status=TaskStatus.COMPLETED, result="Готово",
+                           due_at=now - timedelta(days=1), priority=TaskPriority.CRITICAL)
+        cancelled = create("Отменена", due_at=now - timedelta(days=1), priority=TaskPriority.CRITICAL)
+        Task.objects.filter(pk=cancelled.pk).update(status=TaskStatus.CANCELLED)
+        deleted = create("Удалена", due_at=now - timedelta(days=1))
+        Task.objects.filter(pk=deleted.pk).update(deleted_at=now, assignee=self.actor)
+        def ids(**filters):
+            return list(registry_tasks(filters, self.actor, now=now).values_list("pk", flat=True))
+        self.assertEqual(ids(), [waiting.pk, overdue.pk, future.pk, assigned.pk, free.pk,
+                                 cancelled.pk, completed.pk])
+        self.assertCountEqual(ids(scope="attention"), [assigned.pk, overdue.pk, waiting.pk])
+        self.assertEqual(ids(overdue=1), [overdue.pk])
+        self.assertEqual(ids(wait_due=1), [waiting.pk])
+        self.assertEqual(ids(scope="unassigned"), [free.pk])
+        self.assertCountEqual(ids(unassigned=1), [free.pk, cancelled.pk])
+        self.assertEqual(ids(scope="deleted"), [deleted.pk])
+        self.assertNotIn(deleted.pk, ids(overdue=1))
+        self.assertCountEqual(ids(overdue=0), [waiting.pk, future.pk, assigned.pk, free.pk,
+                                               cancelled.pk, completed.pk])
+        self.assertFalse(registry_tasks({"overdue": 1}, self.actor, now=now - timedelta(microseconds=1)).exists())
+        self.assertFalse(registry_tasks({"wait_due": 1}, self.actor, now=now - timedelta(microseconds=1)).exists())
+        self.client.force_login(self.actor)
+        with patch("config.workspace.timezone") as clock:
+            clock.now.return_value = now
+            clock.localdate.return_value = now.date()
+            home = self.client.get(reverse("home"))
+            clock.now.assert_called_once_with()
+        with patch("tasks.views.timezone") as clock:
+            clock.now.return_value = now
+            for metric in home.context["metrics"]:
+                page = self.client.get(reverse("tasks:index"), {"scope": metric["scope"]}).context["page"]
+                self.assertEqual(page.paginator.count, metric["count"])
+        self.assertEqual([row["task"].pk for row in home.context["rows"]], ids(scope="mine_open"))
+
+    def test_registry_pagination_ties_and_query_count(self):
+        task = register_task(**registration(self.actor, self.direction))
+        self.client.force_login(self.actor)
+        url = reverse("tasks:index")
+        with CaptureQueriesContext(connection) as one:
+            self.client.get(url)
+        Task.objects.bulk_create([
+            Task(title=f"Задача {index}", description="Основание", direction=self.direction,
+                 created_by=self.actor, registration_key=uuid4(), created_at=task.created_at)
+            for index in range(26)
+        ])
+        with CaptureQueriesContext(connection) as many:
+            first = self.client.get(url)
+        self.assertEqual(len(one), len(many))
+        second = self.client.get(url, {"page": 2})
+        expected = list(Task.objects.order_by("-pk").values_list("pk", flat=True))
+        self.assertEqual([item.pk for item in first.context["page"]] +
+                         [item.pk for item in second.context["page"]], expected)
 
     def test_registration_retry_and_relationships(self):
         fields = registration(self.actor, self.direction, organizations=[self.organization])

@@ -3,7 +3,7 @@
 from django.db.models import CharField, Exists, Func, OuterRef, Q, Value
 from django.db.models.functions import Substr
 
-from .models import Document, DocumentMovement
+from .models import Document, DocumentMovement, DocumentOrganization
 
 
 def registry_documents(form, *, deleted=False):
@@ -12,10 +12,19 @@ def registry_documents(form, *, deleted=False):
     ).prefetch_related("organizations")
     if form.is_valid():
         data = form.cleaned_data
-        if data["q"]:
-            documents = documents.filter(
-                Q(title__icontains=data["q"]) | Q(original_filename__icontains=data["q"])
+        if query := data["q"]:
+            organizations = DocumentOrganization.objects.filter(
+                document_id=OuterRef("pk"), organization__name__icontains=query,
             )
+            documents = documents.filter(
+                Q(title__icontains=query) | Q(original_filename__icontains=query)
+                | Q(relative_path__icontains=query) | Q(direction__name__icontains=query)
+                | Q(document_type__name__icontains=query) | Q(Exists(organizations))
+            )
+        if task_id := data.get("task_id"):
+            documents = documents.filter(Exists(Document.objects.filter(
+                pk=OuterRef("pk"), task_links__task_id=task_id,
+            )))
         for field in ("direction", "document_type"):
             if data[field]:
                 documents = documents.filter(**{field: data[field]})

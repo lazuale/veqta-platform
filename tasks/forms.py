@@ -7,7 +7,7 @@ from django.db.models import Q
 
 from directories.models import Department, Direction, Organization
 
-from .models import Task, TaskEvent, TaskStatus
+from .models import Task, TaskEvent, TaskPriority, TaskStatus
 from .services import EDIT_FIELDS
 
 
@@ -170,7 +170,7 @@ class TaskEditForm(TaskFieldsForm):
 
 class TaskFilterForm(forms.Form):
     q = forms.CharField(
-        label="Поиск по названию",
+        label="Поиск по названию и содержанию",
         max_length=255,
         required=False,
         widget=forms.TextInput(attrs={"class": "form-control", "type": "search"}),
@@ -199,6 +199,48 @@ class TaskFilterForm(forms.Form):
         empty_label="Все направления",
         widget=forms.Select(attrs={"class": "form-select"}),
     )
+
+    organization = forms.ModelChoiceField(
+        label="Организация", queryset=Organization.objects.all(), required=False,
+        empty_label="Все организации", widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    assignee = forms.ModelChoiceField(
+        label="Ответственный", queryset=get_user_model().objects.filter(
+            pk__in=Task.objects.exclude(assignee__isnull=True).values("assignee_id"),
+        ).order_by("username", "pk"), required=False,
+        empty_label="Все сотрудники", widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    priority = forms.TypedChoiceField(
+        label="Приоритет", choices=[("", "Все приоритеты"), *TaskPriority.choices],
+        coerce=int, empty_value=None, required=False, widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    date_from = forms.DateField(
+        label="Отчётный период с", required=False,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    date_to = forms.DateField(
+        label="Отчётный период по", required=False,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    overdue = forms.TypedChoiceField(
+        label="Просрочка", choices=[("", "Все"), ("1", "Да"), ("0", "Нет")],
+        coerce=int, empty_value=None, required=False, widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    wait_due = forms.TypedChoiceField(
+        label="Истекло ожидание", choices=[("", "Все"), ("1", "Да"), ("0", "Нет")],
+        coerce=int, empty_value=None, required=False, widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    unassigned = forms.TypedChoiceField(
+        label="Без ответственного", choices=[("", "Все"), ("1", "Да"), ("0", "Нет")],
+        coerce=int, empty_value=None, required=False, widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    def clean(self):
+        data = super().clean()
+        start, end = data.get("date_from"), data.get("date_to")
+        if start and end and start > end:
+            self.add_error("date_to", "Конец периода должен быть не раньше начала.")
+        return data
 
 
 class TaskCommandForm(forms.Form):

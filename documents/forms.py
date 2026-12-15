@@ -11,7 +11,7 @@ from .models import ArchivePolicy, Document, DocumentType, OrganizationScope
 class DocumentFilterForm(forms.Form):
     q = forms.CharField(
         label="Поиск", max_length=255, required=False,
-        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "Название или имя файла"}),
+        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "Название, имя, путь или реквизиты"}),
     )
     direction = forms.ModelChoiceField(
         label="Направление", queryset=Direction.objects.all(), required=False,
@@ -34,8 +34,21 @@ class DocumentFilterForm(forms.Form):
         widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
     )
 
+    task_id = forms.IntegerField(
+        label="Номер связанной задачи", min_value=1, max_value=2**63 - 1, required=False,
+        widget=forms.NumberInput(attrs={"class": "form-control"}),
+    )
+
+    def __init__(self, *args, can_view_tasks=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.can_view_tasks = can_view_tasks
+        if not can_view_tasks:
+            del self.fields["task_id"]
+
     def clean(self):
         data = super().clean()
+        if not self.can_view_tasks and self.data.get("task_id"):
+            raise forms.ValidationError("Фильтр по задачам недоступен.")
         start, end = data.get("date_from"), data.get("date_to")
         if start and end and start > end:
             self.add_error("date_to", "Конец периода должен быть не раньше начала.")

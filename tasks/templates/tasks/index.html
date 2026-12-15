@@ -14,10 +14,9 @@
           method="get" action="{% url 'tasks:index' %}"
           hx-get="{% url 'tasks:index' %}" hx-target="#task-registry" hx-select="#task-registry"
           hx-swap="outerHTML" hx-push-url="true" hx-sync="#task-registry:replace">
-        <div class="col-12 col-sm-6 col-xl">{% include "tasks/field.html" with field=form.q %}</div>
-        <div class="col-12 col-sm-6 col-xl">{% include "tasks/field.html" with field=form.scope %}</div>
-        <div class="col-12 col-sm-6 col-xl">{% include "tasks/field.html" with field=form.state %}</div>
-        <div class="col-12 col-sm-6 col-xl">{% include "tasks/field.html" with field=form.direction %}</div>
+        {% for field in form %}
+            <div class="col-12 col-sm-6 col-xl-3">{% include "tasks/field.html" with field=field %}</div>
+        {% endfor %}
         <div class="col-12 col-xl-auto align-self-xl-end">
             <button type="submit" class="btn btn-outline-primary" id="task-filter-submit">Применить</button>
             {% if registry_query %}

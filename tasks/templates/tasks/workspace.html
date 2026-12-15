@@ -47,7 +47,7 @@
                 {% for row in waiting %}
                     {% with task=row.task %}
                         <li class="list-group-item small text-break">
-                            <a class="fw-semibold" href="{% url 'tasks:detail' task.pk %}">{{ task.title }}</a>
+                            <a class="fw-semibold" href="{% url 'tasks:detail' task.pk %}?scope=mine&amp;state=waiting">{{ task.title }}</a>
                             <p class="text-body-secondary my-1">{{ task.wait_reason }}</p>
                             <time class="{% if row.wait_due %}text-danger-emphasis fw-semibold{% else %}text-body-secondary{% endif %}" datetime="{{ task.wait_until|date:'c' }}">{{ task.wait_until|date:"d.m.Y H:i" }}</time>
                         </li>
@@ -64,7 +64,7 @@
                 <ul class="list-group list-group-flush">
                     {% for task in available %}
                         <li class="list-group-item small text-break">
-                            <a href="{% url 'tasks:detail' task.pk %}">{{ task.title }}</a>
+                            <a href="{% url 'tasks:detail' task.pk %}?scope=unassigned">{{ task.title }}</a>
                             {% include "tasks/registry_context.html" %}
                         </li>
                     {% endfor %}
