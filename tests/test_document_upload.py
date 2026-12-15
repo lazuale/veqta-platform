@@ -1,12 +1,14 @@
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
-from django.db.models import QuerySet
+from django.db import close_old_connections, connections
 from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -19,6 +21,7 @@ from documents.models import (
     DocumentRegistration,
     DocumentType,
 )
+from documents.storage import stage_upload
 
 
 @override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive")
@@ -51,8 +54,8 @@ class DocumentUploadTests(TransactionTestCase):
     def ticket(self):
         return self.client.get(self.url).context["form"]["registration_key"].value()
 
-    def post(self, ticket, *, content=b"original", **overrides):
-        return self.client.post(self.url, {
+    def post(self, ticket, *, content=b"original", client=None, **overrides):
+        return (client if client is not None else self.client).post(self.url, {
             "registration_key": ticket, "document_type": self.kind.pk,
             "title": "Расход ГСМ", "direction": self.direction.pk,
             "organization_scope": "common", "document_date": "2026-12-14",
@@ -133,25 +136,46 @@ class DocumentUploadTests(TransactionTestCase):
 
     def test_completed_operation_between_lookup_and_staging_creation(self):
         ticket = self.ticket()
-        first = self.post(ticket)
-        self.assertEqual(first.status_code, 302)
-        original_first = QuerySet.first
-        skipped = False
+        waiting, resume = Event(), Event()
+        worker_client = Client()
+        worker_client.force_login(self.actor)
 
-        def miss_once(queryset):
-            nonlocal skipped
-            if queryset.model is DocumentRegistration and not skipped:
-                skipped = True
-                return None
-            return original_first(queryset)
+        def synchronized_stage(*args, **kwargs):
+            if not waiting.is_set():
+                waiting.set()
+                if not resume.wait(timeout=15):
+                    raise AssertionError("Первый запрос не завершился")
+            return stage_upload(*args, **kwargs)
 
-        with patch.object(QuerySet, "first", miss_once):
-            repeated = self.post(ticket)
-        self.assertTrue(skipped)
+        def upload():
+            close_old_connections()
+            try:
+                return self.post(ticket, client=worker_client)
+            finally:
+                connections.close_all()
+
+        with (
+            patch("documents.views.stage_upload", side_effect=synchronized_stage),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            future = pool.submit(upload)
+            try:
+                self.assertTrue(waiting.wait(timeout=10))
+                self.assertFalse(DocumentRegistration.objects.exists())
+                first = self.post(ticket)
+                self.assertEqual(first.status_code, 302)
+                self.assertFalse(list(self.staging.iterdir()))
+            finally:
+                resume.set()
+            repeated = future.result(timeout=30)
         self.assertEqual(repeated.status_code, 302)
         self.assertEqual(repeated.url, first.url)
-        self.assertEqual(Document.objects.count(), 1)
+        document = Document.objects.get()
+        self.assertEqual(DocumentRegistration.objects.get().document_id, document.pk)
         self.assertEqual(DocumentEvent.objects.count(), 1)
+        original = self.archive / document.relative_path
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertEqual([path for path in self.archive.rglob("*") if path.is_file()], [original])
         self.assertFalse(list(self.staging.iterdir()))
 
     def test_correctable_rejection_does_not_block_same_ticket(self):
