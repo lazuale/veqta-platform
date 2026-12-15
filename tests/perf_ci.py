@@ -48,7 +48,7 @@ from documents.reclassification import (
     prepare_reclassification,
 )
 from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskStatus
-from tasks.notification_times import deliver_time, due_anchor, sync_time_notifications
+from tasks.notification_times import deliver_time, due_anchor, sync_time_notifications, wait_anchor
 from tasks.notifications import available_notifications
 from tasks.queries import completed_filter, management_summary, registered_filter
 from tasks.services import register_task
@@ -59,6 +59,7 @@ TABLES = ("tasks_task", "tasks_taskevent", "tasks_notification", "documents_docu
           "documents_documentevent", "documents_documentregistration")
 NOW = timezone.now()
 P1_ONLY = os.environ.get("VEQTA_PERF_P1") == "1"
+P2_ONLY = os.environ.get("VEQTA_PERF_P2") == "1"
 
 
 def emit(kind, **data):
@@ -221,6 +222,18 @@ def seed(start, end, candidates, long_history, owner, employees, dirs, org, kind
         if hot is None:
             hot, hot_doc = tasks[0], documents[1]
     with transaction.atomic():
+        if P2_ONLY:
+            # Add a waiting long-history counterpart and a proven appointment
+            # before the comment tail. Same Tasks and current obligations.
+            waiting = Task.objects.get(pk=hot.pk + 1)
+            assert waiting.status == TaskStatus.WAITING
+            issuer = User.objects.get(username="perf-manager-1")
+            TaskEvent.objects.create(task=hot, actor=issuer, kind="assigned", text="Поручение",
+                                     next_assignee=hot.assignee, details={"assigned_by_management": True})
+            TaskEvent.objects.bulk_create([
+                TaskEvent(task=waiting, actor=owner, kind="comment", text=f"Контроль {i}")
+                for i in range(long_history)
+            ], batch_size=1000)
         TaskEvent.objects.bulk_create([
             TaskEvent(task=hot, actor=owner, kind="comment", text=f"История {i}")
             for i in range(long_history)
@@ -442,6 +455,142 @@ def index_probe(owner, reader, client):
             assert cursor.fetchone()[0] == 0
 
 
+P2_INDEX = "tasks_event_task_pk_idx"
+
+
+def p2_index_inventory(profile, variant):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT indexname, indexdef, pg_relation_size(indexname::regclass)
+            FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'tasks_taskevent'
+            ORDER BY indexname
+        """)
+        rows = cursor.fetchall()
+    emit("P2_INDEXES", profile=profile, variant=variant, indexes=rows)
+    return {name: definition for name, definition, _ in rows}
+
+
+def p2_read(profile, variant, label, fn):
+    result, meter, first = measure(fn)
+    warm = [measure(fn)[2] for _ in range(3)]
+    emit("P2_READ", profile=profile, variant=variant, route=label, result=result,
+         sql=meter.count, first_ms=round(first, 3), warm_ms=round(statistics.median(warm), 3))
+    plans(profile, f"p2_{variant}_{label}", meter)
+    return result
+
+
+def p2_reads(profile, variant, hot):
+    old = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.IN_PROGRESS,
+                              due_at__lt=NOW).order_by("pk").first()
+    old_wait = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.WAITING,
+                                   wait_until__lte=NOW).order_by("pk").first()
+    results = {}
+    for label, task, anchor in (
+        ("due_long", hot, due_anchor), ("due_old", old, due_anchor),
+        ("wait_long", Task.objects.get(pk=hot.pk + 1), wait_anchor), ("wait_old", old_wait, wait_anchor),
+    ):
+        locked = Task.objects.select_for_update().get(pk=task.pk)
+        expected = locked.events.get(kind=TaskEvent.Kind.REGISTERED).pk
+        actual = p2_read(profile, variant, label, lambda locked=locked, anchor=anchor: anchor(locked))
+        assert actual == expected, (label, actual, expected)
+        results[label] = actual
+        emit("P2_HISTORY", profile=profile, route=label, task=task.pk, events=locked.events.count())
+
+    def page(offset):
+        return [event.pk for event in hot.events.select_related(
+            "actor", "previous_assignee", "next_assignee",
+        )[offset:offset + 25]]
+
+    for offset in (0, min(250, hot.events.count() - 25)):
+        results[f"history_{offset}"] = p2_read(
+            profile, variant, f"history_{offset}", lambda offset=offset: page(offset),
+        )
+    results["issuer"] = p2_read(profile, variant, "issuer", lambda: hot.events.filter(
+        kind=TaskEvent.Kind.ASSIGNED, details__assigned_by_management=True,
+    ).values_list("actor_id", flat=True).first())
+    assert results["issuer"] == User.objects.get(username="perf-manager-1").pk
+    return results
+
+
+def p2_insert(profile, variant, owner):
+    # Per-row native ORM INSERT, 400 rows spread over existing tasks, same
+    # payload and transaction depth; rollback excludes commit/fsync overhead.
+    ids = list(Task.objects.filter(title__startswith="PERF ").order_by("pk").values_list("pk", flat=True)[:400])
+    times = []
+    sql_times = []
+    for _ in range(3):
+        with transaction.atomic():
+            def insert():
+                for pk in ids:
+                    TaskEvent.objects.create(task_id=pk, actor=owner, kind=TaskEvent.Kind.COMMENT,
+                                             text="P2 write probe", created_at=NOW)
+            _, meter, elapsed = measure(insert)
+            assert meter.count == len(ids)
+            times.append(elapsed)
+            sql_times.append(meter.sql_ms)
+            transaction.set_rollback(True)
+    emit("P2_WRITE", profile=profile, variant=variant, rows=len(ids), trials=3,
+         wall_ms=[round(value, 3) for value in times], median_ms=round(statistics.median(times), 3),
+         sql_ms=round(statistics.median(sql_times), 3))
+
+
+def p2_command(profile, variant):
+    before = p1_snapshot()
+    with transaction.atomic():
+        Notification.objects.filter(kind__in=("due_soon", "overdue", "wait_due")).delete()
+        first = temporal(profile, f"p2_{variant}_first")
+        first_facts = p1_snapshot()
+        assert first["existing"] == 0
+        transaction.set_rollback(True)
+    assert p1_snapshot() == before
+    with transaction.atomic():
+        mixed = temporal(profile, f"p2_{variant}_mixed")
+        mixed_facts = p1_snapshot()
+        repeat = temporal(profile, f"p2_{variant}_repeat")
+        assert mixed["existing"] > 0 and mixed["created"] > 0
+        assert repeat["created"] == repeat["promoted"] == 0
+        assert p1_snapshot() == mixed_facts
+        transaction.set_rollback(True)
+    assert p1_snapshot() == before
+    return first, first_facts, mixed, mixed_facts, repeat
+
+
+def p2_compare(profile, hot, owner):
+    installed = P2_INDEX in p2_index_inventory(profile, "initial")
+
+    def sample(variant):
+        results = p2_reads(profile, variant, hot)
+        p2_insert(profile, variant, owner)
+        if profile == "stress":
+            return results, p2_command(profile, variant)
+        return results
+
+    # Both plans are measured at equal outer transaction depth. No planner
+    # settings are changed. All probe DDL is rolled back.
+    with transaction.atomic():
+        if installed:
+            with connection.cursor() as cursor:
+                cursor.execute(f"DROP INDEX public.{P2_INDEX}")
+        before = sample("base")
+        transaction.set_rollback(True)
+    with transaction.atomic():
+        if not installed:
+            started = perf_counter()
+            with connection.cursor() as cursor:
+                cursor.execute(f"CREATE INDEX {P2_INDEX} ON tasks_taskevent (task_id, id)")
+                elapsed = (perf_counter() - started) * 1000
+                cursor.execute("SELECT pg_relation_size(%s::regclass)", [P2_INDEX])
+                size = cursor.fetchone()[0]
+            emit("P2_BUILD", profile=profile, ms=round(elapsed, 3), bytes=size)
+        p2_index_inventory(profile, "composite")
+        after = sample("composite")
+        transaction.set_rollback(True)
+    assert before == after
+    assert (P2_INDEX in p2_index_inventory(profile, "restored")) == installed
+    emit("P2_EQUAL", profile=profile, installed=installed, anchor_and_history=True,
+         command=profile == "stress")
+
+
 def inventory():
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -483,7 +632,9 @@ def database_profiles():
              hot_events=hot.events.count(), hot_links=hot.document_links.count(),
              hot_doc_events=hot_doc.events.count(), managers_added=managers,
              timestamp=NOW.isoformat())
-        if not P1_ONLY:
+        if P2_ONLY:
+            p2_compare(name, hot, owner)
+        if not P1_ONLY and not P2_ONLY:
             for route, url, query in (
                 ("tasks", reverse("tasks:index"), {}),
                 ("tasks_search", reverse("tasks:index"), {"q": "rare-marker"}),
@@ -517,7 +668,7 @@ def database_profiles():
             short = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.IN_PROGRESS, due_at__lt=NOW).exclude(pk=hot.pk).order_by("pk").first()
             anchor_probe(name, hot, "anchor_long")
             anchor_probe(name, short, "anchor_short")
-        if name == "stress":
+        if name == "stress" and not P2_ONLY:
             p1_first_and_mixed()
         temporal(name, "first")
         repeat = temporal(name, "repeat")
@@ -528,7 +679,7 @@ def database_profiles():
             repeat = temporal(name, "repeat_extra_manager")
             assert repeat["created"] == 0
             concurrent_probe()
-        if name == "stress":
+        if name == "stress" and not P2_ONLY:
             p1_compare("repeat", readonly=True)
             if not P1_ONLY:
                 movement_probe(owner)
