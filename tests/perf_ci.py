@@ -939,7 +939,8 @@ def p5_visibility(owner, restricted, light, hot, start, end):
     events = list(TaskEvent.objects.filter(kind=Kind.COMMENT, task__title__startswith="PERF ", text="Проверено")
                   .order_by("pk").values_list("pk", flat=True)[start:end])
     assert len(events) == end - start
-    Notification.objects.filter(recipient=owner, event_id__in=events).update(created_at=NOW)
+    for offset in range(0, len(events), 1000):
+        Notification.objects.filter(recipient=owner, event_id__in=events[offset:offset+1000]).update(created_at=NOW)
     Notification.objects.bulk_create([
         Notification(recipient=restricted, event_id=pk, kind="overdue",
                      management_only=i % 5 != 0, created_at=NOW, read_at=NOW if i % 3 else None)
@@ -972,8 +973,11 @@ def p5_reads(profile, variant, users):
         client.force_login(user)
         total = available_notifications(user).count()
         raw = Notification.objects.filter(recipient=user).count()
-        expected = list(available_notifications(user).values_list("pk", flat=True))
+        ordered = list(available_notifications(user).values_list("created_at", "pk"))
+        assert ordered == sorted(ordered, reverse=True)
+        expected = [pk for _, pk in ordered]
         assert len(expected) == len(set(expected)) == total
+        results[f"{label}_full_order"] = hashlib.sha256(json.dumps(expected).encode()).hexdigest()
         emit("P5_VISIBILITY", profile=profile, variant=variant, audience=label,
              raw=raw, visible=total, hidden=raw-total)
         results[f"{label}_count"] = p5_read(
@@ -1037,7 +1041,7 @@ def p5_write(profile, variant, label, fn, cleanup, *, outer=True, trials=3):
         commits = []
         real_commit = connection.commit
 
-        def commit():
+        def commit(real_commit=real_commit, commits=commits):
             started = perf_counter()
             try:
                 return real_commit()
@@ -1150,13 +1154,17 @@ def p5_compare(profile, owner, restricted, light, hot):
         users = (("heavy", owner), ("restricted", restricted), ("light", light))
         event = TaskEvent.objects.create(task=hot, actor=light, kind=Kind.COMMENT, text="P5 delivery")
         before = p5_reads(profile, "base", users)
-        before_write = p5_writes(profile, "base", owner, hot, light, event)
         elapsed = p5_ddl(True)
         indexes = p5_indexes()
         emit("P5_BUILD", profile=profile, ms=elapsed, indexes=indexes)
         after = p5_reads(profile, "candidate", users)
-        after_write = p5_writes(profile, "candidate", owner, hot, light, event)
         assert before == after, (profile, "read mismatch")
+        p5_ddl(False)
+        before_write = p5_writes(profile, "base", owner, hot, light, event)
+        with connection.cursor() as cursor:
+            cursor.execute("VACUUM (ANALYZE) tasks_notification")
+        p5_ddl(True)
+        after_write = p5_writes(profile, "candidate", owner, hot, light, event)
         assert before_write == after_write, (profile, "write mismatch")
         emit("P5_EQUAL", profile=profile, reads=len(before), writes=before_write, equal=True)
     finally:
