@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import OperationalError, connection
 from django.test import TransactionTestCase, override_settings
 
 from directories.models import Direction, Organization
@@ -76,6 +77,35 @@ class DocumentRegistrationTests(TransactionTestCase):
         self.assertEqual(document.events.get().kind, DocumentEvent.Kind.REGISTERED)
         self.assertFalse(staged.path.exists())
         self.assertEqual(self.finish(operation).pk, document.pk)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(DocumentEvent.objects.count(), 1)
+
+    def test_resume_after_commit_without_confirmation_keeps_one_original(self):
+        staged, operation = self.prepare()
+        commit = connection.commit
+
+        def commit_without_reply():
+            commit()
+            raise OperationalError("Подтверждение COMMIT не получено")
+
+        with patch.object(connection, "commit", commit_without_reply), self.assertRaisesMessage(
+            OperationalError, "Подтверждение COMMIT не получено",
+        ):
+            self.finish(operation)
+        operation.refresh_from_db()
+        document = operation.document
+        self.assertIsNotNone(document)
+        destination = self.archive / operation.relative_path
+        self.assertTrue(staged.path.samefile(destination))
+        with patch(
+            "documents.management.commands.document_registrations.storage_roots",
+            return_value=(self.archive, self.staging),
+        ):
+            output = StringIO()
+            call_command("document_registrations", "--resume", str(operation.pk), stdout=output)
+        self.assertIn(f"Документ {document.pk} зафиксирован", output.getvalue())
+        self.assertFalse(staged.path.exists())
+        self.assertEqual(destination.read_bytes(), b"original")
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(DocumentEvent.objects.count(), 1)
 
@@ -153,14 +183,35 @@ class DocumentRegistrationTests(TransactionTestCase):
 
     def test_operator_abandon_releases_path_without_removing_intent(self):
         staged, operation = self.prepare()
+        parent = (self.archive / operation.relative_path).parent
+        command = ("--abandon", str(operation.pk), "--reason", "Утрата")
         with patch(
             "documents.management.commands.document_registrations.storage_roots",
             return_value=(self.archive, self.staging),
         ):
             with self.assertRaises(CommandError):
-                call_command("document_registrations", "--abandon", str(operation.pk), "--reason", "Утрата")
+                call_command("document_registrations", *command)
             staged.path.unlink()
-            call_command("document_registrations", "--abandon", str(operation.pk), "--reason", "Утрата")
+            parent.rmdir()
+            parent.symlink_to(parent.with_name("missing"), target_is_directory=True)
+            with self.assertRaisesMessage(CommandError, "Недопустимый каталог оригинала"):
+                call_command("document_registrations", *command)
+            self.assertTrue(parent.is_symlink())
+            parent.unlink()
+            lstat = Path.lstat
+
+            def inaccessible_directory(path, *args, **kwargs):
+                if path == parent:
+                    raise PermissionError(errno.EACCES, "Нет доступа к каталогу")
+                return lstat(path, *args, **kwargs)
+
+            with patch.object(Path, "lstat", inaccessible_directory):
+                with self.assertRaisesMessage(CommandError, "Нет доступа к каталогу"):
+                    call_command("document_registrations", *command)
+            operation.refresh_from_db()
+            self.assertIsNone(operation.abandoned_at)
+            call_command("document_registrations", *command)
+            self.assertFalse(parent.exists())
             with self.assertRaises(CommandError):
                 call_command("document_registrations", "--resume", str(operation.pk))
         operation.refresh_from_db()
@@ -183,3 +234,30 @@ class DocumentRegistrationTests(TransactionTestCase):
         with self.assertLogs("documents.registration", level="WARNING"):
             self.assertEqual(self.finish(operation).pk, document.pk)
         self.assertEqual(staged.path.read_bytes(), b"original")
+
+    def test_operator_confirms_original_when_registered_staging_is_absent(self):
+        staged, operation = self.prepare()
+        document = self.finish(operation)
+        self.assertFalse(staged.path.exists())
+        destination = self.archive / document.relative_path
+        destination.unlink()
+        command = ("--resume", str(operation.pk))
+        message = (
+            f"Документ {document.pk} зарегистрирован, но staging отсутствует, а оригинал не подтверждён"
+        )
+        with patch(
+            "documents.management.commands.document_registrations.storage_roots",
+            return_value=(self.archive, self.staging),
+        ):
+            for content in (None, b"modified"):
+                if content is not None:
+                    destination.write_bytes(content)
+                with self.subTest(content=content), self.assertRaisesMessage(CommandError, message):
+                    call_command("document_registrations", *command)
+            self.assertEqual(destination.read_bytes(), b"modified")
+            destination.write_bytes(b"original")
+            output = StringIO()
+            call_command("document_registrations", *command, stdout=output)
+        self.assertIn("Оригинал подтверждён, staging отсутствует", output.getvalue())
+        self.assertEqual(DocumentRegistration.objects.get(pk=operation.pk).document_id, document.pk)
+        self.assertEqual(DocumentEvent.objects.count(), 1)

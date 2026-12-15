@@ -178,6 +178,7 @@ class TaskDocumentUploadTests(TransactionTestCase):
             call_command("task_document_registrations", "--abandon", str(intent.pk), "--reason", "Утрата")
         self.assertEqual(destination.read_bytes(), b"other")
         destination.unlink()
+        destination.parent.rmdir()
         with self.assertRaises(TaskConflict):
             apply_command(
                 task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
@@ -185,6 +186,7 @@ class TaskDocumentUploadTests(TransactionTestCase):
             )
         command = ("--abandon", str(intent.pk), "--reason", "Утрата")
         call_command("task_document_registrations", *command)
+        self.assertFalse(destination.parent.exists())
         registration.refresh_from_db()
         abandoned_at = registration.abandoned_at
         self.assertIsNotNone(abandoned_at)
@@ -215,10 +217,14 @@ class TaskDocumentUploadTests(TransactionTestCase):
             self.assertEqual(self.post(self.ticket()).status_code, 302)
             intent = TaskDocumentRegistration.objects.get()
             self.assertIsNotNone(intent.registration.document_id)
-            with self.assertRaisesMessage(CommandError, "staging требует проверки"):
+            with self.assertRaisesMessage(
+                CommandError, f"Документ {intent.registration.document_id} зарегистрирован, но staging требует проверки",
+            ):
                 call_command("task_document_registrations", "--resume", str(intent.pk))
         self.assertTrue((self.staging / f"{intent.pk.hex}.part").exists())
-        call_command("task_document_registrations", "--resume", str(intent.pk))
+        output = StringIO()
+        call_command("task_document_registrations", "--resume", str(intent.pk), stdout=output)
+        self.assertIn("Оригинал подтверждён, staging отсутствует", output.getvalue())
         self.assertEqual(self.task.document_links.count(), 1)
         self.assertEqual(self.task.events.filter(kind="document_attached").count(), 1)
         self.assertFalse(list(self.staging.iterdir()))

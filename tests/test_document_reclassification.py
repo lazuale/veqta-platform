@@ -203,6 +203,7 @@ class DocumentMovementTests(TransactionTestCase):
 
     def test_cleanup_failure_keeps_both_paths_tracked(self):
         operation = self.prepare()
+        target = self.archive / operation.target_path
         with (
             patch("documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted")),
             self.assertRaises(OSError),
@@ -211,14 +212,22 @@ class DocumentMovementTests(TransactionTestCase):
         operation.refresh_from_db()
         self.assertTrue(operation.applied)
         self.assertFalse(operation.completed)
-        self.assertTrue(self.old.samefile(self.archive / operation.target_path))
+        self.assertTrue(self.old.samefile(target))
         output = StringIO()
         with self.assertRaises(CommandError):
             call_command("document_reconcile", hash=True, stdout=output)
         self.assertIn("RECLASSIFICATION_PENDING", output.getvalue())
         self.assertNotIn("UNTRACKED_ARCHIVE", output.getvalue())
-        finish_reclassification(operation.pk)
+        target.unlink()
+        with self.assertRaisesMessage(CommandError, "зафиксировано"):
+            call_command("document_reclassifications", "--resume", str(operation.pk))
+        self.assertEqual(self.old.read_bytes(), b"original")
+        operation.refresh_from_db()
+        self.assertFalse(operation.completed)
+        target.hardlink_to(self.old)
+        call_command("document_reclassifications", "--resume", str(operation.pk))
         self.assertFalse(self.old.exists())
+        self.assertEqual(target.read_bytes(), b"original")
         self.assertEqual(DocumentEvent.objects.count(), 2)
         call_command("document_reconcile", hash=True, stdout=StringIO())
 
@@ -292,7 +301,8 @@ class DocumentMovementTests(TransactionTestCase):
             "documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted"),
         ):
             response = self.client.post(url, data)
-        self.assertEqual(response.status_code, 503)
+        self.assertContains(response, "зафиксировано", status_code=503)
+        self.assertContains(response, "Файловая очистка операции", status_code=503)
         operation = DocumentMovement.objects.get()
         self.assertTrue(operation.applied)
         self.assertFalse(operation.completed)
@@ -321,6 +331,14 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertEqual(deleted.registered_at, original.registered_at)
         self.assertFalse(self.old.exists())
         self.assertEqual((self.trash / deleted.relative_path).read_bytes(), b"original")
+        registration = DocumentRegistration.objects.get(document=deleted)
+        output = StringIO()
+        with patch(
+            "documents.management.commands.document_registrations.storage_roots",
+            return_value=(self.archive, self.staging),
+        ):
+            call_command("document_registrations", "--resume", str(registration.pk), stdout=output)
+        self.assertIn("Оригинал подтверждён, staging отсутствует", output.getvalue())
         self.assertNotContains(self.client.get(reverse("documents:index")), original.title)
         self.assertEqual(self.client.get(reverse("documents:download", args=[original.pk])).status_code, 404)
         self.assertContains(self.client.get(reverse("documents:detail", args=[original.pk])), "Ошибка регистрации")
@@ -671,6 +689,28 @@ class DocumentMovementTests(TransactionTestCase):
         finish_reclassification(completed.pk)
         with self.assertRaises(CommandError):
             call_command("document_reclassifications", "--abandon", str(completed.pk), "--reason", "Нельзя")
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+
+    def test_abandon_unapplied_change_when_target_directory_disappeared(self):
+        metadata = self.metadata("Новый отчёт")
+        metadata.document_date = date(2026, 11, 30)
+        operation = prepare_reclassification(
+            actor=self.actor, document_id=self.document.pk, metadata=metadata,
+        )
+        parent = (self.archive / operation.target_path).parent
+        parent.rmdir()
+        command = ("--abandon", str(operation.pk), "--reason", "Каталог отсутствует")
+        call_command("document_reclassifications", *command)
+        call_command("document_reclassifications", *command)
+        operation.refresh_from_db()
+        self.document.refresh_from_db()
+        self.assertTrue(operation.completed)
+        self.assertFalse(operation.applied)
+        self.assertEqual(operation.abandon_reason, "Каталог отсутствует")
+        self.assertEqual(self.document.relative_path, operation.source_path)
+        self.assertEqual(self.old.read_bytes(), b"original")
+        self.assertFalse(parent.exists())
+        self.assertEqual(self.document.events.count(), 1)
         call_command("document_reconcile", hash=True, stdout=StringIO())
 
     def test_abandon_unapplied_replacement_preserves_old_original(self):

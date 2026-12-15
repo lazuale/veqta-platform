@@ -40,5 +40,7 @@ class Command(BaseCommand):
         except DocumentMovement.DoesNotExist as error:
             raise CommandError("Перемещение оригинала не найдено.") from error
         except (OSError, ValueError, ValidationError, DatabaseError, subprocess.SubprocessError) as error:
-            raise CommandError(f"Изменение {key} не завершено: {error}") from error
-        self.stdout.write(self.style.SUCCESS(f"Изменение {key}: документ {document.pk}"))
+            raise CommandError(f"Перемещение {key}. {error}") from error
+        self.stdout.write(self.style.SUCCESS(
+            f"Перемещение {key}. Изменение документа {document.pk} зафиксировано. Очистка завершена."
+        ))

@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from directories.models import Organization
@@ -20,6 +20,7 @@ from .models import (
 )
 from .naming import replaced_archive_path
 from .registration import (
+    DocumentRecoveryRequired,
     _abandon_registration,
     _check_duplicates,
     _cleanup_registration,
@@ -320,29 +321,37 @@ def finish_reclassification(key):
 
     # Только после подтверждённого COMMIT. При ошибке операция остаётся
     # активной и резервирует оба пути до операторского повтора.
-    with transaction.atomic(durable=True):
-        document = Document.objects.select_for_update().get(pk=document_id)
-        operation = DocumentMovement.objects.select_for_update().get(pk=key)
-        if operation.completed and not operation.applied:
-            raise ReclassificationConflict("Перемещение прекращено оператором.")
-        if not operation.completed:
-            if (
-                not operation.applied or document.relative_path != operation.target_path
-                or document.is_deleted != operation.target_deleted
-            ):
-                raise ValidationError("Новый путь не подтверждён в PostgreSQL.")
-            source_root, target_root = _movement_roots(operation, archive)
-            metadata = StagedFile(target_root / operation.target_path, document.size_bytes, document.sha256)
-            remove_previous_archive_link(
-                source_root, operation.source_path, operation.target_path, metadata, target_root=target_root,
-            )
-            if operation.kind == DocumentMovement.Kind.REPLACED:
-                registration = operation.replacement_registration
-                staged_path = staging / f"{registration.pk.hex}.part"
-                _cleanup_registration(
-                    registration.document, staged_path, archive, already_registered=True,
-                    require_cleanup=True,
+    try:
+        with transaction.atomic(durable=True):
+            document = Document.objects.select_for_update().get(pk=document_id)
+            operation = DocumentMovement.objects.select_for_update().get(pk=key)
+            if operation.completed and not operation.applied:
+                raise ReclassificationConflict("Перемещение прекращено оператором.")
+            if not operation.completed:
+                if (
+                    not operation.applied or document.relative_path != operation.target_path
+                    or document.is_deleted != operation.target_deleted
+                ):
+                    raise ValidationError("Новый путь не подтверждён в PostgreSQL.")
+                source_root, target_root = _movement_roots(operation, archive)
+                metadata = StagedFile(target_root / operation.target_path, document.size_bytes, document.sha256)
+                remove_previous_archive_link(
+                    source_root, operation.source_path, operation.target_path, metadata, target_root=target_root,
                 )
-            operation.completed = True
-            operation.save(update_fields=["completed"])
+                if operation.kind == DocumentMovement.Kind.REPLACED:
+                    registration = operation.replacement_registration
+                    staged_path = staging / f"{registration.pk.hex}.part"
+                    _cleanup_registration(
+                        registration.document, staged_path, archive, already_registered=True,
+                        require_cleanup=True,
+                    )
+                operation.completed = True
+                operation.save(update_fields=["completed"])
+    except (DocumentRecoveryRequired, ReclassificationConflict):
+        raise
+    except (OSError, ValueError, ValidationError, DatabaseError) as error:
+        raise DocumentRecoveryRequired(
+            f"Изменение документа {document_id} зафиксировано. "
+            f"Файловая очистка операции {key} требует проверки."
+        ) from error
     return document

@@ -1,6 +1,7 @@
 """Внутренний протокол регистрации. Не является пользовательским API."""
 
 import logging
+import stat
 import unicodedata
 from datetime import date
 from pathlib import Path
@@ -9,7 +10,7 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q, Value
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -28,9 +29,12 @@ from .naming import build_archive_path
 from .storage import (
     StagedFile,
     archive_original_path,
+    archive_path_if_parent_exists,
     prepare_archive_directory,
     publish_staged_file,
     storage_roots,
+    trash_root,
+    verify_archive_original,
     verify_original,
 )
 
@@ -39,6 +43,10 @@ logger = logging.getLogger(__name__)
 
 class RegistrationConflict(ValidationError):
     """Контекст регистрации изменился."""
+
+
+class DocumentRecoveryRequired(OSError):
+    """Изменение зафиксировано, файловая часть требует проверки."""
 
 
 class DuplicateOriginals(ValidationError):
@@ -270,8 +278,11 @@ def _abandon_registration(operation, reason, archive_root, staging_root, *, repl
         if operation.abandon_reason != reason:
             raise RegistrationConflict("Отказ уже зафиксирован с другой причиной.")
         return
-    destination = archive_original_path(archive_root, operation.relative_path)
-    for path in (staging_root / f"{operation.pk.hex}.part", destination):
+    staged_path = archive_original_path(staging_root, f"{operation.pk.hex}.part")
+    destination = archive_path_if_parent_exists(archive_root, operation.relative_path)
+    for path in (staged_path, destination):
+        if path is None:
+            continue
         try:
             path.lstat()
         except FileNotFoundError:
@@ -309,31 +320,38 @@ def _publish_registration(operation, archive_root, staging_root):
 
 def _cleanup_registration(document, staged_path, archive_root, *, already_registered, require_cleanup=False):
     # При исключении COMMIT этот код не выполняется, даже если исход неизвестен.
+    metadata = StagedFile(staged_path, document.size_bytes, document.sha256)
+    recovery = "staging требует проверки"
     try:
+        staged_path = archive_original_path(staged_path.parent, staged_path.name)
         try:
-            staged_path.lstat()
+            staged_info = staged_path.lstat()
         except FileNotFoundError:
-            return
-        else:
-            destination = archive_root / document.relative_path
-            if (
-                staged_path.is_symlink()
-                or destination.is_symlink()
-                or not destination.samefile(staged_path)
-            ):
-                raise OSError("Staging не соответствует зарегистрированному оригиналу.")
-            if already_registered:
-                verify_original(
-                    destination, StagedFile(staged_path, document.size_bytes, document.sha256)
-                )
-            staged_path.unlink(missing_ok=True)
             if require_cleanup:
-                try:
-                    staged_path.lstat()
-                except FileNotFoundError:
-                    return
-                raise OSError("Staging всё ещё существует.")
-    except OSError as error:
+                recovery = "staging отсутствует, а оригинал не подтверждён"
+                # После регистрации документ мог изменить каталог или оказаться в корзине.
+                with transaction.atomic():
+                    current = Document.objects.select_for_update().get(pk=document.pk)
+                    root = trash_root(archive_root) if current.is_deleted else archive_root
+                    verify_archive_original(root, current.relative_path, metadata)
+            return
+        destination = archive_original_path(archive_root, document.relative_path)
+        if (
+            not stat.S_ISREG(staged_info.st_mode)
+            or not stat.S_ISREG(destination.lstat().st_mode)
+            or not destination.samefile(staged_path)
+        ):
+            raise OSError("Staging не соответствует зарегистрированному оригиналу.")
+        if already_registered:
+            verify_original(destination, metadata)
+        staged_path.unlink(missing_ok=True)
         if require_cleanup:
-            raise OSError("Документ зарегистрирован, но staging требует проверки.") from error
+            try:
+                staged_path.lstat()
+            except FileNotFoundError:
+                return
+            raise OSError("Staging всё ещё существует.")
+    except (OSError, ValueError, ValidationError, DatabaseError) as error:
+        if require_cleanup:
+            raise DocumentRecoveryRequired(f"Документ {document.pk} зарегистрирован, но {recovery}.") from error
         logger.warning("Staging регистрации %s требует повторной очистки", staged_path.stem, exc_info=True)

@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import stat
 import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -144,11 +145,36 @@ def publish_staged_file(
     return destination
 
 
-def archive_original_path(root: Path, relative: str) -> Path:
+def archive_path_if_parent_exists(root: Path, relative: str) -> Path | None:
+    """Отсутствующий вложенный каталог допустим только под проверенным корнем."""
     validate_archive_path(relative)
-    path = root / relative
-    if _directory(path.parent) != path.parent or path.parent.stat().st_dev != root.stat().st_dev:
-        raise ValueError("Недопустимый путь оригинала.")
+    if _directory(root) != root:
+        raise ValueError("Недопустимый корень оригинала.")
+    device = root.stat().st_dev
+    parent = root
+    for part in relative.split("/")[:-1]:
+        parent /= part
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISDIR(info.st_mode) or info.st_dev != device:
+            raise ValueError("Недопустимый каталог оригинала.")
+    return root / relative
+
+
+def archive_original_path(root: Path, relative: str) -> Path:
+    path = archive_path_if_parent_exists(root, relative)
+    if path is None:
+        raise FileNotFoundError("Каталог оригинала отсутствует.")
+    return path
+
+
+def verify_archive_original(root: Path, relative: str, metadata: StagedFile) -> Path:
+    path = archive_original_path(root, relative)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise OSError("Оригинал недоступен.")
+    verify_original(path, metadata)
     return path
 
 
@@ -156,11 +182,8 @@ def link_archive_original(
     root: Path, source: str, target: str, metadata: StagedFile, *, target_root: Path | None = None,
 ) -> None:
     """Без перезаписи; исходный путь сохраняется до фиксации PostgreSQL."""
-    old = archive_original_path(root, source)
     new = archive_original_path(target_root or root, target)
-    if old.is_symlink() or not old.is_file():
-        raise OSError("Исходный оригинал недоступен.")
-    verify_original(old, metadata)
+    old = verify_archive_original(root, source, metadata)
     if old == new:
         return
     try:
@@ -176,20 +199,17 @@ def remove_previous_archive_link(
     root: Path, source: str, target: str, metadata: StagedFile, *, target_root: Path | None = None,
 ) -> None:
     """Только после COMMIT; не удаляет последний экземпляр или чужой файл."""
-    old = archive_original_path(root, source)
-    new = archive_original_path(target_root or root, target)
-    if new.is_symlink() or not new.is_file():
-        raise OSError("Новый путь оригинала недоступен.")
-    verify_original(new, metadata)
-    if old == new:
+    new = verify_archive_original(target_root or root, target, metadata)
+    old = archive_path_if_parent_exists(root, source)
+    if old is None or old == new:
         return
     try:
-        old.lstat()
+        old_info = old.lstat()
     except FileNotFoundError:
         # Повтор после удаления ссылки, но до COMMIT отметки очистки.
         _sync_directory(old.parent)
         return
-    if old.is_symlink() or not old.is_file() or not old.samefile(new):
+    if not stat.S_ISREG(old_info.st_mode) or not old.samefile(new):
         raise OSError("Прежний путь не соответствует оригиналу.")
     old.unlink()
     _sync_directory(old.parent)

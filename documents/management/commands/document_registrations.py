@@ -52,5 +52,7 @@ class Command(BaseCommand):
         except (
             OSError, ValueError, ValidationError, DatabaseError, subprocess.SubprocessError
         ) as error:
-            raise CommandError(f"Регистрация {key} не завершена: {error}") from error
-        self.stdout.write(self.style.SUCCESS(f"Регистрация {key}: документ {document.pk}"))
+            raise CommandError(f"Регистрация {key}. {error}") from error
+        self.stdout.write(self.style.SUCCESS(
+            f"Регистрация {key}. Документ {document.pk} зафиксирован. Оригинал подтверждён, staging отсутствует."
+        ))

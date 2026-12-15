@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
 from django.db import close_old_connections, connections
 from django.test import Client, TransactionTestCase, override_settings
@@ -78,6 +79,28 @@ class DocumentUploadTests(TransactionTestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(self.post(ticket).status_code, 403)
+
+    def test_validation_failure_after_intent_requires_recovery_on_submit_and_retry(self):
+        ticket = self.ticket()
+        with patch(
+            "documents.registration.publish_staged_file",
+            side_effect=ValidationError("Путь публикации не прошёл проверку."),
+        ):
+            first = self.post(ticket)
+            operation = DocumentRegistration.objects.get()
+            for response in (first, self.post(ticket)):
+                self.assertContains(
+                    response, f"Намерение {operation.pk} принято", status_code=503,
+                )
+        staged = self.staging / f"{operation.pk.hex}.part"
+        self.assertEqual(staged.read_bytes(), b"original")
+        self.assertFalse(Document.objects.exists())
+        self.assertEqual(self.post(ticket).status_code, 302)
+        operation.refresh_from_db()
+        self.assertIsNotNone(operation.document_id)
+        self.assertEqual(DocumentRegistration.objects.count(), 1)
+        self.assertEqual(DocumentEvent.objects.count(), 1)
+        self.assertFalse(staged.exists())
 
     @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=0)
     def test_disk_backed_upload_uses_bounded_reads_and_preserves_original(self):

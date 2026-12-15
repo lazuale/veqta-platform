@@ -39,6 +39,7 @@ from .reclassification import (
     prepare_replacement,
 )
 from .registration import (
+    DocumentRecoveryRequired,
     DuplicateOriginals,
     RegistrationConflict,
     finish_registration,
@@ -217,6 +218,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
     document.registered_by = actor
     document.original_filename = original.name
     organization_ids = [organization.pk for organization in data["organizations"]]
+    intent_exists = False
     try:
         archive, staging = storage_roots()
         digest = hashlib.sha256()
@@ -245,6 +247,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
 
         existing = DocumentRegistration.objects.filter(pk=key).first()
         if existing is not None:
+            intent_exists = True
             return _resume_original(
                 existing, payload, replacement, archive, staging, form, context=context, resume=resume,
             )
@@ -259,6 +262,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
         # начальным SELECT и нашим эксклюзивным созданием файла.
         existing = DocumentRegistration.objects.filter(pk=key).first()
         if existing is not None:
+            intent_exists = True
             if existing.abandoned_at is not None:
                 staged.path.unlink()
                 form.add_error(None, "Регистрация прекращена оператором. Откройте новую форму.")
@@ -306,31 +310,32 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
             )
             duplicates = Document.objects.filter(pk__in=conflict.document_ids)
             return {"status": 409, "duplicates": duplicates, "confirmation": confirmation}
-        except PermissionDenied:
-            if not DocumentRegistration.objects.filter(pk=key).exists():
-                staged.path.unlink()
-            raise
-        except ValidationError:
+        except (PermissionDenied, ValidationError):
             # При обычном отказе до намерения разрешаем исправить форму.
             # При наличии намерения или ошибке БД не удаляем staging.
-            if not DocumentRegistration.objects.filter(pk=key).exists():
+            intent_exists = DocumentRegistration.objects.filter(pk=key).exists()
+            if not intent_exists:
                 staged.path.unlink()
-            elif replacement is not None or submit is not None:
-                logger.exception("Связанная регистрация %s требует восстановления", key)
-                form.add_error(None, f"Операция {key} не завершена. Обратитесь к администратору.")
-                return {"status": 503}
             raise
         return {"status": 302, "document_id": result.pk}
     except (ReclassificationConflict, RegistrationConflict) as error:
         form.add_error(None, error.messages)
         return {"status": 409}
     except ValidationError as error:
-        form.add_error(None, error.messages)
-        return {"status": 400}
+        if not intent_exists:
+            form.add_error(None, error.messages)
+            return {"status": 400}
+        logger.exception("Намерение регистрации %s требует восстановления", key)
+        form.add_error(None, f"Намерение {key} принято. Завершение регистрации требует проверки.")
+        return {"status": 503}
+    except DocumentRecoveryRequired as error:
+        logger.exception("Файловая часть регистрации %s требует проверки", key)
+        form.add_error(None, str(error))
+        return {"status": 503}
     except (OSError, ValueError, DatabaseError, subprocess.SubprocessError):
-        logger.exception("HTTP-регистрация %s не завершена", key)
+        logger.exception("Итог HTTP-регистрации %s требует проверки", key)
         form.add_error(
-            None, f"Регистрация {key} не завершена. Повторите эту форму или обратитесь к администратору.",
+            None, f"Итог регистрации {key} не подтверждён. Повторите эту форму или обратитесь к администратору.",
         )
         return {"status": 503}
 
@@ -434,6 +439,21 @@ def _process_batch(
     return respond(status)
 
 
+def _movement_failure(form, error, *, operation, document_id):
+    if isinstance(error, ValidationError) and operation is None:
+        form.add_error(None, error.messages)
+        return 400
+    logger.exception("Операция с оригиналом документа %s требует проверки", document_id)
+    if isinstance(error, DocumentRecoveryRequired):
+        message = str(error)
+    elif operation is not None:
+        message = f"Итог операции {operation.pk} не подтверждён. Обратитесь к администратору."
+    else:
+        message = "Изменение не подтверждено. Проверьте карточку документа или обратитесь к администратору."
+    form.add_error(None, message)
+    return 503
+
+
 @never_cache
 @login_required
 @permission_required(("documents.view_document", "documents.change_document"), raise_exception=True)
@@ -484,19 +504,8 @@ def reclassify(request, pk):
     except ReclassificationConflict as error:
         form.add_error(None, error.messages)
         return rejected(409)
-    except ValidationError as error:
-        if operation is None:
-            form.add_error(None, error.messages)
-            return rejected(400)
-        logger.exception("Переклассификация %s требует восстановления", operation.pk)
-        form.add_error(None, f"Операция {operation.pk} не завершена. Обратитесь к администратору.")
-        return rejected(503)
-    except (OSError, ValueError, DatabaseError, subprocess.SubprocessError):
-        logger.exception("Изменение классификации документа %s не завершено", pk)
-        form.add_error(
-            None, "Изменение не подтверждено. Проверьте карточку документа или обратитесь к администратору.",
-        )
-        return rejected(503)
+    except (ValidationError, OSError, ValueError, DatabaseError, subprocess.SubprocessError) as error:
+        return rejected(_movement_failure(form, error, operation=operation, document_id=pk))
     return redirect("documents:detail", pk=pk)
 
 
@@ -558,19 +567,8 @@ def lifecycle(request, pk, *, kind):
     except ReclassificationConflict as error:
         form.add_error(None, error.messages)
         return response(409)
-    except ValidationError as error:
-        if operation is None:
-            form.add_error(None, error.messages)
-            return response(400)
-        logger.exception("Перемещение %s требует восстановления", operation.pk)
-        form.add_error(None, f"Операция {operation.pk} не завершена. Обратитесь к администратору.")
-        return response(503)
-    except (OSError, ValueError, DatabaseError, subprocess.SubprocessError):
-        logger.exception("Перемещение документа %s не завершено", pk)
-        form.add_error(
-            None, "Изменение не подтверждено. Проверьте карточку документа или обратитесь к администратору.",
-        )
-        return response(503)
+    except (ValidationError, OSError, ValueError, DatabaseError, subprocess.SubprocessError) as error:
+        return response(_movement_failure(form, error, operation=operation, document_id=pk))
     return redirect("documents:detail", pk=pk)
 
 
