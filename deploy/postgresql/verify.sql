@@ -332,6 +332,19 @@ WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready AND i.indislive
     OR pg_get_indexdef(i.indexrelid) IS DISTINCT FROM
         $index$CREATE INDEX tasks_notice_order_idx ON public.tasks_notification USING btree (recipient_id, created_at DESC, id DESC)$index$
 UNION ALL
+SELECT CASE WHEN i.indexrelid IS NULL THEN 'нет индекса: ' ELSE 'изменён индекс: ' END
+       || 'public.' || expected.index_name
+FROM (VALUES
+    ('documents_live_order_idx',
+     $index$CREATE INDEX documents_live_order_idx ON public.documents_document USING btree (registered_at DESC, id DESC) WHERE (NOT is_deleted)$index$),
+    ('documents_live_path_idx',
+     $index$CREATE INDEX documents_live_path_idx ON public.documents_document USING btree (relative_path varchar_pattern_ops) WHERE (NOT is_deleted)$index$)
+) AS expected(index_name, definition)
+LEFT JOIN pg_index AS i ON i.indrelid = to_regclass('public.documents_document')
+    AND i.indexrelid = to_regclass('public.' || expected.index_name)
+WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready AND i.indislive AND NOT i.indisunique)
+    OR pg_get_indexdef(i.indexrelid) IS DISTINCT FROM expected.definition
+UNION ALL
 SELECT 'нет или изменён FK: public.' || expected.table_name || '.' || expected.column_name
 FROM required_fks AS expected
 WHERE NOT EXISTS (

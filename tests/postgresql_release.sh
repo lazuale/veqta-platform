@@ -112,7 +112,7 @@ ROLLBACK;
 SQL
 echo 'B03: прежний CHECK пропустил результат без SHA-256 (запись откатана)'
 # P5: индекс применяется поверх схемы P4 с существующим уведомлением.
-python manage.py migrate documents --noinput
+python manage.py migrate documents 0009 --noinput
 python manage.py migrate tasks 0013 --noinput
 python manage.py shell --no-imports <<'PY'
 from django.db import connection
@@ -128,19 +128,110 @@ with connection.cursor() as cursor:
 print("P5: исходная схема P4 с существующим уведомлением: PASS")
 PY
 psql -XAtw -d veqta_dev -c 'SELECT row_to_json(n) FROM tasks_notification n ORDER BY id' > "$lab/p5-before.json"
-python manage.py migrate --noinput
+python manage.py migrate tasks 0014 --noinput
 psql -XAtw -d veqta_dev -c 'SELECT row_to_json(n) FROM tasks_notification n ORDER BY id' > "$lab/p5-after.json"
 diff -u "$lab/p5-before.json" "$lab/p5-after.json"
 echo 'P5: аддитивная миграция, исходные уведомления сохранены: PASS'
+
+# P6: регистрируем реальный оригинал и результат задачи на полной схеме P5.
+python manage.py shell --no-imports <<'PY'
+import os
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import override_settings
+
+from directories.models import Direction, Organization
+from documents.models import ArchivePolicy, Document, DocumentType, OrganizationScope
+from documents.registration import register_employee_original
+from documents.storage import stage_upload
+from tasks.models import DocumentRole, TaskStatus
+from tasks.services import register_task
+
+actor = get_user_model().objects.get(username="foundation-probe")
+direction = Direction.objects.create(code="p6_probe", name="Проверка P6")
+organization = Organization.objects.create(name="Организация P6", external_id="p6-probe")
+kind = DocumentType.objects.create(code="p6_probe", name="Оригинал P6")
+ArchivePolicy.objects.create(direction=direction, folder="Проверка P6", monthly=True)
+archive = Path(os.environ["PGHOST"]) / "p6-archive"
+staging = Path(os.environ["PGHOST"]) / "p6-staging"
+archive.mkdir()
+staging.mkdir()
+staged = stage_upload(staging, [b"P6 original before migration"])
+metadata = Document(title="Оригинал до P6", document_type=kind, direction=direction,
+    organization_scope=OrganizationScope.ORGANIZATIONS,
+    document_date=date(2026, 12, 14), original_filename="p6.pdf")
+with (
+    patch("documents.registration.storage_roots", return_value=(archive, staging)),
+    override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive"),
+):
+    document = register_employee_original(
+        actor=actor, document=metadata, staged=staged, organization_ids=[organization.pk],
+    )
+assert (archive / document.relative_path).read_bytes() == b"P6 original before migration"
+assert not staged.path.exists()
+task = register_task(
+    actor=actor, registration_key=uuid4(), status=TaskStatus.COMPLETED, result="",
+    organizations=[organization], title="Результат до P6", description="Основание",
+    direction=direction, period_start=None, period_end=None, due_at=None, priority=1,
+    result_document_ids=[document.pk],
+)
+assert document.events.count() == 1
+assert task.document_links.get(role=DocumentRole.RESULT).document_id == document.pk
+assert task.events.get(kind="completed").details["result_documents"][0]["sha256"] == document.sha256
+with connection.cursor() as cursor:
+    cursor.execute("SELECT to_regclass('public.documents_live_order_idx'), "
+                   "to_regclass('public.documents_live_path_idx')")
+    assert cursor.fetchone() == (None, None)
+print("P6: схема P5 с оригиналом и документальным результатом: PASS")
+PY
+p6_facts() {
+    psql -XAtw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+SELECT format('SELECT %L, row_to_json(t)::text FROM public.%I t ORDER BY row_to_json(t)::text',
+              tablename, tablename)
+FROM pg_tables
+WHERE schemaname = 'public' AND tablename ~ '^(documents|tasks)_'
+ORDER BY tablename \gexec
+SQL
+}
+p6_originals() {
+    find "$lab/p6-archive" -type f -print0 | sort -z | xargs -0 sha256sum
+}
+p6_facts > "$lab/p6-before.json"
+p6_originals > "$lab/p6-before.sha256"
+python manage.py migrate --noinput
+p6_facts > "$lab/p6-after.json"
+p6_originals > "$lab/p6-after.sha256"
+diff -u "$lab/p6-before.json" "$lab/p6-after.json"
+diff -u "$lab/p6-before.sha256" "$lab/p6-after.sha256"
+echo 'P6: аддитивная миграция, строки Tasks/Documents и байты оригинала сохранены: PASS'
 python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 4 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is not None and t.events.get(kind="deleted").text == "Ошибка регистрации"; print("Данные G03a/G03b/G03c/G03d сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
 psql -XAtw -d veqta_dev -c "SELECT 'P2 created: ' || pg_get_indexdef('public.tasks_event_anchor_idx'::regclass)"
 psql -XAtw -d veqta_dev -c "SELECT 'P5 created: ' || pg_get_indexdef('public.tasks_notice_order_idx'::regclass)"
+p6_indexes() {
+    psql -XAtw -d "$1" -v ON_ERROR_STOP=1 <<'SQL'
+SELECT pg_get_indexdef(indexrelid), indisvalid, indisready, indislive
+FROM pg_index
+WHERE indrelid = 'public.documents_document'::regclass
+    AND indexrelid IN ('public.documents_live_order_idx'::regclass, 'public.documents_live_path_idx'::regclass)
+ORDER BY indexrelid::regclass::text;
+SQL
+}
+p6_indexes veqta_dev > "$lab/p6-indexes.txt"
+cat "$lab/p6-indexes.txt"
 python -m scripts.database_access
 python manage.py migrate --check
 
 psql -Xw -d postgres -f tests/postgresql.sql
 python manage.py test tests --settings=tests.settings --keepdb --noinput --verbosity 2
+p6_indexes test_veqta_dev > "$lab/p6-clean-indexes.txt"
+diff -u "$lab/p6-indexes.txt" "$lab/p6-clean-indexes.txt"
+echo 'P6: физические индексы чистой тестовой базы совпадают: PASS'
 
 export DB_PASSWORD=$runtime_password DB_USER=svc_platform_dev DJANGO_SETTINGS_MODULE=config.settings
 python manage.py check
@@ -307,6 +398,8 @@ for statement in (
     "UPDATE tasks_taskevent SET text = text",
     "DROP INDEX public.tasks_event_anchor_idx",
     "DROP INDEX public.tasks_notice_order_idx",
+    "DROP INDEX public.documents_live_order_idx",
+    "DROP INDEX public.documents_live_path_idx",
     "DELETE FROM tasks_task WHERE false",
     "DELETE FROM tasks_taskevent",
     "TRUNCATE tasks_taskevent",
@@ -428,6 +521,7 @@ print(json.dumps(facts, default=str, ensure_ascii=False, sort_keys=True))
 PY
 }
 restore_facts > "$lab/source-facts.json"
+p6_facts > "$lab/p6-source-facts.json"
 source scripts/server_backup.sh
 backup_receipt=$(veqta_archive_database "$lab")
 sha256sum --check --strict <<< "$backup_receipt"
@@ -442,12 +536,56 @@ python -m scripts.database_access
 python manage.py migrate --check
 restore_facts > "$lab/restored-facts.json"
 diff -u "$lab/source-facts.json" "$lab/restored-facts.json"
+p6_indexes veqta_dev > "$lab/p6-restored-indexes.txt"
+diff -u "$lab/p6-indexes.txt" "$lab/p6-restored-indexes.txt"
+p6_facts > "$lab/p6-restored-facts.json"
+diff -u "$lab/p6-source-facts.json" "$lab/p6-restored-facts.json"
+sha256sum --check --strict "$lab/p6-before.sha256"
+echo 'P6: индексы и предметные строки восстановлены, исходный файл неизменен: PASS'
 echo 'Восстановление Tasks/Documents: факты, связи, история, роли и физические гарантии: PASS'
 
 # PERF-CI: только явный диагностический проход в одноразовом кластере после restore.
 if [[ "${VEQTA_PERF_CI:-0}" == 1 ]]; then
     VEQTA_PERF_LAB="$lab" python manage.py shell --no-imports < tests/perf_ci.py
 fi
+
+# P6: каждый тип дрейфа проверяется отдельно на восстановленной схеме.
+p6_drift() {
+    local expected=$1 statement=$2 correction=$3 output
+    psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 -c "SET ROLE svc_platform_dev_migrator; $statement"
+    if output=$(python -m scripts.database_access 2>&1); then
+        echo "FAIL: пропущено отклонение $expected" >&2
+        exit 1
+    fi
+    if ! grep -Fxq "$expected" <<< "$output"; then
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+    psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 -c "SET ROLE svc_platform_dev_migrator; $correction"
+    python -m scripts.database_access
+    echo "P6: $expected: PASS"
+}
+p6_order='CREATE INDEX documents_live_order_idx ON public.documents_document (registered_at DESC, id DESC) WHERE NOT is_deleted'
+p6_path='CREATE INDEX documents_live_path_idx ON public.documents_document (relative_path varchar_pattern_ops) WHERE NOT is_deleted'
+drop_order='DROP INDEX public.documents_live_order_idx'
+drop_path='DROP INDEX public.documents_live_path_idx'
+p6_drift 'нет индекса: public.documents_live_order_idx' "$drop_order" "$p6_order"
+p6_drift 'нет индекса: public.documents_live_path_idx' "$drop_path" "$p6_path"
+p6_drift 'изменён индекс: public.documents_live_order_idx' \
+    "$drop_order; CREATE INDEX documents_live_order_idx ON public.documents_document (id DESC, registered_at DESC) WHERE NOT is_deleted" \
+    "$drop_order; $p6_order"
+p6_drift 'изменён индекс: public.documents_live_order_idx' \
+    "$drop_order; CREATE INDEX documents_live_order_idx ON public.documents_document (registered_at, id DESC) WHERE NOT is_deleted" \
+    "$drop_order; $p6_order"
+p6_drift 'изменён индекс: public.documents_live_order_idx' \
+    "$drop_order; CREATE INDEX documents_live_order_idx ON public.documents_document (registered_at DESC, id DESC)" \
+    "$drop_order; $p6_order"
+p6_drift 'изменён индекс: public.documents_live_path_idx' \
+    "$drop_path; CREATE INDEX documents_live_path_idx ON public.documents_document (relative_path varchar_pattern_ops) WHERE is_deleted" \
+    "$drop_path; $p6_path"
+p6_drift 'изменён индекс: public.documents_live_path_idx' \
+    "$drop_path; CREATE INDEX documents_live_path_idx ON public.documents_document (relative_path) WHERE NOT is_deleted" \
+    "$drop_path; $p6_path"
 
 # P2: отдельно проверяем отсутствие и неверное определение нового индекса.
 psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'

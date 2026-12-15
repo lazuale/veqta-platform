@@ -91,6 +91,19 @@ class Document(models.Model):
         verbose_name_plural = "Документы"
         ordering: ClassVar[list[str]] = ["-registered_at", "-pk"]
         default_permissions = ("add", "change", "view")
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=["-registered_at", "-id"],
+                condition=Q(is_deleted=False),
+                name="documents_live_order_idx",
+            ),
+            models.Index(
+                fields=["relative_path"],
+                opclasses=["varchar_pattern_ops"],
+                condition=Q(is_deleted=False),
+                name="documents_live_path_idx",
+            ),
+        ]
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.CheckConstraint(condition=Q(title__regex=r"\S", original_filename__regex=r"\S"), name="documents_doc_content_ck"),
             models.CheckConstraint(condition=Q(organization_scope__in=OrganizationScope.values), name="documents_doc_scope_ck"),
