@@ -14,6 +14,7 @@ from directories.models import Department, Direction, Organization
 from documents.models import Document, DocumentMovement
 
 from .models import DocumentRole, Task, TaskDocument, TaskEvent, TaskPriority, TaskStatus
+from .notifications import record_task_event
 
 
 class TaskConflict(Exception):
@@ -234,7 +235,7 @@ def record_document_link(*, task, document, actor_id, kind, role, text="", comma
         details["registration_id"] = str(registration_id)
     task.version += 1
     task.save(update_fields=["version"])
-    TaskEvent.objects.create(
+    record_task_event(
         task=task, actor_id=actor_id, kind=kind, text=text, command_key=command_key, details=details,
     )
 
@@ -334,21 +335,21 @@ def register_task(
         TaskDocument.objects.bulk_create([
             TaskDocument(task=task, document_id=pk, role=DocumentRole.RESULT) for pk in ids
         ])
-    TaskEvent.objects.create(
+    record_task_event(
         task=task, actor=actor, kind=TaskEvent.Kind.REGISTERED,
         created_at=task.created_at,
         details=details | {"due_set_by_management": actor.has_perm("tasks.change_task")}, text=wait_reason,
         next_assignee=task.assignee,
     )
     if status == TaskStatus.IN_PROGRESS:
-        TaskEvent.objects.create(task=task, actor=actor, kind=TaskEvent.Kind.TAKEN, created_at=task.created_at)
+        record_task_event(task=task, actor=actor, kind=TaskEvent.Kind.TAKEN, created_at=task.created_at)
     if basis is not None:
         record_document_link(
             task=task, document=basis, actor_id=actor.pk,
             kind=TaskEvent.Kind.DOCUMENT_ATTACHED, role=DocumentRole.BASIS,
         )
     if status == TaskStatus.COMPLETED:
-        TaskEvent.objects.create(
+        record_task_event(
             task=task, actor=actor, kind=TaskEvent.Kind.COMPLETED, created_at=task.created_at,
             text=result, details=completion,
         )
@@ -558,7 +559,7 @@ def apply_command(
     if kind != TaskEvent.Kind.COMMENT:
         task.version += 1
         task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason", "deleted_at", *edited_fields])
-    TaskEvent.objects.create(
+    record_task_event(
         task=task, actor=actor, kind=kind, text=text, command_key=command_key, created_at=now,
         details=details, previous_assignee_id=previous_assignee_id, next_assignee_id=next_assignee_id,
     )
