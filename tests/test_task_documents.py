@@ -15,7 +15,7 @@ from django.utils import timezone
 from directories.models import Direction, Organization
 from documents.models import Document, DocumentEvent, DocumentMovement, DocumentType
 from tasks.document_operations import change_task_document
-from tasks.models import DocumentRole, Task, TaskDocument, TaskEvent, TaskStatus
+from tasks.models import DocumentRole, Notification, Task, TaskDocument, TaskEvent, TaskStatus
 from tasks.services import TaskConflict, apply_command, register_task
 
 
@@ -57,6 +57,27 @@ class TaskDocumentTests(TestCase):
             "command_key": uuid4(), "document_id": self.document.pk, "role": DocumentRole.BASIS,
             **overrides,
         }
+
+    def test_document_notifications_recipient_and_permission(self):
+        command = self.command()
+        change_task_document(**command)
+        change_task_document(**command)
+        notice = Notification.objects.get(event__task=self.task)
+        self.assertEqual(notice.recipient_id, self.owner.pk)
+        self.assertEqual(notice.event.kind, "document_attached")
+        self.other.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        self.task.refresh_from_db()
+        change_task_document(**self.command(kind=TaskEvent.Kind.DOCUMENT_DETACHED, text="Не относится"))
+        self.assertEqual(Notification.objects.filter(recipient=self.owner, event__task=self.task).count(), 2)
+        self.client.force_login(self.owner)
+        url = reverse("tasks:notifications")
+        self.assertEqual(self.client.get(url).context["page"].paginator.count, 2)
+        self.owner.user_permissions.remove(Permission.objects.get(content_type__app_label="documents", codename="view_document"))
+        response = self.client.get(url)
+        self.assertEqual(response.context["page"].paginator.count, 0)
+        self.assertEqual(response.context["unread_notifications"], 0)
+        self.assertEqual(self.client.post(reverse("tasks:notification_read", args=[notice.pk])).status_code, 404)
+        self.assertNotContains(response, self.document.title)
 
     def test_one_original_multiple_tasks_and_roles(self):
         command = self.command()

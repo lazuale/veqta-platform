@@ -11,6 +11,14 @@
         </div>
         <div class="d-flex align-items-center gap-2 ms-auto">
             {% if user.is_authenticated %}
+            {% if notifications_available %}
+                <a class="btn btn-outline-secondary d-flex align-items-center gap-1" href="{% url 'tasks:notifications' %}"
+                   aria-label="Уведомления, непрочитанных {{ unread_notifications }}">
+                    <span data-vq-icon="bell" aria-hidden="true"></span>
+                    <span>Уведомления</span>
+                    {% if unread_notifications %}<span class="badge text-bg-primary">{{ unread_notifications }}</span>{% endif %}
+                </a>
+            {% endif %}
             <div class="dropdown">
                 <button class="btn p-1 d-flex align-items-center gap-2 dropdown-toggle" type="button"
                         data-bs-toggle="dropdown" aria-expanded="false"

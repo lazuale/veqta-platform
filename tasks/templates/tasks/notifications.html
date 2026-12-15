@@ -1,0 +1,64 @@
+{% extends "portal/app_shell.html" %}
+{% block title %}Уведомления — VEQTA{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h3 mb-1">Уведомления</h1>
+        <p class="small text-body-secondary mb-0">История фактов и проверок сроков. Прочтение не означает выполнение работы.</p>
+    </div>
+    {% if unread_notifications %}
+        <form method="post" action="{% url 'tasks:notifications_read_all' %}">
+            {% csrf_token %}
+            <button class="btn btn-outline-secondary">Отметить все прочитанными</button>
+        </form>
+    {% endif %}
+</header>
+<div class="card">
+    <ul class="list-group list-group-flush">
+        {% for notice in page %}
+            <li class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div>
+                    <div class="{% if not notice.read_at %}fw-semibold{% else %}text-body-secondary{% endif %}">
+                        {% if notice.kind == 'event' %}
+                            {% if notice.event.kind == 'assigned' or notice.event.kind == 'claimed' %}
+                                {% if notice.event.next_assignee_id == user.pk %}Вам назначена задача{% else %}Ответственность передана другому сотруднику{% endif %}
+                            {% else %}
+                                {{ notice.event.get_kind_display }}
+                            {% endif %}
+                        {% elif notice.kind == 'due_soon' %}На момент проверки приближался срок исполнения
+                        {% elif notice.kind == 'overdue' %}На момент проверки срок исполнения истёк
+                        {% elif notice.kind == 'wait_due' %}На момент проверки срок ожидания истёк
+                        {% else %}Поручение завершено{% endif %}
+                    </div>
+                    {% if notice.kind == 'event' and notice.event.kind == 'edited' %}
+                        <div class="small text-body-secondary">
+                            Изменены сведения:{% for key, change in notice.event.details.differences.items %}
+                                {% if key == 'due_at' %} срок{% elif key == 'priority' %} приоритет{% elif key == 'title' %} наименование{% elif key == 'description' %} содержание{% elif key == 'direction' or key == 'additional_direction' %} направление{% elif key == 'organizations' %} организации{% else %} отчётный период{% endif %}{% if not forloop.last %},{% else %}.{% endif %}
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                    <a class="text-break" href="{% url 'tasks:detail' notice.event.task_id %}">З-{{ notice.event.task_id }} · {{ notice.event.task.title }}</a>
+                    <div class="small text-body-secondary">{{ notice.created_at|date:"d.m.Y H:i" }} · {% if notice.read_at %}Прочитано{% else %}Не прочитано{% endif %}</div>
+                </div>
+                {% if not notice.read_at %}
+                    <form method="post" action="{% url 'tasks:notification_read' notice.pk %}">
+                        {% csrf_token %}
+                        <button class="btn btn-sm btn-outline-secondary">Прочитано</button>
+                    </form>
+                {% endif %}
+            </li>
+        {% empty %}
+            <li class="list-group-item text-body-secondary">Уведомлений пока нет.</li>
+        {% endfor %}
+    </ul>
+    {% if page.has_other_pages %}
+        <nav class="card-footer bg-body d-flex justify-content-between align-items-center gap-2" aria-label="Страницы уведомлений">
+            <span class="small text-body-secondary">{{ page.start_index }}–{{ page.end_index }} из {{ page.paginator.count }}</span>
+            <div class="d-flex gap-2">
+                {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?page={{ page.previous_page_number }}">Предыдущая</a>{% endif %}
+                {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="?page={{ page.next_page_number }}">Следующая</a>{% endif %}
+            </div>
+        </nav>
+    {% endif %}
+</div>
+{% endblock %}

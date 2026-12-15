@@ -1,12 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
 from configparser import ConfigParser
 from datetime import timedelta
+from io import StringIO
 from pathlib import Path
 from threading import Barrier
 from time import monotonic
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import close_old_connections, connection, connections
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
@@ -138,6 +142,21 @@ class NotificationTimeTests(TestCase):
         self.assertEqual(counts["created"], 0)
         print(f"G05-N TIME: candidates=21; events=41 SQL; first={len(first)} SQL/{elapsed:.3f}s; "
               f"repeat={len(repeat)} SQL/{monotonic() - started:.3f}s", flush=True)
+
+    def test_command_first_run_and_inconsistent_exit(self):
+        task = self.create(due_at=self.now)
+        output, errors = StringIO(), StringIO()
+        with patch("tasks.management.commands.task_notifications.timezone.now", return_value=self.now):
+            call_command("task_notifications", stdout=output, stderr=errors)
+            self.assertIn("created=1", output.getvalue())
+            call_command("task_notifications", stdout=output, stderr=errors)
+            self.assertIn("existing=1", output.getvalue())
+            broken = self.create(due_at=None)
+            Task.objects.filter(pk=broken.pk).update(due_at=self.now)
+            with self.assertRaises(CommandError):
+                call_command("task_notifications", stdout=output, stderr=errors)
+        self.assertIn(f"task={broken.pk}", errors.getvalue())
+        self.assertEqual(self.timed(task).count(), 1)
 
     def test_timer_contract(self):
         for env in ("dev", "prod"):

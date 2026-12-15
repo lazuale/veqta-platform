@@ -78,3 +78,15 @@ def record_task_event(**fields):
     event = TaskEvent.objects.create(**fields)
     deliver_event(event)
     return event
+
+
+def available_notifications(actor):
+    """Одна область видимости списка, счётчика и операций прочтения."""
+    if not actor.is_authenticated or not actor.is_active or not actor.has_perm("tasks.view_task"):
+        return Notification.objects.none()
+    notices = Notification.objects.filter(recipient=actor, event__task__deleted_at__isnull=True)
+    if not is_management(actor.pk):
+        notices = notices.filter(management_only=False)
+    if not actor.has_perm("documents.view_document"):
+        notices = notices.exclude(event__kind__in=DOCUMENT_EVENTS)
+    return notices

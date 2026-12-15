@@ -140,6 +140,8 @@ from documents.models import ArchivePolicy, Document, DocumentType, Organization
 from documents.storage import stage_upload
 from tasks.document_operations import register_task_original
 from tasks.models import DocumentRole, Notification, TaskEvent, TaskStatus
+from tasks.notification_times import sync_time_notifications
+from tasks.notifications import available_notifications
 from tasks.services import apply_command, register_task
 
 User = get_user_model()
@@ -235,16 +237,41 @@ assert event.text == "" and event.details == {
 print("Runtime: регистрация выполненной работы и повтор с тем же UUID: PASS")
 
 assignment = task.events.get(kind=TaskEvent.Kind.ASSIGNED)
-notice, _ = Notification.objects.get_or_create(recipient=target, event=assignment, kind=Notification.Kind.EVENT)
-assert Notification.objects.filter(pk=notice.pk).update(read_at=timezone.now()) == 1
+notice = Notification.objects.get(recipient=target, event=assignment, kind=Notification.Kind.EVENT)
+assert available_notifications(target).filter(pk=notice.pk).update(read_at=timezone.now()) == 1
 notice.refresh_from_db()
 assert notice.read_at is not None and not notice.management_only
 print("Runtime Notification: INSERT/SELECT/read_at UPDATE: PASS")
+
+boss = User.objects.create_user(username="notification-manager")
+boss.user_permissions.add(*Permission.objects.filter(content_type__app_label="tasks",
+                                                      codename__in=("view_task", "change_task")))
+now = timezone.now()
+timed = register_task(
+    actor=target, registration_key=uuid4(), status=TaskStatus.IN_PROGRESS,
+    result="", organizations=[], title="Проверка временного уведомления", description="Основание",
+    direction=task.direction, period_start=None, period_end=None, due_at=now, priority=3,
+)
+errors = []
+counts = sync_time_notifications(now, report=errors.append)
+assert not errors and counts["created"] == 2
+assert not Notification.objects.filter(event__task=timed, recipient=actor).exists()
+notice = Notification.objects.get(event__task=timed, recipient=boss, kind="overdue")
+assert notice.management_only
+assert available_notifications(boss).filter(pk=notice.pk).update(read_at=now) == 1
+apply_command(task_id=timed.pk, actor=target, kind=TaskEvent.Kind.ASSIGNED,
+              version=1, command_key=uuid4(), text="Передача", assignee=boss)
+counts = sync_time_notifications(now, report=errors.append)
+notice.refresh_from_db()
+assert not errors and counts["created"] == 0 and counts["promoted"] == 1
+assert not notice.management_only and notice.read_at == now
+print("Runtime Notification: time command, explicit management, promotion and retained read_at: PASS")
 
 def expect_denial(statement, state, constraint=None):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(statement)
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             raise AssertionError(f"Runtime выполнила запрещённую операцию: {statement}")
     except DatabaseError as error:
         cause = error.__cause__
@@ -288,7 +315,16 @@ expect_denial(
     "SELECT recipient_id,event_id,kind,management_only,created_at FROM tasks_notification LIMIT 1",
     "23505", "tasks_notification_semantic_uq",
 )
-print("Запреты Runtime: SQLSTATE 42501 и точные ограничения 23514/23505: PASS")
+with connection.cursor() as cursor:
+    cursor.execute("SELECT conname FROM pg_constraint WHERE conrelid = 'tasks_notification'::regclass "
+                   "AND confrelid = 'tasks_taskevent'::regclass")
+    notification_fk = cursor.fetchone()[0]
+expect_denial(
+    "INSERT INTO tasks_notification (recipient_id,event_id,kind,management_only,created_at) "
+    "SELECT recipient_id,-1,kind,management_only,created_at FROM tasks_notification LIMIT 1",
+    "23503", notification_fk,
+)
+print("Запреты Runtime: SQLSTATE 42501 и точные ограничения 23514/23505/23503: PASS")
 PY
 for role in svc_platform_dev svc_platform_dev_migrator svc_platform_prod svc_platform_prod_migrator; do
     case "$role" in
@@ -336,7 +372,8 @@ completed = Task.objects.get(title="Выполненная работа с ор�
 link = TaskDocument.objects.get(task=task, document=document)
 result_link = TaskDocument.objects.get(task=completed, document=document)
 intent = TaskDocumentRegistration.objects.select_related("registration").get(task=task)
-task_ids = [task.pk, historical.pk, completed.pk]
+timed = Task.objects.get(title="Проверка временного уведомления")
+task_ids = [task.pk, historical.pk, completed.pk, timed.pk]
 facts = {
     "organization": [organization.pk, organization.name, organization.external_id],
     "tasks": list(Task.objects.filter(pk__in=task_ids).order_by("pk").values(
@@ -386,6 +423,10 @@ psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE svc_platform_dev_migrator;
 ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_semantic_uq;
+SELECT format('ALTER TABLE public.tasks_notification DROP CONSTRAINT %I', conname)
+FROM pg_constraint WHERE conrelid = 'public.tasks_notification'::regclass
+    AND confrelid = 'public.tasks_taskevent'::regclass \gexec
 GRANT UPDATE (kind) ON public.tasks_notification TO svc_platform_dev;
 REVOKE UPDATE (read_at) ON public.tasks_notification FROM svc_platform_dev;
 ALTER TABLE public.tasks_task DROP CONSTRAINT tasks_task_wait_valid;
@@ -406,6 +447,8 @@ if drift=$(python -m scripts.database_access 2>&1); then
 fi
 for expected in \
     'нет CHECK: public.tasks_notification.tasks_notification_kind_ck' \
+    'нет уникального индекса: public.tasks_notification_semantic_uq' \
+    'нет или изменён FK: public.tasks_notification.event_id' \
     'неверные права столбца: public.tasks_notification.kind' \
     'неверные права столбца: public.tasks_notification.read_at' \
     'нет CHECK: public.tasks_task.tasks_task_wait_valid' \

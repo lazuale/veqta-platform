@@ -1,0 +1,107 @@
+from uuid import uuid4
+
+from django.contrib.auth.models import Permission
+from django.db import connection
+from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from directories.models import Direction
+from tasks.models import Notification, TaskEvent, TaskStatus
+from tasks.services import apply_command, register_task
+from tests.test_notification_times import manager
+from tests.test_tasks import registration, worker
+
+
+class NotificationViewTests(TestCase):
+    def setUp(self):
+        self.owner = worker("owner")
+        self.other = worker("other")
+        self.manager = manager("manager")
+        self.direction = Direction.objects.create(code="fuel", name="ГСМ")
+        self.task = register_task(**registration(self.owner, self.direction, status=TaskStatus.IN_PROGRESS))
+        self.url = reverse("tasks:notifications")
+        self.client.force_login(self.owner)
+
+    def comment(self, count=1):
+        for index in range(count):
+            apply_command(task_id=self.task.pk, actor=self.other, kind=TaskEvent.Kind.COMMENT,
+                          version=1, command_key=uuid4(), text=f"Комментарий {index}")
+
+    def command(self, kind, **fields):
+        self.task.refresh_from_db()
+        apply_command(task_id=self.task.pk, actor=self.owner, kind=kind,
+                      version=self.task.version, command_key=uuid4(), **fields)
+
+    def test_list_count_csrf_read_and_history(self):
+        self.comment(2)
+        notices = list(Notification.objects.order_by("pk"))
+        response = self.client.get(self.url)
+        self.assertEqual(response.context["unread_notifications"], 2)
+        self.assertEqual(response.context["page"].paginator.count, 2)
+        self.assertEqual(Notification.objects.filter(read_at__isnull=True).count(), 2)
+        self.assertEqual(self.client.get(reverse("tasks:detail", args=[self.task.pk])).status_code, 200)
+        self.assertEqual(Notification.objects.filter(read_at__isnull=True).count(), 2)
+        read = reverse("tasks:notification_read", args=[notices[0].pk])
+        self.assertEqual(self.client.get(read).status_code, 405)
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.owner)
+        self.assertEqual(csrf.post(read).status_code, 403)
+        csrf.get(self.url)
+        self.assertEqual(csrf.post(read, HTTP_X_CSRFTOKEN=csrf.cookies["csrftoken"].value).status_code, 302)
+        notices[0].refresh_from_db()
+        moment = notices[0].read_at
+        self.client.post(read)
+        notices[0].refresh_from_db()
+        self.assertEqual(notices[0].read_at, moment)
+        self.assertEqual(self.client.get(self.url).context["unread_notifications"], 1)
+        self.command(TaskEvent.Kind.DELETED, text="Дубликат")
+        self.assertEqual(self.client.get(self.url).context["page"].paginator.count, 0)
+        self.assertEqual(self.client.post(read).status_code, 404)
+        self.command(TaskEvent.Kind.RESTORED, text="Возврат")
+        self.assertEqual(self.client.get(self.url).context["unread_notifications"], 1)
+        self.client.post(reverse("tasks:notifications_read_all"))
+        self.assertEqual(self.client.get(self.url).context["unread_notifications"], 0)
+        notices[0].refresh_from_db()
+        self.assertEqual(notices[0].read_at, moment)
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.post(read).status_code, 404)
+        self.assertEqual(self.client.get(self.url).context["page"].paginator.count, 0)
+
+    def test_permissions_and_pagination_constant_queries(self):
+        self.comment()
+        with CaptureQueriesContext(connection) as small:
+            response = self.client.get(self.url)
+        self.assertEqual(response.context["page"].paginator.count, 1)
+        self.comment(26)
+        with CaptureQueriesContext(connection) as large:
+            response = self.client.get(self.url)
+        self.assertEqual(response.context["page"].paginator.count, 27)
+        self.assertEqual(len(response.context["page"]), 25)
+        self.assertEqual(len(self.client.get(self.url, {"page": 2}).context["page"]), 2)
+        self.assertEqual(len(small), len(large))
+        print(f"G05-N LIST SQL: one={len(small)}; 25={len(large)}", flush=True)
+        self.owner.user_permissions.clear()
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.client.post(reverse("tasks:notifications_read_all")).status_code, 403)
+        self.owner.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="view_task"))
+        self.assertEqual(self.client.get(self.url).context["unread_notifications"], 27)
+
+    def test_management_revocation_and_personal_visibility(self):
+        event = self.task.events.get(kind="registered")
+        notice = Notification.objects.create(
+            recipient=self.manager, event=event, kind="overdue", management_only=True,
+        )
+        personal = Notification.objects.create(recipient=self.manager, event=event, kind="due_soon")
+        self.client.force_login(self.manager)
+        self.assertEqual(self.client.get(self.url).context["unread_notifications"], 2)
+        self.manager.user_permissions.remove(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        self.assertEqual(self.client.get(self.url).context["unread_notifications"], 1)
+        self.assertEqual(self.client.post(reverse("tasks:notification_read", args=[notice.pk])).status_code, 404)
+        self.client.post(reverse("tasks:notifications_read_all"))
+        notice.refresh_from_db()
+        personal.refresh_from_db()
+        self.assertIsNone(notice.read_at)
+        self.assertIsNotNone(personal.read_at)
+        self.manager.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        self.assertEqual(self.client.get(self.url).context["unread_notifications"], 1)

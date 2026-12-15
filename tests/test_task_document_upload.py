@@ -32,7 +32,8 @@ from documents.reclassification import prepare_lifecycle_movement
 from documents.registration import finish_registration
 from documents.storage import stage_upload
 from tasks.document_operations import register_task_original
-from tasks.models import Task, TaskDocumentRegistration, TaskEvent, TaskStatus
+from tasks.models import Notification, Task, TaskDocumentRegistration, TaskEvent, TaskStatus
+from tasks.notifications import deliver_event
 from tasks.services import TaskConflict, TaskStateConflict, apply_command, register_task
 
 
@@ -94,6 +95,35 @@ class TaskDocumentUploadTests(TransactionTestCase):
         self.assertFalse(DocumentRegistration.objects.exists())
         self.assertEqual(self.post(ticket, content=b"x" * 1024**2).status_code, 302)
         self.assertEqual(self.task.document_links.count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
+
+    def test_notification_atomic_file_recovery(self):
+        uploader = get_user_model().objects.create_user(username="uploader")
+        uploader.user_permissions.add(*self.actor.user_permissions.all())
+        self.client.force_login(uploader)
+        ticket = self.ticket()
+
+        def fail_after_notice(event):
+            deliver_event(event)
+            raise OSError("notification transaction interrupted")
+
+        with patch("tasks.notifications.deliver_event", side_effect=fail_after_notice):
+            self.assertEqual(self.post(ticket).status_code, 503)
+        intent = TaskDocumentRegistration.objects.get()
+        self.assertFalse(Notification.objects.exists())
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(self.task.document_links.exists())
+        with patch.object(Path, "unlink", side_effect=OSError("cleanup interrupted")), self.assertRaises(CommandError):
+            call_command("task_document_registrations", "--resume", str(intent.pk))
+        self.assertEqual(Document.objects.count(), 1)
+        notice = Notification.objects.get()
+        self.assertEqual(notice.recipient_id, self.actor.pk)
+        self.assertEqual(notice.event.actor_id, uploader.pk)
+        self.assertEqual(notice.event.kind, TaskEvent.Kind.DOCUMENT_ATTACHED)
+        call_command("task_document_registrations", "--resume", str(intent.pk))
+        call_command("task_document_registrations", "--resume", str(intent.pk))
+        self.assertEqual(self.post(ticket).status_code, 302)
+        self.assertEqual(Notification.objects.count(), 1)
         self.assertFalse(list(self.staging.iterdir()))
 
     def test_context_registration_and_retry(self):
@@ -480,6 +510,9 @@ class TaskDocumentUploadTests(TransactionTestCase):
         self.assertFalse(list(self.staging.iterdir()))
 
     def test_batch_recovers_failed_position_without_repeating_successes(self):
+        uploader = get_user_model().objects.create_user(username="batch-uploader")
+        uploader.user_permissions.add(*self.actor.user_permissions.all())
+        self.client.force_login(uploader)
         ticket = self.batch_ticket()
         create_event = TaskEvent.objects.create
         failed = False
@@ -498,6 +531,7 @@ class TaskDocumentUploadTests(TransactionTestCase):
             })
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.context["originals"].forms[1].result["status"], 302)
+        self.assertEqual(Notification.objects.filter(recipient=self.actor, event__task=self.task).count(), 1)
         intent = TaskDocumentRegistration.objects.get(registration__document__isnull=True)
         call_command("task_document_registrations", "--resume", str(intent.pk))
         retry = self.batch_post(ticket, **{
@@ -507,5 +541,6 @@ class TaskDocumentUploadTests(TransactionTestCase):
         self.assertEqual(Document.objects.count(), 2)
         self.assertEqual(self.task.document_links.count(), 2)
         self.assertEqual(self.task.events.filter(kind="document_attached").count(), 2)
+        self.assertEqual(Notification.objects.filter(recipient=self.actor, event__task=self.task).count(), 2)
         self.assertFalse(list(self.staging.iterdir()))
         call_command("document_reconcile", hash=True)
