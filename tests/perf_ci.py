@@ -40,7 +40,11 @@ from documents.models import (
     DocumentRegistration,
     DocumentType,
 )
-from documents.reclassification import finish_reclassification, prepare_lifecycle_movement, prepare_reclassification
+from documents.reclassification import (
+    finish_reclassification,
+    prepare_lifecycle_movement,
+    prepare_reclassification,
+)
 from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskStatus
 from tasks.notification_times import sync_time_notifications
 from tasks.services import register_task
@@ -178,7 +182,7 @@ def seed(start, end, candidates, long_history, owner, employees, dirs, org, kind
             TaskDocument.objects.bulk_create([
                 TaskDocument(task=t, document=d, role="result") for t, d in zip(tasks, documents, strict=True)
             ])
-            events = TaskEvent.objects.bulk_create([
+            TaskEvent.objects.bulk_create([
                 TaskEvent(task=t, actor=owner, kind="registered", created_at=t.created_at,
                           next_assignee=t.assignee, details={
                               "status": t.status, "due_at": t.due_at.isoformat(),
@@ -329,7 +333,7 @@ def database_profiles():
         request = RequestFactory().get("/")
         request.user = User.objects.get(pk=owner.pk)
         request.user.has_perm("tasks.view_task")  # isolate shell cost after ordinary Django auth
-        result, meter, elapsed = measure(lambda: notification_context(request))
+        result, meter, elapsed = measure(lambda request=request: notification_context(request))
         emit("SHELL", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3), unread=result["unread_notifications"])
         plans(name, "shell", meter)
         with transaction.atomic():
