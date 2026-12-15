@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -20,7 +21,7 @@ from documents.models import (
     DocumentRegistration,
     DocumentType,
 )
-from documents.registration import finish_registration, prepare_registration
+from documents.registration import accept_original, finish_registration
 from documents.storage import stage_upload
 
 
@@ -34,7 +35,11 @@ class DocumentRegistrationTests(TransactionTestCase):
         self.staging = root / "staging"
         self.archive.mkdir()
         self.staging.mkdir()
+        self.enterContext(patch("documents.registration.storage_roots", return_value=(self.archive, self.staging)))
         self.actor = get_user_model().objects.create_user(username="registrar")
+        self.actor.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="documents", codename__in=("view_document", "add_document"),
+        ))
         self.kind = DocumentType.objects.create(code="report", name="Отчёт")
         self.direction = Direction.objects.create(code="waybills", name="Путевые листы")
         ArchivePolicy.objects.create(direction=self.direction, folder="Путевые листы", monthly=True)
@@ -47,13 +52,11 @@ class DocumentRegistrationTests(TransactionTestCase):
             organization_scope="organizations", document_date=date(2026, 12, 14),
             registered_by=self.actor, original_filename="source.xlsx",
         )
-        operation = prepare_registration(document, staged, [self.org.pk], archive_root=self.archive)
+        operation = accept_original(actor=self.actor, document=document, staged=staged, organization_ids=[self.org.pk])
         return staged, operation
 
     def finish(self, operation):
-        return finish_registration(
-            operation.pk, archive_root=self.archive, staging_root=self.staging
-        )
+        return finish_registration(operation.pk)
 
     def test_registration_recovers_after_publication_and_rollback(self):
         staged, operation = self.prepare()
@@ -97,12 +100,8 @@ class DocumentRegistrationTests(TransactionTestCase):
         self.assertIsNotNone(document)
         destination = self.archive / operation.relative_path
         self.assertTrue(staged.path.samefile(destination))
-        with patch(
-            "documents.management.commands.document_registrations.storage_roots",
-            return_value=(self.archive, self.staging),
-        ):
-            output = StringIO()
-            call_command("document_registrations", "--resume", str(operation.pk), stdout=output)
+        output = StringIO()
+        call_command("document_registrations", "--resume", str(operation.pk), stdout=output)
         self.assertIn(f"Документ {document.pk} зафиксирован", output.getvalue())
         self.assertFalse(staged.path.exists())
         self.assertEqual(destination.read_bytes(), b"original")
@@ -161,21 +160,27 @@ class DocumentRegistrationTests(TransactionTestCase):
             registered_by=self.actor, original_filename="source.xlsx",
         )
         with self.assertRaises(ValidationError):
-            prepare_registration(document, staged, [self.org.pk], archive_root=self.archive)
+            accept_original(actor=self.actor, document=document, staged=staged, organization_ids=[self.org.pk])
         self.assertFalse(DocumentRegistration.objects.exists())
 
     def test_operator_lists_and_resumes_pending_registration(self):
         staged, operation = self.prepare()
+        Direction.objects.filter(pk=self.direction.pk).update(is_active=False)
+        DocumentType.objects.filter(pk=self.kind.pk).update(is_active=False)
+        Organization.objects.filter(pk=self.org.pk).update(is_active=False)
         output = StringIO()
         call_command("document_registrations", stdout=output)
         self.assertIn(str(operation.pk), output.getvalue())
-        with patch(
-            "documents.management.commands.document_registrations.storage_roots",
-            return_value=(self.archive, self.staging),
-        ):
-            call_command("document_registrations", "--resume", str(operation.pk), stdout=output)
+        call_command("document_registrations", "--resume", str(operation.pk), stdout=output)
         operation.refresh_from_db()
-        self.assertIsNotNone(operation.document_id)
+        document = operation.document
+        self.assertEqual((document.direction_id, document.document_type_id), (self.direction.pk, self.kind.pk))
+        self.assertEqual(document.organizations.get().pk, self.org.pk)
+        self.assertEqual(document.events.get().kind, DocumentEvent.Kind.REGISTERED)
+        self.assertEqual((self.archive / document.relative_path).read_bytes(), b"original")
+        call_command("document_registrations", "--resume", str(operation.pk), stdout=output)
+        self.assertEqual(DocumentRegistration.objects.get(pk=operation.pk).document_id, document.pk)
+        self.assertEqual(DocumentEvent.objects.count(), 1)
         self.assertFalse(staged.path.exists())
         output = StringIO()
         call_command("document_registrations", stdout=output)
@@ -185,37 +190,33 @@ class DocumentRegistrationTests(TransactionTestCase):
         staged, operation = self.prepare()
         parent = (self.archive / operation.relative_path).parent
         command = ("--abandon", str(operation.pk), "--reason", "Утрата")
-        with patch(
-            "documents.management.commands.document_registrations.storage_roots",
-            return_value=(self.archive, self.staging),
-        ):
-            with self.assertRaises(CommandError):
-                call_command("document_registrations", *command)
-            staged.path.unlink()
-            parent.rmdir()
-            parent.symlink_to(parent.with_name("missing"), target_is_directory=True)
-            with self.assertRaisesMessage(CommandError, "Недопустимый каталог оригинала"):
-                call_command("document_registrations", *command)
-            self.assertTrue(parent.is_symlink())
-            parent.unlink()
-            lstat = Path.lstat
-
-            def inaccessible_directory(path, *args, **kwargs):
-                if path == parent:
-                    raise PermissionError(errno.EACCES, "Нет доступа к каталогу")
-                return lstat(path, *args, **kwargs)
-
-            with (
-                patch.object(Path, "lstat", inaccessible_directory),
-                self.assertRaisesMessage(CommandError, "Нет доступа к каталогу"),
-            ):
-                call_command("document_registrations", *command)
-            operation.refresh_from_db()
-            self.assertIsNone(operation.abandoned_at)
+        with self.assertRaises(CommandError):
             call_command("document_registrations", *command)
-            self.assertFalse(parent.exists())
-            with self.assertRaises(CommandError):
-                call_command("document_registrations", "--resume", str(operation.pk))
+        staged.path.unlink()
+        parent.rmdir()
+        parent.symlink_to(parent.with_name("missing"), target_is_directory=True)
+        with self.assertRaisesMessage(CommandError, "Недопустимый каталог оригинала"):
+            call_command("document_registrations", *command)
+        self.assertTrue(parent.is_symlink())
+        parent.unlink()
+        lstat = Path.lstat
+
+        def inaccessible_directory(path, *args, **kwargs):
+            if path == parent:
+                raise PermissionError(errno.EACCES, "Нет доступа к каталогу")
+            return lstat(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "lstat", inaccessible_directory),
+            self.assertRaisesMessage(CommandError, "Нет доступа к каталогу"),
+        ):
+            call_command("document_registrations", *command)
+        operation.refresh_from_db()
+        self.assertIsNone(operation.abandoned_at)
+        call_command("document_registrations", *command)
+        self.assertFalse(parent.exists())
+        with self.assertRaises(CommandError):
+            call_command("document_registrations", "--resume", str(operation.pk))
         operation.refresh_from_db()
         self.assertIsNotNone(operation.abandoned_at)
         self.assertIsNone(operation.document_id)
@@ -247,19 +248,15 @@ class DocumentRegistrationTests(TransactionTestCase):
         message = (
             f"Документ {document.pk} зарегистрирован, но staging отсутствует, а оригинал не подтверждён"
         )
-        with patch(
-            "documents.management.commands.document_registrations.storage_roots",
-            return_value=(self.archive, self.staging),
-        ):
-            for content in (None, b"modified"):
-                if content is not None:
-                    destination.write_bytes(content)
-                with self.subTest(content=content), self.assertRaisesMessage(CommandError, message):
-                    call_command("document_registrations", *command)
-            self.assertEqual(destination.read_bytes(), b"modified")
-            destination.write_bytes(b"original")
-            output = StringIO()
-            call_command("document_registrations", *command, stdout=output)
+        for content in (None, b"modified"):
+            if content is not None:
+                destination.write_bytes(content)
+            with self.subTest(content=content), self.assertRaisesMessage(CommandError, message):
+                call_command("document_registrations", *command)
+        self.assertEqual(destination.read_bytes(), b"modified")
+        destination.write_bytes(b"original")
+        output = StringIO()
+        call_command("document_registrations", *command, stdout=output)
         self.assertIn("Оригинал подтверждён, staging отсутствует", output.getvalue())
         self.assertEqual(DocumentRegistration.objects.get(pk=operation.pk).document_id, document.pk)
         self.assertEqual(DocumentEvent.objects.count(), 1)

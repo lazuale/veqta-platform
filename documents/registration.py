@@ -1,21 +1,23 @@
-"""Внутренний протокол регистрации. Не является пользовательским API."""
+"""Принятие намерения, публикация и восстановление оригинала."""
 
 import logging
 import stat
 import unicodedata
+from contextlib import contextmanager
 from datetime import date
+from functools import partial
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Q, Value
 from django.db.models.functions import Lower
 from django.utils import timezone
 
-from directories.models import Organization
+from config.auth import active_actor
+from directories.models import Direction, Organization
 
 from .models import (
     ArchivePolicy,
@@ -23,6 +25,7 @@ from .models import (
     DocumentEvent,
     DocumentMovement,
     DocumentRegistration,
+    DocumentType,
     OrganizationScope,
 )
 from .naming import build_archive_path
@@ -39,6 +42,12 @@ from .storage import (
 )
 
 logger = logging.getLogger(__name__)
+BATCH_MAX_FILES = 3
+
+
+def batch_registration_keys(batch_key: UUID) -> tuple[UUID, ...]:
+    """Те же UUID позиций для первого POST, повтора и проверки контекста задачи."""
+    return tuple(uuid5(batch_key, str(index)) for index in range(BATCH_MAX_FILES))
 
 
 class RegistrationConflict(ValidationError):
@@ -78,14 +87,29 @@ def _check_duplicates(sha256: str, confirmed_ids: tuple[int, ...]) -> None:
         raise DuplicateOriginals(matches)
 
 
-def active_document_actor(actor, *permissions):
-    """Актуальные штатные права при принятии нового намерения."""
-    if not actor.is_authenticated:
-        raise PermissionDenied
-    current = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
-    if current is None or not current.has_perms(permissions):
-        raise PermissionDenied
-    return current
+def _staged_key(staged, staging):
+    if staged.path.parent != staging or staged.path.is_symlink() or not staged.path.is_file():
+        raise ValueError("Оригинал должен находиться в штатном staging.")
+    key = staged.registration_key
+    verify_original(staged.path, staged)
+    return key
+
+
+def accept_original(
+    *, actor, document: Document, staged: StagedFile,
+    organization_ids=(), confirmed_duplicate_ids=(),
+) -> DocumentRegistration:
+    """Резервирует серверный путь и записывает проверенное намерение.
+
+    Для задачи вызывается под её блокировкой, в транзакции записи контекста.
+    """
+    archive, staging = storage_roots()
+    key = _staged_key(staged, staging)
+    with transaction.atomic(savepoint=False):
+        actor = active_actor(actor, "documents.view_document", "documents.add_document")
+        return _accept_original(
+            actor, document, staged, key, organization_ids, confirmed_duplicate_ids, archive,
+        )
 
 
 def register_employee_original(
@@ -93,19 +117,11 @@ def register_employee_original(
     organization_ids=(), confirmed_duplicate_ids=(),
 ) -> Document:
     """Регистрация сотрудником; staging и реквизиты подготовлены сервером."""
-    archive, staging = storage_roots()
-    if staged.path.parent != staging or staged.path.is_symlink() or not staged.path.is_file():
-        raise ValueError("Оригинал должен находиться в штатном staging.")
-    verify_original(staged.path, staged)
-    with transaction.atomic(durable=True):
-        document.registered_by = active_document_actor(
-            actor, "documents.view_document", "documents.add_document",
-        )
-        operation = _prepare_registration(
-            document, staged, organization_ids, archive_root=archive,
-            confirmed_duplicates=tuple(sorted(set(confirmed_duplicate_ids))),
-        )
-    return finish_registration(operation.pk, archive_root=archive, staging_root=staging)
+    operation = accept_original(
+        actor=actor, document=document, staged=staged, organization_ids=organization_ids,
+        confirmed_duplicate_ids=confirmed_duplicate_ids,
+    )
+    return finish_registration(operation.pk)
 
 
 def _path_taken(relative_path: str, archive_root: Path) -> bool:
@@ -128,13 +144,13 @@ def _path_taken(relative_path: str, archive_root: Path) -> bool:
     return True
 
 
-def _reserve_path(document, key, organizations, archive_root, *, current_path=None):
-    # Один административный каталог на направление; конкурентные регистрации
-    # в нём сериализуются штатной блокировкой строки политики.
-    try:
-        policy = ArchivePolicy.objects.select_for_update().get(direction_id=document.direction_id)
-    except ArchivePolicy.DoesNotExist as error:
-        raise ValidationError("Не настроено архивное размещение направления.") from error
+def _reserve_path(document, key, organizations, archive_root, *, current_path=None, source_direction_id=None):
+    # При замене держим обе политики в порядке PK до резервирования обоих путей.
+    directions = {document.direction_id, source_direction_id} - {None}
+    policies = ArchivePolicy.objects.select_for_update().filter(direction_id__in=directions).order_by("pk")
+    policy = {item.direction_id: item for item in policies}.get(document.direction_id)
+    if policy is None:
+        raise ValidationError("Не настроено архивное размещение направления.")
     names = [organization.name for organization in organizations]
     if len(names) == 1:
         target = unicodedata.normalize("NFC", names[0]).casefold()
@@ -152,18 +168,6 @@ def _reserve_path(document, key, organizations, archive_root, *, current_path=No
         if relative == current_path or not _path_taken(relative, archive_root):
             return relative
     raise ValidationError("Не удалось зарезервировать имя оригинала.")
-
-
-def prepare_archive_registration(
-    document: Document, staged: StagedFile, organization_ids=()
-) -> DocumentRegistration:
-    """Вход прикладной регистрации: путь определяет сервер, не сотрудник."""
-    archive, staging = storage_roots()
-    if staged.path.parent != staging:
-        raise ValueError("Оригинал должен находиться в штатном staging.")
-    return prepare_registration(
-        document, staged, organization_ids, archive_root=archive,
-    )
 
 
 def registration_payload(document: Document, staged: StagedFile, organization_ids) -> dict:
@@ -184,85 +188,89 @@ def registration_payload(document: Document, staged: StagedFile, organization_id
     }
 
 
-def prepare_registration(
-    document: Document, staged: StagedFile, organization_ids=(), *,
-    archive_root: Path | None = None,
-    confirmed_duplicates: tuple[int, ...] | None = None,
-) -> DocumentRegistration:
-    """Фиксирует намерение до появления файла в рабочем архиве."""
-    with transaction.atomic(durable=True):
-        return _prepare_registration(
-            document, staged, organization_ids, archive_root=archive_root,
-            confirmed_duplicates=confirmed_duplicates,
-        )
-
-
-def _prepare_registration(
-    document, staged, organization_ids, *, archive_root, confirmed_duplicates,
-):
-    """Внутри уже открытой транзакции намерения."""
-    if not document._state.adding or document.pk is not None:
-        raise ValueError("Требуется новый документ.")
-    key = UUID(staged.path.stem)
-    if staged.path.name != f"{key.hex}.part":
-        raise ValueError("Недопустимый идентификатор staging.")
+def _active_classification(document, organization_ids):
     organization_ids = sorted(set(organization_ids))
     if bool(organization_ids) != (document.organization_scope == OrganizationScope.ORGANIZATIONS):
         raise ValidationError("Принадлежность документа не соответствует организациям.")
-
-    document.size_bytes = staged.size_bytes
-    document.sha256 = staged.sha256
-    if not document.direction.is_active or not document.document_type.is_active:
+    # Один порядок для регистрации, замены и переклассификации.
+    direction = Direction.objects.select_for_update(no_key=True).filter(pk=document.direction_id, is_active=True).first()
+    kind = DocumentType.objects.select_for_update(no_key=True).filter(pk=document.document_type_id, is_active=True).first()
+    if direction is None or kind is None:
         raise ValidationError("Направление и вид документа должны быть активны.")
-    organizations = list(Organization.objects.filter(pk__in=organization_ids, is_active=True))
+    organizations = list(Organization.objects.select_for_update(no_key=True).filter(
+        pk__in=organization_ids, is_active=True,
+    ).order_by("pk"))
     if len(organizations) != len(organization_ids):
         raise ValidationError("Выберите действующие организации.")
-    if confirmed_duplicates is not None:
-        _check_duplicates(staged.sha256, confirmed_duplicates)
-    if archive_root is not None:
-        document.relative_path = _reserve_path(document, key, organizations, archive_root)
+    document.direction = direction
+    document.document_type = kind
+    return organizations
+
+
+def _accept_original(
+    actor, document, staged, key, organization_ids, confirmed_duplicate_ids, archive, *, source_direction_id=None,
+):
+    if not document._state.adding or document.pk is not None or document.is_deleted or document.replaced_by_id:
+        raise ValueError("Требуется новый документ.")
+    document.registered_by = actor
+    document.size_bytes = staged.size_bytes
+    document.sha256 = staged.sha256
+    organizations = _active_classification(document, organization_ids)
+    _check_duplicates(staged.sha256, tuple(sorted(set(confirmed_duplicate_ids))))
+    document.relative_path = _reserve_path(
+        document, key, organizations, archive, source_direction_id=source_direction_id,
+    )
     document.full_clean()
-    payload = registration_payload(document, staged, organization_ids)
+    payload = registration_payload(document, staged, [organization.pk for organization in organizations])
     return DocumentRegistration.objects.create(
         pk=key, relative_path=document.relative_path, payload=payload
     )
 
 
-def finish_registration(
-    key: UUID, *, archive_root: Path, staging_root: Path, require_cleanup=False,
-) -> Document:
-    """Повторяемая публикация и регистрация; staging удаляется после COMMIT."""
+@contextmanager
+def _locked_registration(key, task_id):
+    if task_id is not None and not connection.in_atomic_block:
+        raise RuntimeError("Регистрация из задачи требует открытой транзакции Tasks.")
+    with transaction.atomic(durable=task_id is None, savepoint=False):
+        operation = DocumentRegistration.objects.select_for_update().get(pk=key)
+        intent = getattr(operation, "task_intent", None)
+        if task_id is None and intent is not None:
+            raise RegistrationConflict("Регистрация относится к задаче. Используйте task_document_registrations.")
+        if task_id is not None and (intent is None or intent.task_id != task_id):
+            raise RegistrationConflict("Идентификатор не относится к этой задаче.")
+        yield operation
+
+
+def finish_registration(key: UUID, *, require_cleanup=False, task_id=None, record_link=None) -> Document:
+    """Публикует принятое намерение, при связи записывает её в том же COMMIT."""
     if not isinstance(key, UUID):
         raise TypeError("Требуется UUID регистрации.")
-    if not staging_root.is_absolute():
-        raise ValueError("Требуется абсолютный путь к staging.")
-    staged_path = staging_root / f"{key.hex}.part"
-    with transaction.atomic(durable=True):
-        operation = DocumentRegistration.objects.select_for_update().get(pk=key)
-        if hasattr(operation, "task_intent"):
-            raise ValidationError("Завершите регистрацию через task_document_registrations --resume UUID.")
+    if (task_id is None) != (record_link is None):
+        raise ValueError("Для регистрации из задачи требуется запись связи.")
+    archive, staging = storage_roots()
+    with _locked_registration(key, task_id) as operation:
         if DocumentMovement.objects.filter(replacement_registration=operation).exists():
             # Связанный оригинал нельзя зарегистрировать отдельно от замены.
-            raise ValidationError("Завершите связанную операцию перемещения оригинала.")
+            raise RegistrationConflict("Завершите связанную операцию перемещения оригинала.")
         already_registered = operation.document_id is not None
         if already_registered:
             document = operation.document
         else:
-            document = _publish_registration(operation, archive_root, staging_root)
-    _cleanup_registration(
-        document, staged_path, archive_root, already_registered=already_registered,
-        require_cleanup=require_cleanup,
-    )
+            document = _publish_registration(operation, archive, staging)
+            if record_link is not None:
+                record_link(document)
+        transaction.on_commit(partial(
+            _cleanup_registration, document, staging / f"{key.hex}.part", archive,
+            already_registered=already_registered, require_cleanup=require_cleanup,
+        ))
     return document
 
 
-def abandon_registration(key, reason, *, archive_root, staging_root):
-    """Операторский отказ от обычной регистрации без сохранившихся файлов."""
-    with transaction.atomic(durable=True):
-        operation = DocumentRegistration.objects.select_for_update().get(pk=key)
-        if hasattr(operation, "task_intent"):
-            raise RegistrationConflict("Используйте task_document_registrations --abandon UUID.")
-        _abandon_registration(operation, reason, archive_root, staging_root)
+def abandon_registration(key, reason, *, task_id=None):
+    """Операторский отказ от регистрации без сохранившихся файлов."""
+    archive, staging = storage_roots()
+    with _locked_registration(key, task_id) as operation:
+        _abandon_registration(operation, reason, archive, staging)
 
 
 def _abandon_registration(operation, reason, archive_root, staging_root, *, replacement=None):

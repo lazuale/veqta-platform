@@ -70,10 +70,14 @@ SVG_ATTRIBUTES = {
 ALLOWED_NAMES = {".gitignore", ".gitattributes", ".python-version", "pyproject.toml"}
 VENDOR_MANIFEST = Path("docs/vendor-assets.json")
 APPLICATIONS = {"portal", "accounts", "directories", "tasks", "documents", "workwear"}
+TASK_DOCUMENT_IMPORTS = {
+    Path("tasks/document_operations.py"): {"documents.models", "documents.registration"},
+    Path("tasks/document_views.py"): {"documents.forms", "documents.models", "documents.queries", "documents.views"},
+}
 
 
 def inspect_imports(path, text):
-    """Приложения связываются через конфигурацию проекта и маршруты Django."""
+    """Tasks обращается к контрактам Documents, остальные границы односторонние."""
     app = path.parts[0]
     try:
         tree = ast.parse(text, filename=str(path))
@@ -89,6 +93,10 @@ def inspect_imports(path, text):
             continue
         for module in modules:
             target = module.split(".", 1)[0]
+            if module in TASK_DOCUMENT_IMPORTS.get(path, ()) and isinstance(node, ast.ImportFrom):
+                if any(alias.name.startswith("_") or alias.name == "*" for alias in node.names):
+                    problems.append(f"Строка {node.lineno}. Импорт закрытого имени из {module}")
+                continue
             if target in APPLICATIONS and target != app and target != "directories":
                 problems.append(f"Строка {node.lineno}. Прямой импорт {module} из приложения {app}")
     return problems

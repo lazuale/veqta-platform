@@ -60,6 +60,38 @@ def _extension(original: str) -> str:
     return extension
 
 
+def _collision_suffix(key: UUID | None) -> str:
+    return f" — {key.hex}" if key is not None else ""
+
+
+def _fit_stem(stem: str, folders: list[str], fixed: str, unc_root: str) -> str:
+    root = PureWindowsPath(unc_root)
+    if not root.is_absolute() or not root.drive.startswith("\\\\"):
+        raise ValidationError("Не задан UNC-корень архива.")
+    # MAX_PATH: 260 UTF-16 единиц с завершающим NUL.
+    units = min(255, 259 - _units(str(root.joinpath(*folders))) - 1) - _units(fixed)
+    bytes_left = 255 - len(fixed.encode("utf-8"))
+    fitted = ""
+    for char in stem:
+        units -= _units(char)
+        bytes_left -= len(char.encode("utf-8"))
+        if min(units, bytes_left) < 0:
+            break
+        fitted += char
+    fitted = fitted.rstrip(". ")
+    if not fitted:
+        raise ValidationError("Недостаточно места для имени в архивном пути.")
+    return fitted
+
+
+def _relative_path(folders, filename):
+    relative = "/".join([*folders, _component(filename)])
+    validate_archive_path(relative)
+    if len(relative) > 512:
+        raise ValidationError("Архивный путь превышает размер поля метаданных.")
+    return relative
+
+
 def build_archive_path(
     document: Document,
     organization_names: list[str],
@@ -95,45 +127,20 @@ def build_archive_path(
         parts.append(kind)
     prefix = " — ".join(parts) + " — "
     extension = _extension(document.original_filename)
-    suffix = f" — {collision_key.hex}" if collision_key is not None else ""
-
-    root = PureWindowsPath(unc_root)
-    if not root.is_absolute() or not root.drive.startswith("\\\\"):
-        raise ValidationError("Не задан UNC-корень архива.")
-    folder_path = root.joinpath(*folders)
-    # MAX_PATH: 260 UTF-16 единиц с завершающим NUL.
-    # Оставляем место для штатного [ЗАМЕНЁН] и сохраняем исходное расширение.
-    fixed = REPLACED_PREFIX + prefix + suffix + extension
-    units = min(255, 259 - _units(str(folder_path)) - 1) - _units(fixed)
-    bytes_left = 255 - len(fixed.encode("utf-8"))
-    fitted = ""
-    for char in title:
-        units -= _units(char)
-        bytes_left -= len(char.encode("utf-8"))
-        if min(units, bytes_left) < 0:
-            break
-        fitted += char
-    fitted = fitted.rstrip(". ")
-    if not fitted:
-        raise ValidationError("Недостаточно места для имени в архивном пути.")
-
-    filename = (REPLACED_PREFIX if document.replaced_by_id else "") + prefix + fitted + suffix + extension
-    relative = "/".join([*folders, _component(filename)])
-    validate_archive_path(relative)
-    if len(relative) > 512:
-        raise ValidationError("Архивный путь превышает размер поля метаданных.")
-    return relative
+    suffix = _collision_suffix(collision_key)
+    # Оставляем место для штатного [ЗАМЕНЁН] даже у действующего оригинала.
+    title = _fit_stem(title, folders, REPLACED_PREFIX + prefix + suffix + extension, unc_root)
+    history = REPLACED_PREFIX if document.replaced_by_id else ""
+    return _relative_path(folders, history + prefix + title + suffix + extension)
 
 
-def replaced_archive_path(relative_path: str, unc_root: str) -> str:
-    """Сохраняет фактический каталог и имя предыдущего оригинала."""
+def replaced_archive_path(
+    relative_path: str, original_filename: str, unc_root: str, *, collision_key: UUID | None = None,
+) -> str:
+    """Сохраняет каталог, начало фактического имени и исходное расширение."""
     folder, _, filename = relative_path.rpartition("/")
-    name = _component(REPLACED_PREFIX + filename)
-    relative = f"{folder}/{name}" if folder else name
-    validate_archive_path(relative)
-    root = PureWindowsPath(unc_root)
-    if not root.is_absolute() or not root.drive.startswith("\\\\"):
-        raise ValidationError("Не задан UNC-корень архива.")
-    if len(relative) > 512 or _units(str(root.joinpath(*relative.split("/")))) > 259:
-        raise ValidationError("Недостаточно места для префикса заменённого оригинала.")
-    return relative
+    folders = folder.split("/") if folder else []
+    extension = _extension(original_filename)
+    suffix = _collision_suffix(collision_key)
+    stem = _fit_stem(filename.removesuffix(extension), folders, REPLACED_PREFIX + suffix + extension, unc_root)
+    return _relative_path(folders, REPLACED_PREFIX + stem + suffix + extension)

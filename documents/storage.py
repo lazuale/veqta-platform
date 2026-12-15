@@ -20,6 +20,13 @@ class StagedFile:
     size_bytes: int
     sha256: str
 
+    @property
+    def registration_key(self) -> UUID:
+        key = UUID(self.path.stem)
+        if self.path.name != f"{key.hex}.part":
+            raise ValueError("Недопустимый идентификатор staging.")
+        return key
+
 
 def _directory(path: Path) -> Path:
     if not path.is_absolute():

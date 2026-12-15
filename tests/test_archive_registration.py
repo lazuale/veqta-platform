@@ -4,13 +4,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TransactionTestCase, override_settings
 
 from directories.models import Direction, Organization
 from documents.models import ArchivePolicy, Document, DocumentRegistration, DocumentType
-from documents.registration import finish_registration, prepare_archive_registration
+from documents.registration import accept_original, finish_registration
 from documents.storage import stage_upload
 
 
@@ -30,6 +31,9 @@ class ArchiveRegistrationTests(TransactionTestCase):
         roots.start()
         self.addCleanup(roots.stop)
         self.actor = get_user_model().objects.create_user(username="registrar")
+        self.actor.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="documents", codename__in=("view_document", "add_document"),
+        ))
         self.kind = DocumentType.objects.create(code="report", name="Отчёт")
         self.direction = Direction.objects.create(code="fuel", name="ГСМ")
         self.org = Organization.objects.create(name="АВМ")
@@ -39,20 +43,21 @@ class ArchiveRegistrationTests(TransactionTestCase):
             direction=self.direction, folder="02. ГСМ", monthly=True
         )
 
-    def prepare(self):
-        staged = stage_upload(self.staging, [b"synthetic original"])
+    def prepare(self, content=b"synthetic original"):
+        staged = stage_upload(self.staging, [content])
         document = Document(
             title="Расход ГСМ", document_type=self.kind, direction=self.direction,
             organization_scope="organizations", document_date=date(2026, 12, 14),
             registered_by=self.actor, original_filename="source.xlsx",
             relative_path="untrusted.xlsx",
         )
-        return staged, prepare_archive_registration(document, staged, [self.org.pk])
+        operation = accept_original(
+            actor=self.actor, document=document, staged=staged, organization_ids=[self.org.pk],
+        )
+        return staged, operation
 
     def finish(self, operation):
-        return finish_registration(
-            operation.pk, archive_root=self.archive, staging_root=self.staging
-        )
+        return finish_registration(operation.pk)
 
     def test_registration_reserves_and_publishes_without_overwrite(self):
         self.policy()
@@ -63,14 +68,14 @@ class ArchiveRegistrationTests(TransactionTestCase):
         )
         self.assertFalse((self.archive / first.relative_path).exists())
         self.assertFalse(Document.objects.exists())
-        _, second = self.prepare()
+        _, second = self.prepare(b"second original")
         self.assertNotEqual(first.relative_path, second.relative_path)
         self.assertIn(second.pk.hex, second.relative_path)
         document = self.finish(first)
         self.assertEqual((self.archive / document.relative_path).read_bytes(), b"synthetic original")
         self.assertEqual(self.finish(first).pk, document.pk)
         self.finish(second)
-        _, third = self.prepare()
+        _, third = self.prepare(b"third original")
         self.assertIn(third.pk.hex, third.relative_path)
         self.finish(third)
         self.assertEqual(Document.objects.count(), 3)

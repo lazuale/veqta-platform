@@ -3,7 +3,7 @@ import logging
 import os
 import stat
 import subprocess
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
@@ -33,7 +33,6 @@ from .reclassification import (
     ReclassificationConflict,
     classification_snapshot,
     finish_reclassification,
-    pending_movements,
     prepare_lifecycle_movement,
     prepare_reclassification,
     prepare_replacement,
@@ -42,6 +41,7 @@ from .registration import (
     DocumentRecoveryRequired,
     DuplicateOriginals,
     RegistrationConflict,
+    batch_registration_keys,
     finish_registration,
     register_employee_original,
     registration_payload,
@@ -74,7 +74,7 @@ def detail(request, pk):
         ).prefetch_related("organizations"),
         pk=pk,
     )
-    pending = pending_movements(document).first()
+    pending = document.pending_movements().first()
     related_tasks = (
         Paginator(document.task_links.select_related("task").order_by("task_id", "role"), 25)
         .get_page(request.GET.get("tasks"))
@@ -134,7 +134,7 @@ LIFECYCLE_SALT = "documents.lifecycle"
 TICKET_MAX_AGE = 3600
 
 
-def _registration_response(request, form, *, duplicates=(), confirmation="", status=200, source=None, task=None):
+def registration_response(request, form, *, duplicates=(), confirmation="", status=200, source=None, task=None):
     return render(request, "documents/register.html", {
         "form": form, "duplicates": duplicates, "confirmation": confirmation, "source": source, "task": task,
     }, status=status)
@@ -150,14 +150,14 @@ def register(request):
             {"actor": request.user.pk, "key": uuid4().hex}, salt=REGISTRATION_SALT,
         )
         form = DocumentRegistrationForm(initial={"registration_key": ticket})
-        return _registration_response(request, form)
+        return registration_response(request, form)
 
     form = DocumentRegistrationForm(request.POST, request.FILES)
     if not form.is_valid():
-        return _registration_response(request, form, status=400)
+        return registration_response(request, form, status=400)
     if len(request.FILES.getlist("original")) != 1:
         form.add_error("original", "Выберите один оригинал.")
-        return _registration_response(request, form, status=400)
+        return registration_response(request, form, status=400)
     data = form.cleaned_data
     try:
         ticket = signing.loads(
@@ -168,18 +168,18 @@ def register(request):
         key = UUID(ticket["key"])
     except (signing.BadSignature, KeyError, TypeError, ValueError):
         form.add_error(None, "Форма устарела. Откройте новую регистрацию.")
-        return _registration_response(request, form, status=400)
+        return registration_response(request, form, status=400)
 
-    result = _submit_original(request.user, form, key)
+    result = submit_original(request.user, form, key)
     if result["status"] == 302:
         return redirect("documents:detail", pk=result["document_id"])
-    return _registration_response(
+    return registration_response(
         request, form, duplicates=result.get("duplicates", ()),
         confirmation=result.get("confirmation", ""), status=result["status"],
     )
 
 
-def _resume_original(existing, payload, replacement, archive, staging, form, *, context=None, resume=None):
+def _resume_original(existing, payload, replacement, form, *, context=None, resume=None):
     if existing.abandoned_at is not None:
         form.add_error(None, "Регистрация прекращена оператором. Откройте новую форму.")
         return {"status": 409}
@@ -189,16 +189,10 @@ def _resume_original(existing, payload, replacement, archive, staging, form, *, 
     if resume is not None:
         result = resume(existing.pk, context)
         return {"status": 302, "document_id": result.pk}
-    if hasattr(existing, "task_intent"):
-        form.add_error(None, "Идентификатор относится к регистрации из задачи.")
-        return {"status": 409}
-    movement = DocumentMovement.objects.filter(replacement_registration=existing).first()
     if replacement is None:
-        if movement is not None:
-            form.add_error(None, "Идентификатор относится к замене оригинала.")
-            return {"status": 409}
-        result = finish_registration(existing.pk, archive_root=archive, staging_root=staging)
+        result = finish_registration(existing.pk)
         return {"status": 302, "document_id": result.pk}
+    movement = DocumentMovement.objects.filter(replacement_registration=existing).first()
     if (
         movement is None or movement.document_id != replacement["document_id"]
         or movement.reason != replacement["reason"] or movement.actor_id != payload["registered_by_id"]
@@ -210,7 +204,7 @@ def _resume_original(existing, payload, replacement, archive, staging, form, *, 
     return {"status": 302, "document_id": existing.document_id}
 
 
-def _submit_original(actor, form, key, *, replacement=None, context=None, submit=None, resume=None):
+def submit_original(actor, form, key, *, replacement=None, context=None, submit=None, resume=None):
     """Единственный HTTP-протокол одного оригинала, включая повтор и дубликаты."""
     data = form.cleaned_data
     original = data["original"]
@@ -220,7 +214,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
     organization_ids = [organization.pk for organization in data["organizations"]]
     intent_exists = False
     try:
-        archive, staging = storage_roots()
+        _, staging = storage_roots()
         digest = hashlib.sha256()
         size = 0
         for chunk in original.chunks():
@@ -249,7 +243,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
         if existing is not None:
             intent_exists = True
             return _resume_original(
-                existing, payload, replacement, archive, staging, form, context=context, resume=resume,
+                existing, payload, replacement, form, context=context, resume=resume,
             )
 
         try:
@@ -272,7 +266,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
                 return {"status": 409}
             staged.path.unlink()
             return _resume_original(
-                existing, payload, replacement, archive, staging, form, context=context, resume=resume,
+                existing, payload, replacement, form, context=context, resume=resume,
             )
 
         if staged != expected:
@@ -343,7 +337,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
 BATCH_SALT = "documents.batch"
 
 
-def _batch_response(request, common, originals, ticket, *, status=200, task=None):
+def batch_response(request, common, originals, ticket, *, status=200, task=None):
     return render(request, "documents/register_batch.html", {
         "common": common, "originals": originals, "ticket": ticket, "task": task,
     }, status=status)
@@ -358,13 +352,13 @@ def register_batch(request):
         ticket = signing.dumps(
             {"actor": request.user.pk, "key": uuid4().hex}, salt=BATCH_SALT,
         )
-        return _batch_response(request, DocumentMetadataForm(), BatchOriginalFormSet(), ticket)
+        return batch_response(request, DocumentMetadataForm(), BatchOriginalFormSet(), ticket)
 
     ticket = request.POST.get("batch_ticket", "")
     common = DocumentMetadataForm(request.POST)
     originals = BatchOriginalFormSet(request.POST, request.FILES)
     if not common.is_valid() or not originals.is_valid():
-        return _batch_response(request, common, originals, ticket, status=400)
+        return batch_response(request, common, originals, ticket, status=400)
     try:
         batch = signing.loads(ticket, salt=BATCH_SALT, max_age=TICKET_MAX_AGE)
         if batch["actor"] != request.user.pk:
@@ -372,17 +366,17 @@ def register_batch(request):
         batch_key = UUID(batch["key"])
     except (signing.BadSignature, KeyError, TypeError, ValueError):
         common.add_error(None, "Форма устарела. Откройте новую регистрацию группы.")
-        return _batch_response(request, common, originals, ticket, status=400)
+        return batch_response(request, common, originals, ticket, status=400)
 
-    return _process_batch(request, common, originals, ticket, batch_key)
+    return process_batch(request, common, originals, ticket, batch_key)
 
 
-def _process_batch(
+def process_batch(
     request, common, originals, ticket, batch_key, *, task=None, context=None, submit=None, resume=None,
 ):
     """Общий пакетный сценарий после проверки формы и подписанного билета."""
     def respond(status):
-        return _batch_response(request, common, originals, ticket, status=status, task=task)
+        return batch_response(request, common, originals, ticket, status=status, task=task)
 
     selected = []
     for index, row in enumerate(originals):
@@ -396,6 +390,7 @@ def _process_batch(
         common.add_error(None, "Выберите файлы суммарным размером до 1 МиБ.")
         return respond(400)
 
+    keys = batch_registration_keys(batch_key)
     prepared = []
     # Проверяем все выбранные реквизиты до первой записи.
     for index, row, original in selected:
@@ -413,7 +408,7 @@ def _process_batch(
             for field, errors in form.errors.items():
                 label = form.fields[field].label if field in form.fields else ""
                 row.add_error(None, [f"{label or ''}: {error}" for error in errors])
-        prepared.append((row, form, uuid5(batch_key, str(index))))
+        prepared.append((row, form, keys[index]))
     if any(row.errors for row, _, _ in prepared):
         return respond(400)
 
@@ -421,7 +416,7 @@ def _process_batch(
     for index, row in enumerate(originals):
         if not row.cleaned_data.get("original"):
             existing = DocumentRegistration.objects.filter(
-                pk=uuid5(batch_key, str(index)), document__isnull=False,
+                pk=keys[index], document__isnull=False,
                 payload__registered_by_id=request.user.pk,
             ).first()
             if existing is not None:
@@ -429,7 +424,7 @@ def _process_batch(
 
     status = 200
     for row, form, key in prepared:
-        row.result = _submit_original(
+        row.result = submit_original(
             request.user, form, key, context=context, submit=submit, resume=resume,
         )
         if row.result["status"] != 302:
@@ -464,7 +459,7 @@ def reclassify(request, pk):
         pk=pk,
     )
     if request.method == "GET":
-        if document.is_deleted or pending_movements(document).exists():
+        if document.is_deleted or document.pending_movements().exists():
             return redirect("documents:detail", pk=pk)
         version = signing.dumps(
             {"actor": request.user.pk, "document": pk, "snapshot": classification_snapshot(document)},
@@ -520,7 +515,7 @@ def lifecycle(request, pk, *, kind):
     deleting = kind == DocumentMovement.Kind.DELETED
     if request.method == "GET":
         if (
-            document.is_deleted == deleting or pending_movements(document).exists()
+            document.is_deleted == deleting or document.pending_movements().exists()
         ):
             return redirect("documents:detail", pk=pk)
         version = signing.dumps(
@@ -583,7 +578,7 @@ def replace_original(request, pk):
         Document.objects.prefetch_related("organizations"), pk=pk,
     )
     if request.method == "GET":
-        if source.is_deleted or source.replaced_by_id or pending_movements(source).exists():
+        if source.is_deleted or source.replaced_by_id or source.pending_movements().exists():
             return redirect("documents:detail", pk=pk)
         ticket = signing.dumps(
             {
@@ -594,14 +589,14 @@ def replace_original(request, pk):
         )
         initial = model_to_dict(source, fields=DocumentMetadataForm.Meta.fields)
         form = DocumentReplacementForm(initial={**initial, "registration_key": ticket})
-        return _registration_response(request, form, source=source)
+        return registration_response(request, form, source=source)
 
     form = DocumentReplacementForm(request.POST, request.FILES)
     if not form.is_valid():
-        return _registration_response(request, form, source=source, status=400)
+        return registration_response(request, form, source=source, status=400)
     if len(request.FILES.getlist("original")) != 1:
         form.add_error("original", "Выберите один исправленный оригинал.")
-        return _registration_response(request, form, source=source, status=400)
+        return registration_response(request, form, source=source, status=400)
     try:
         ticket = signing.loads(
             form.cleaned_data["registration_key"], salt=REPLACEMENT_SALT, max_age=TICKET_MAX_AGE,
@@ -615,12 +610,12 @@ def replace_original(request, pk):
         }
     except (signing.BadSignature, KeyError, TypeError, ValueError):
         form.add_error(None, "Форма устарела. Откройте актуальную карточку.")
-        return _registration_response(request, form, source=source, status=400)
+        return registration_response(request, form, source=source, status=400)
 
-    result = _submit_original(request.user, form, key, replacement=replacement)
+    result = submit_original(request.user, form, key, replacement=replacement)
     if result["status"] == 302:
         return redirect("documents:detail", pk=result["document_id"])
-    return _registration_response(
+    return registration_response(
         request, form, source=source, duplicates=result.get("duplicates", ()),
         confirmation=result.get("confirmation", ""), status=result["status"],
     )

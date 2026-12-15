@@ -9,22 +9,14 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from config.auth import active_actor
 from directories.models import Department, Direction, Organization
 
-from .models import DocumentRole, Task, TaskDocument, TaskEvent, TaskPriority, TaskStatus
+from .models import DocumentRole, Task, TaskEvent, TaskPriority, TaskStatus
 
 
 class TaskConflict(Exception):
     """Данные или состояние изменились, требуется осознанное новое действие."""
-
-
-def active_actor(actor, *permissions):
-    if not actor.is_authenticated:
-        raise PermissionDenied
-    current = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
-    if current is None or not current.has_perms(permissions):
-        raise PermissionDenied
-    return current
 
 
 def can_complete(actor, task):
@@ -32,32 +24,6 @@ def can_complete(actor, task):
 
 
 OPEN_STATUSES = (TaskStatus.NEW, TaskStatus.IN_PROGRESS, TaskStatus.WAITING)
-
-
-def record_document_link(*, task, document, actor_id, kind, role, text="", command_key=None, registration_id=None):
-    """Изменяет связь и журнал под блокировками вызывающей транзакции."""
-    links = TaskDocument.objects.filter(task=task, document=document, role=role)
-    if kind == TaskEvent.Kind.DOCUMENT_ATTACHED:
-        if links.exists():
-            raise TaskConflict("Документ уже прикреплён с этим назначением.")
-        TaskDocument.objects.create(task=task, document=document, role=role)
-    elif kind == TaskEvent.Kind.DOCUMENT_DETACHED:
-        if not links.exists():
-            raise TaskConflict("Связь уже отсутствует.")
-        links.delete()
-    else:
-        raise TaskConflict("Недопустимое изменение связи.")
-    details = {
-        "version": task.version, "document_id": document.pk, "role": role,
-        "document_title": document.title, "document_sha256": document.sha256,
-    }
-    if registration_id is not None:
-        details["registration_id"] = str(registration_id)
-    task.version += 1
-    task.save(update_fields=["version"])
-    TaskEvent.objects.create(
-        task=task, actor_id=actor_id, kind=kind, text=text, command_key=command_key, details=details,
-    )
 
 
 def can_take(actor, task):

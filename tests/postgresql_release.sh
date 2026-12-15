@@ -124,14 +124,20 @@ export DB_PASSWORD=$runtime_password DB_USER=svc_platform_dev DJANGO_SETTINGS_MO
 python manage.py check
 python manage.py shell <<'PY'
 from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import DatabaseError, connection, transaction
+from django.test import override_settings
 
-from config.task_documents import change_task_document
 from directories.models import Direction, Organization
-from documents.models import Document, DocumentEvent, DocumentType, OrganizationScope
+from documents.models import ArchivePolicy, Document, DocumentType, OrganizationScope
+from documents.storage import stage_upload
+from tasks.document_operations import register_task_original
 from tasks.models import DocumentRole, TaskEvent, TaskStatus
 from tasks.services import apply_command, register_task
 
@@ -149,6 +155,7 @@ target = User.objects.create_user(username="assignment-probe")
 target.user_permissions.add(
     Permission.objects.get(content_type__app_label="tasks", codename="view_task"),
     Permission.objects.get(content_type__app_label="documents", codename="view_document"),
+    Permission.objects.get(content_type__app_label="documents", codename="add_document"),
 )
 apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.ASSIGNED,
               version=1, command_key=uuid4(), text="Передача", assignee=target)
@@ -173,19 +180,30 @@ task.refresh_from_db()
 assert task.priority == 2 and task.events.count() == 8 and task.title == "Уточнённая работа"
 print("Аддитивная миграция и Runtime Tasks: PASS")
 
-# Только синтетическая метаданная запись в одноразовом кластере CI, без реального архива.
+# Штатная регистрация под Runtime, оригинал на временной файловой системе CI.
 kind = DocumentType.objects.create(code="report", name="Отчёт")
-document = Document.objects.create(title="Проверка метаданных", document_type=kind,
+ArchivePolicy.objects.create(direction=task.direction, folder="Путевые листы", monthly=True)
+metadata = Document(title="Проверка метаданных", document_type=kind,
     direction=task.direction, organization_scope=OrganizationScope.ORGANIZATIONS,
-    document_date=date(2026, 12, 14), registered_by=actor, original_filename="probe.pdf",
-    relative_path="Проверка восстановления/2026/probe.pdf", size_bytes=123, sha256="a"*64)
-document.organizations.add(organization)
-DocumentEvent.objects.create(document=document, actor=actor, kind=DocumentEvent.Kind.REGISTERED)
+    document_date=date(2026, 12, 14), original_filename="probe.pdf")
+with TemporaryDirectory() as root:
+    archive, staging = Path(root) / "archive", Path(root) / "staging"
+    archive.mkdir()
+    staging.mkdir()
+    staged = stage_upload(staging, [b"runtime registration probe"])
+    context = {"task_id": task.pk, "version": task.version, "role": DocumentRole.RESULT}
+    with (
+        patch("documents.registration.storage_roots", return_value=(archive, staging)),
+        override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive"),
+    ):
+        document = register_task_original(
+            actor=target, document=metadata, staged=staged, context=context, organization_ids=[organization.pk],
+        )
+    assert (archive / document.relative_path).read_bytes() == b"runtime registration probe"
+    assert not staged.path.exists()
 assert document.events.count() == 1
-task = change_task_document(
-    task_id=task.pk, actor=target, kind=TaskEvent.Kind.DOCUMENT_ATTACHED,
-    version=task.version, command_key=uuid4(), document_id=document.pk, role=DocumentRole.RESULT,
-)
+assert task.document_links.get().document_id == document.pk
+task.refresh_from_db()
 task = apply_command(
     task_id=task.pk, actor=target, kind=TaskEvent.Kind.COMPLETED,
     version=task.version, command_key=uuid4(), result_document_ids=[document.pk],
@@ -194,7 +212,7 @@ assert task.status == TaskStatus.COMPLETED
 assert task.events.filter(kind=TaskEvent.Kind.COMPLETED).first().details["result_documents"] == [
     {"document_id": document.pk, "title": document.title, "sha256": document.sha256},
 ]
-print("Runtime Documents metadata and TaskDocument result: PASS")
+print("Runtime: штатная регистрация оригинала из задачи и документальный результат: PASS")
 
 def expect_denial(statement, state, constraint=None):
     try:
@@ -265,13 +283,14 @@ from django.db.migrations.recorder import MigrationRecorder
 
 from directories.models import Organization
 from documents.models import Document
-from tasks.models import Task, TaskDocument, TaskEvent
+from tasks.models import Task, TaskDocument, TaskDocumentRegistration, TaskEvent
 
 organization = Organization.objects.get(external_id="restore-probe")
 document = Document.objects.get(title="Проверка метаданных")
 task = Task.objects.get(title="Уточнённая работа")
 historical = Task.objects.get(title="Прежняя задача")
 link = TaskDocument.objects.get(task=task, document=document)
+intent = TaskDocumentRegistration.objects.select_related("registration").get(task=task)
 facts = {
     "organization": [organization.pk, organization.name, organization.external_id],
     "tasks": list(Task.objects.filter(pk__in=[task.pk, historical.pk]).order_by("pk").values(
@@ -289,6 +308,8 @@ facts = {
     "document_events": list(document.events.order_by("pk").values("id", "actor_id", "kind", "created_at")),
     "links": [link.pk, link.task_id, link.document_id, link.role,
               task.organizations.get().pk, document.organizations.get().pk],
+    "intent": [intent.pk, intent.task_id, intent.role, intent.task_version,
+               intent.registration.document_id, intent.registration.payload],
     "migrations": list(MigrationRecorder(connection).migration_qs.order_by("app", "name").values_list("app", "name")),
 }
 print(json.dumps(facts, default=str, ensure_ascii=False, sort_keys=True))

@@ -8,7 +8,7 @@ from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TransactionTestCase, override_settings
 
-from directories.models import Direction
+from directories.models import Direction, Organization
 from documents.models import (
     ArchivePolicy,
     Document,
@@ -18,8 +18,8 @@ from documents.models import (
 )
 from documents.registration import (
     DuplicateOriginals,
+    accept_original,
     finish_registration,
-    prepare_archive_registration,
     register_employee_original,
 )
 from documents.storage import stage_upload
@@ -105,17 +105,16 @@ class EmployeeRegistrationTests(TransactionTestCase):
     def test_pending_duplicate_in_another_direction_blocks_new_intent(self):
         direction = Direction.objects.create(code="other", name="Другое")
         ArchivePolicy.objects.create(direction=direction, folder="09. Другое", monthly=False)
-        pending = prepare_archive_registration(
-            self.metadata(direction=direction), stage_upload(self.staging, [b"original"])
+        pending = accept_original(
+            actor=self.actor, document=self.metadata(direction=direction),
+            staged=stage_upload(self.staging, [b"original"]),
         )
         staged = stage_upload(self.staging, [b"original"])
         with self.assertRaisesMessage(ValidationError, "ещё регистрируется"):
             self.register(staged)
         self.assertEqual(DocumentRegistration.objects.count(), 1)
         self.assertTrue(staged.path.is_file())
-        existing = finish_registration(
-            pending.pk, archive_root=self.archive, staging_root=self.staging,
-        )
+        existing = finish_registration(pending.pk)
         with self.assertRaises(DuplicateOriginals) as conflict:
             self.register(staged)
         self.assertEqual(conflict.exception.document_ids, (existing.pk,))
@@ -128,3 +127,23 @@ class EmployeeRegistrationTests(TransactionTestCase):
         with self.assertRaises(OSError):
             self.register(staged)
         self.assertFalse(DocumentRegistration.objects.exists())
+
+    def test_new_intent_rechecks_stale_classification(self):
+        organization = Organization.objects.create(name="Организация")
+        metadata = self.metadata(organization_scope="organizations")
+        staged = stage_upload(self.staging, [b"original"])
+        for entry, message in (
+            (self.direction, "Направление и вид документа должны быть активны"),
+            (self.kind, "Направление и вид документа должны быть активны"),
+            (organization, "Выберите действующие организации"),
+        ):
+            rows = type(entry).objects.filter(pk=entry.pk)
+            rows.update(is_active=False)
+            with self.subTest(model=type(entry)), self.assertRaisesMessage(ValidationError, message):
+                accept_original(
+                    actor=self.actor, document=metadata, staged=staged, organization_ids=[organization.pk],
+                )
+            rows.update(is_active=True)
+        self.assertFalse(DocumentRegistration.objects.exists())
+        self.assertFalse(list(self.archive.iterdir()))
+        self.assertTrue(staged.path.is_file())

@@ -1,11 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from io import StringIO
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -35,7 +36,6 @@ from documents.reclassification import (
 )
 from documents.registration import (
     finish_registration,
-    prepare_archive_registration,
     register_employee_original,
 )
 from documents.storage import stage_upload
@@ -73,10 +73,10 @@ class DocumentMovementTests(TransactionTestCase):
         self.document.registered_by = self.actor
         self.document.original_filename = "source.txt"
         staged = stage_upload(self.staging, [b"original"])
-        operation = prepare_archive_registration(self.document, staged)
-        self.document = finish_registration(
-            operation.pk, archive_root=self.archive, staging_root=self.staging,
-        )
+        add_document = Permission.objects.get(content_type__app_label="documents", codename="add_document")
+        self.actor.user_permissions.add(add_document)
+        self.document = register_employee_original(actor=self.actor, document=self.document, staged=staged)
+        self.actor.user_permissions.remove(add_document)
         self.old = self.archive / self.document.relative_path
 
     def metadata(self, title):
@@ -333,11 +333,7 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertEqual((self.trash / deleted.relative_path).read_bytes(), b"original")
         registration = DocumentRegistration.objects.get(document=deleted)
         output = StringIO()
-        with patch(
-            "documents.management.commands.document_registrations.storage_roots",
-            return_value=(self.archive, self.staging),
-        ):
-            call_command("document_registrations", "--resume", str(registration.pk), stdout=output)
+        call_command("document_registrations", "--resume", str(registration.pk), stdout=output)
         self.assertIn("Оригинал подтверждён, staging отсутствует", output.getvalue())
         self.assertNotContains(self.client.get(reverse("documents:index")), original.title)
         self.assertEqual(self.client.get(reverse("documents:download", args=[original.pk])).status_code, 404)
@@ -596,11 +592,64 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertFalse(list(self.trash.iterdir()))
         call_command("document_reconcile", hash=True, stdout=StringIO())
 
+    def test_replacement_reserves_long_historical_name_with_existing_original(self):
+        add_document = Permission.objects.get(content_type__app_label="documents", codename="add_document")
+        self.actor.user_permissions.add(add_document)
+        title = "Сверка реестра " + "A" * 230
+
+        def metadata():
+            document = self.metadata(title)
+            document.original_filename = "source.XLSX"
+            return document
+
+        def register(content):
+            return register_employee_original(
+                actor=self.actor, document=metadata(), staged=stage_upload(self.staging, [content]),
+            )
+
+        def replace(document, content):
+            return prepare_replacement(
+                actor=self.actor, document_id=document.pk, metadata=metadata(),
+                staged=stage_upload(self.staging, [content]), reason="Исправление",
+            )
+
+        first = register(b"first")
+        first_path = first.relative_path
+        historical = finish_reclassification(replace(first, b"first corrected").pk)
+        second = register(b"second")
+        self.assertEqual(second.relative_path, first_path)
+        movement = replace(second, b"second corrected")
+        historical_path = Path(historical.relative_path)
+        target = Path(movement.target_path)
+        self.assertEqual(target.parent, historical_path.parent)
+        self.assertTrue(target.name.startswith("[ЗАМЕНЁН] 2026-12-14 — Отчёт — Сверка реестра "))
+        self.assertTrue(target.name.endswith(f" — {movement.pk.hex}.XLSX"))
+        self.assertLessEqual(len(target.name.encode("utf-8")), 255)
+        unc = PureWindowsPath(settings.DOCUMENTS_UNC_ROOT).joinpath(*target.parts)
+        self.assertLessEqual(len(str(unc).encode("utf-16-le")) // 2, 259)
+
+        # Посторонний файл, появившийся после резервирования, нельзя заменить.
+        (self.archive / target).write_bytes(b"foreign")
+        with self.assertRaises(FileExistsError):
+            finish_reclassification(movement.pk)
+        self.assertEqual((self.archive / target).read_bytes(), b"foreign")
+        self.assertEqual((self.archive / first_path).read_bytes(), b"second")
+        (self.archive / target).unlink()
+        call_command("document_reclassifications", "--resume", str(movement.pk), stdout=StringIO())
+        self.assertEqual(finish_reclassification(movement.pk).pk, second.pk)
+        second.refresh_from_db()
+        self.assertEqual(second.relative_path, movement.target_path)
+        self.assertEqual((self.archive / target).read_bytes(), b"second")
+        self.assertEqual((self.archive / historical_path).read_bytes(), b"first")
+        self.assertEqual(second.events.get(kind="replaced").details["replacement_id"], second.replaced_by_id)
+        self.assertEqual(second.replaced_by.events.get().kind, DocumentEvent.Kind.REGISTERED)
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+
     def test_replacement_recovers_atomic_commit(self):
         movement = self.replacement()
         registration = movement.replacement_registration
         with self.assertRaises(ValidationError):
-            finish_registration(registration.pk, archive_root=self.archive, staging_root=self.staging)
+            finish_registration(registration.pk)
         create = DocumentEvent.objects.create
 
         def fail_replacement_event(**kwargs):
@@ -825,8 +874,9 @@ class DocumentMovementTests(TransactionTestCase):
         other = self.metadata("Другой отчёт")
         other.original_filename = "other.txt"
         other.registered_by = self.actor
-        operation = prepare_archive_registration(other, stage_upload(self.staging, [b"corrected"]))
-        other = finish_registration(operation.pk, archive_root=self.archive, staging_root=self.staging)
+        other = register_employee_original(
+            actor=self.actor, document=other, staged=stage_upload(self.staging, [b"corrected"]),
+        )
         conflict = self.post_replacement(url, fields)
         self.assertEqual(conflict.status_code, 409)
         self.assertEqual(list(conflict.context["duplicates"]), [other])

@@ -6,13 +6,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TransactionTestCase, override_settings
 
 from directories.models import Direction
 from documents.models import ArchivePolicy, Document, DocumentRegistration, DocumentType
-from documents.registration import finish_registration, prepare_registration
+from documents.registration import accept_original, finish_registration
 from documents.storage import publish_staged_file, stage_upload
 
 
@@ -26,6 +27,7 @@ class DocumentReconcileTests(TransactionTestCase):
         self.staging = root / "staging"
         self.archive.mkdir()
         self.staging.mkdir()
+        self.enterContext(patch("documents.registration.storage_roots", return_value=(self.archive, self.staging)))
         self.trash = root / "trash"
         self.trash.mkdir()
         roots = patch(
@@ -35,23 +37,24 @@ class DocumentReconcileTests(TransactionTestCase):
         roots.start()
         self.addCleanup(roots.stop)
         self.actor = get_user_model().objects.create_user(username="registrar")
+        self.actor.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="documents", codename__in=("view_document", "add_document"),
+        ))
         self.kind = DocumentType.objects.create(code="report", name="Отчёт")
         self.direction = Direction.objects.create(code="fuel", name="ГСМ")
         ArchivePolicy.objects.create(direction=self.direction, folder="ГСМ", monthly=True)
 
     def prepare(self, name):
-        staged = stage_upload(self.staging, [b"original"])
+        staged = stage_upload(self.staging, [Path(name).stem.encode()])
         document = Document(
             title=Path(name).stem, document_type=self.kind, direction=self.direction,
             organization_scope="common", document_date=date(2026, 12, 14),
             registered_by=self.actor, original_filename="source.txt",
         )
-        return staged, prepare_registration(document, staged, archive_root=self.archive)
+        return staged, accept_original(actor=self.actor, document=document, staged=staged)
 
     def finish(self, operation):
-        return finish_registration(
-            operation.pk, archive_root=self.archive, staging_root=self.staging,
-        )
+        return finish_registration(operation.pk)
 
     def reconcile(self, *, errors=False, full=False):
         output = StringIO()
@@ -95,7 +98,7 @@ class DocumentReconcileTests(TransactionTestCase):
         self.finish(wrong_size)
         (self.archive / wrong_size.relative_path).write_bytes(b"x")
         staged, pending = self.prepare("conflict.txt")
-        (self.archive / pending.relative_path).write_bytes(b"original")
+        (self.archive / pending.relative_path).write_bytes(staged.path.read_bytes())
         orphan = stage_upload(self.staging, [b"orphan"])
         (self.archive / "unknown.txt").write_bytes(b"unknown")
         (self.archive / "link").symlink_to(self.staging, target_is_directory=True)

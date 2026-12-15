@@ -8,9 +8,9 @@ from django.db import IntegrityError, transaction
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from config.task_documents import change_task_document
 from directories.models import Direction
 from documents.models import Document, DocumentType
+from tasks.document_operations import change_task_document
 from tasks.models import DocumentRole, TaskDocument, TaskEvent, TaskStatus
 from tasks.services import TaskConflict, apply_command, register_task
 

@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
-from config.task_documents import abandon_task_original, finish_task_original
+from tasks.document_operations import abandon_task_original, finish_task_original
 from tasks.models import TaskDocumentRegistration
 
 

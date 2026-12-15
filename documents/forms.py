@@ -1,4 +1,3 @@
-from copy import deepcopy
 from typing import ClassVar
 
 from django import forms
@@ -6,6 +5,7 @@ from django import forms
 from directories.models import Direction, Organization
 
 from .models import ArchivePolicy, Document, DocumentType, OrganizationScope
+from .registration import BATCH_MAX_FILES
 
 
 class DocumentFilterForm(forms.Form):
@@ -123,7 +123,6 @@ class DocumentReplacementForm(DocumentRegistrationForm):
     )
 
 
-BATCH_MAX_FILES = 3
 CONTEXT_FIELDS = (
     "direction", "organization_scope", "organizations",
     "period_start", "period_end", "document_date",
@@ -154,7 +153,7 @@ class BatchOriginalForm(forms.Form):
         super().__init__(*args, **kwargs)
         metadata = DocumentMetadataForm()
         for name in CONTEXT_FIELDS:
-            field = deepcopy(metadata.fields[name])
+            field = metadata.fields[name]
             field.required = False
             self.fields[name] = field
 

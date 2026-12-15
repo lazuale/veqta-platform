@@ -9,7 +9,6 @@ from django.db import DatabaseError
 
 from documents.models import DocumentRegistration
 from documents.registration import abandon_registration, finish_registration
-from documents.storage import storage_roots
 
 
 class Command(BaseCommand):
@@ -39,14 +38,11 @@ class Command(BaseCommand):
             return
 
         try:
-            archive, staging = storage_roots()
             if options["abandon"]:
-                abandon_registration(key, options["reason"], archive_root=archive, staging_root=staging)
+                abandon_registration(key, options["reason"])
                 self.stdout.write(self.style.SUCCESS(f"Регистрация {key} прекращена; файлы не изменены."))
                 return
-            document = finish_registration(
-                key, archive_root=archive, staging_root=staging, require_cleanup=True,
-            )
+            document = finish_registration(key, require_cleanup=True)
         except DocumentRegistration.DoesNotExist as error:
             raise CommandError("Регистрация не найдена.") from error
         except (

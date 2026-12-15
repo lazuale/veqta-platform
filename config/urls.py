@@ -3,17 +3,19 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from . import task_documents, workspace
+from tasks import document_views
+
+from . import workspace
 
 urlpatterns = [
     path("", workspace.home, name="home"),
     path("admin/", admin.site.urls),
-    path("tasks/<int:pk>/documents/", task_documents.pick, name="task_document_pick"),
-    path("tasks/<int:pk>/documents/new/", task_documents.register_original, name="task_document_register"),
-    path("tasks/<int:pk>/documents/batch/", task_documents.register_originals, name="task_document_register_batch"),
+    path("tasks/<int:pk>/documents/", document_views.pick, name="task_document_pick"),
+    path("tasks/<int:pk>/documents/new/", document_views.register_original, name="task_document_register"),
+    path("tasks/<int:pk>/documents/batch/", document_views.register_originals, name="task_document_register_batch"),
     path(
         "tasks/<int:pk>/documents/<int:document_id>/<str:role>/exclude/",
-        task_documents.detach, name="task_document_detach",
+        document_views.detach, name="task_document_detach",
     ),
     path("tasks/", include("tasks.urls")),
     path("documents/", include("documents.urls")),

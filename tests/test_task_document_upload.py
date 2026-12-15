@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -26,6 +26,8 @@ from documents.models import (
     DocumentType,
 )
 from documents.registration import finish_registration
+from documents.storage import stage_upload
+from tasks.document_operations import register_task_original
 from tasks.models import TaskDocumentRegistration, TaskEvent, TaskStatus
 from tasks.services import TaskConflict, apply_command, register_task
 
@@ -41,7 +43,7 @@ class TaskDocumentUploadTests(TransactionTestCase):
         self.archive.mkdir()
         self.staging.mkdir()
         (root / "trash").mkdir()
-        for module in ("config.task_documents", "documents.views", "documents.registration",
+        for module in ("documents.views", "documents.registration",
                        "documents.management.commands.document_reconcile"):
             guard = patch(f"{module}.storage_roots", return_value=(self.archive, self.staging))
             guard.start()
@@ -135,7 +137,9 @@ class TaskDocumentUploadTests(TransactionTestCase):
             self.archive / registration.relative_path
         ))
         with self.assertRaises(ValidationError):
-            finish_registration(intent.pk, archive_root=self.archive, staging_root=self.staging)
+            finish_registration(intent.pk)
+        with self.assertRaisesMessage(CommandError, "Используйте task_document_registrations"):
+            call_command("document_registrations", "--abandon", str(intent.pk), "--reason", "Чужой контекст")
         for kind in (TaskEvent.Kind.COMPLETED, TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED):
             with self.assertRaises(TaskConflict):
                 apply_command(
@@ -159,10 +163,29 @@ class TaskDocumentUploadTests(TransactionTestCase):
             version=self.task.version, command_key=uuid4(), text="Готово",
         )
 
+    def test_linked_registration_rejects_revoked_permission(self):
+        metadata = Document(
+            title="Отчёт ГСМ", document_type=self.kind, direction=self.direction,
+            organization_scope="common", document_date=date(2026, 12, 14), original_filename="source.txt",
+        )
+        staged = stage_upload(self.staging, [b"original"])
+        context = {"task_id": self.task.pk, "version": self.task.version, "role": "basis"}
+        for app, codename in (("tasks", "view_task"), ("documents", "add_document")):
+            permission = Permission.objects.get(content_type__app_label=app, codename=codename)
+            self.assertTrue(self.actor.has_perm(f"{app}.{codename}"))
+            self.actor.user_permissions.remove(permission)
+            with self.subTest(permission=codename), self.assertRaises(PermissionDenied):
+                register_task_original(actor=self.actor, document=metadata, staged=staged, context=context)
+            self.actor.user_permissions.add(permission)
+        self.assertFalse(DocumentRegistration.objects.exists())
+        self.assertFalse(TaskDocumentRegistration.objects.exists())
+        self.assertFalse(self.task.document_links.exists())
+        self.assertEqual(self.task.events.order_by("pk").last().kind, TaskEvent.Kind.TAKEN)
+        self.assertTrue(staged.path.is_file())
 
     def test_operator_abandon_only_missing_files_and_unlock_task(self):
         ticket = self.ticket()
-        with patch("config.task_documents._publish_registration", side_effect=OSError("interrupted")):
+        with patch("documents.registration._publish_registration", side_effect=OSError("interrupted")):
             self.assertEqual(self.post(ticket).status_code, 503)
         intent = TaskDocumentRegistration.objects.get()
         registration = intent.registration
