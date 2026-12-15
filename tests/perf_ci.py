@@ -508,14 +508,14 @@ def p3_compare(profile, client):
             "date_from": "invalid", "date_to": today,
         }
         for layer in ("subject", "http"):
-            def run(variant):
+            def run(variant, layer=layer, period=period, query=query):
                 fn = variants[variant]
                 if layer == "subject":
                     return fn(NOW, period=period)
                 with patch("tasks.views.management_summary", fn):
                     return client.get(url, query)
 
-            def facts(result):
+            def facts(result, layer=layer):
                 return result if layer == "subject" else p3_http_facts(result)
 
             samples = {variant: [] for variant in variants}
@@ -525,7 +525,7 @@ def p3_compare(profile, client):
             for repeat in range(5):
                 order = list(variants) if repeat % 2 == 0 else list(reversed(variants))
                 for variant in order:
-                    result, meter, elapsed = measure(lambda: run(variant))
+                    result, meter, elapsed = measure(lambda variant=variant: run(variant))
                     assert facts(result) == expected, (profile, label, layer, variant)
                     budget = (5 if variant == "base" else 6) if period else 4
                     if layer == "subject":
