@@ -13,6 +13,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import timedelta
+from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -26,6 +27,7 @@ from django.contrib.auth.models import Permission
 from django.core.files import File
 from django.core.files.uploadedfile import SimpleUploadedFile, UploadedFile
 from django.core.management import call_command
+from django.core.paginator import Paginator
 from django.db import close_old_connections, connection, connections, transaction
 from django.db.models import Count, F, Q
 from django.test import Client, RequestFactory, override_settings
@@ -36,14 +38,17 @@ from django.utils import timezone
 from config.notifications import notification_context
 from directories.models import Direction, Organization
 from documents import registration, storage, views
+from documents.forms import DocumentFilterForm
 from documents.models import (
     ArchivePolicy,
     Document,
     DocumentEvent,
+    DocumentMovement,
     DocumentOrganization,
     DocumentRegistration,
     DocumentType,
 )
+from documents.queries import archive_entries, registry_documents
 from documents.reclassification import (
     finish_reclassification,
     prepare_lifecycle_movement,
@@ -76,7 +81,7 @@ from tasks.queries import (
     registered_filter,
     wait_due_filter,
 )
-from tasks.services import register_task
+from tasks.services import available_originals, register_task
 from tests.test_notification_times import anchor_case_facts, anchor_case_results, build_anchor_cases
 
 User = get_user_model()
@@ -89,6 +94,7 @@ P2_ONLY = os.environ.get("VEQTA_PERF_P2") == "1"
 P3_ONLY = os.environ.get("VEQTA_PERF_P3") == "1"
 P4_ONLY = os.environ.get("VEQTA_PERF_P4") == "1"
 P5_ONLY = os.environ.get("VEQTA_PERF_P5") == "1"
+P6_ONLY = os.environ.get("VEQTA_PERF_P6") == "1"
 P5_INDEX = "tasks_notice_order_idx"
 P4_BASE = "c25b63cda30229ad39ae6a94d443bb659e2a6b1c"
 
@@ -1175,6 +1181,435 @@ def p5_compare(profile, owner, restricted, light, hot):
     assert [(row[0], row[1]) for row in p5_indexes()] == [(row[0], row[1]) for row in original]
 
 
+
+P6_DDL = {
+    "order": ("documents_live_order_idx",
+              "(registered_at DESC, id DESC) WHERE NOT is_deleted"),
+    "path": ("documents_live_path_idx",
+             "(relative_path varchar_pattern_ops) WHERE NOT is_deleted"),
+}
+
+
+def p6_indexes():
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT indexname, indexdef, pg_relation_size(indexname::regclass)
+            FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'documents_document'
+            ORDER BY indexname
+        """)
+        return cursor.fetchall()
+
+
+def p6_ddl(key, create):
+    name, definition = P6_DDL[key]
+    started = perf_counter()
+    with connection.cursor() as cursor:
+        if create:
+            cursor.execute(f"CREATE INDEX {name} ON documents_document {definition}")
+        else:
+            cursor.execute(f"DROP INDEX public.{name}")
+    return round((perf_counter() - started) * 1000, 3)
+
+
+def p6_read(profile, variant, label, fn, facts):
+    expected = facts(fn())  # warmup, excluded from medians
+    times, sql_times, counts, peaks = [], [], [], []
+    for trial in range(5):
+        result, meter, elapsed = measure(fn)
+        assert facts(result) == expected, (profile, variant, label)
+        if trial == 0:
+            plans(profile, f"p6_{variant}_{label}", meter)
+        times.append(round(elapsed, 3))
+        sql_times.append(round(meter.sql_ms, 3))
+        counts.append(meter.count)
+    for _ in range(3):
+        tracemalloc.start()
+        result = fn()
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert facts(result) == expected
+        peaks.append(peak)
+    assert len(set(counts)) == 1
+    emit("P6_READ", profile=profile, variant=variant, route=label, samples_ms=times,
+         median_ms=statistics.median(times), sql_median_ms=statistics.median(sql_times),
+         sql=counts[0], memory_peaks=peaks, memory_median=statistics.median(peaks),
+         result=expected)
+    return expected, counts[0]
+
+
+def p6_fixture(owner, dirs, kind, org, hot, start, end):
+    special_type, _ = DocumentType.objects.get_or_create(code="perf_p6_rare", defaults={"name": "P6 редкий вид"})
+    other_org, _ = Organization.objects.get_or_create(external_id="perf-p6-rare",
+                                                      defaults={"name": "P6 редкая организация"})
+    # The common seed has one kind and organization; introduce independent selectivity.
+    candidates = Document.objects.filter(relative_path__startswith="PERF/").order_by("pk")
+    ids = list(candidates.values_list("pk", flat=True)[start:end])
+    assert len(ids) == end - start
+    rare = ids[::101]
+    Document.objects.filter(pk__in=rare).update(document_type=special_type,
+                                               period_start=NOW.date()-timedelta(days=20),
+                                               period_end=NOW.date()-timedelta(days=10))
+    DocumentOrganization.objects.bulk_create([
+        DocumentOrganization(document_id=pk, organization=other_org) for pk in rare
+    ])
+    if start == 0:
+        paths = ([f"П6 каталоги/Папка {i:02}/оригинал.txt" for i in range(60)]
+                 + ["П6 каталог/малый/один.txt", "П6 каталог/малый/два.txt",
+                    "П6 каталог/малый/удалён.txt", "П6 каталог/малый/ожидание.txt",
+                    "П6 каталог/малый/заменён.txt", "П6 каталог/малый/новый.txt",
+                    "П6_%/Сверка/a.txt", "П6XX/Сверка/b.txt",
+                    "П6 Регистр/Case/a.txt", "П6 Регистр/case/b.txt",
+                    "staging/P6/private.txt", "TrAsH/P6/private.txt"])
+        documents = Document.objects.bulk_create([
+            Document(title=f"P6 специальный {i}", document_type=kind, direction=dirs[0],
+                     organization_scope="common", document_date=NOW.date(), registered_by=owner,
+                     registered_at=NOW, original_filename="source.txt", relative_path=path,
+                     sha256=f"{3000000+i:064x}", size_bytes=8,
+                     is_deleted=path.endswith("/удалён.txt"))
+            for i, path in enumerate(paths)
+        ])
+        by_path = dict(zip(paths, documents, strict=True))
+        pending = by_path["П6 каталог/малый/ожидание.txt"]
+        DocumentMovement.objects.create(id=uuid4(), document=pending, actor=owner,
+                                        source_path=pending.relative_path,
+                                        target_path="П6 каталог/малый/будущий.txt", payload={})
+        Document.objects.filter(pk=by_path["П6 каталог/малый/заменён.txt"].pk).update(
+            replaced_by=by_path["П6 каталог/малый/новый.txt"])
+        TaskDocument.objects.bulk_create([
+            TaskDocument(task=hot, document=doc, role="result") for doc in documents[60:66]
+        ])
+    # All data mutations finish before any A/B. No change of permissions or query predicates.
+    with connection.cursor() as cursor:
+        cursor.execute("ANALYZE")
+    return special_type, other_org
+
+
+def p6_registry(filters, *, deleted=False, picker=False):
+    documents = registry_documents(DocumentFilterForm(filters, can_view_tasks=True), deleted=deleted)
+    return available_originals(documents) if picker else documents
+
+
+def p6_doc_facts(documents):
+    return [(doc.pk, doc.replaced_by_id, doc.is_deleted) for doc in documents]
+
+
+def p6_registry_reads(profile, variant, client, hot, dirs, kind, org, special_type, other_org):
+    results = {}
+    total = p6_registry({}).count()
+    routes = [
+        ("registry_first", {}, False, False),
+        ("registry_middle", {"page": max(1, total//50)}, False, False),
+        ("registry_last", {"page": max(1, (total+24)//25)}, False, False),
+        ("direction", {"direction": dirs[0].pk}, False, False),
+        ("kind_common", {"document_type": kind.pk}, False, False),
+        ("kind_rare", {"document_type": special_type.pk}, False, False),
+        ("org_common", {"organization": org.pk}, False, False),
+        ("org_rare", {"organization": other_org.pk}, False, False),
+        ("period", {"date_from": NOW.date()-timedelta(days=12), "date_to": NOW.date()}, False, False),
+        ("task", {"task_id": hot.pk}, False, False),
+        ("combined_filter", {"direction": dirs[0].pk, "organization": other_org.pk,
+                             "document_type": special_type.pk}, False, False),
+        ("search", {"q": "rare-marker"}, False, False),
+        ("none", {"q": "P6 absolutely absent 12062026"}, False, False),
+        ("trash", {}, True, False),
+        ("picker", {"q": ""}, False, True),
+        ("picker_special", {"q": "P6 специальный"}, False, True),
+        ("equal_stamp", {"q": "P6 специальный", "page": 2}, False, False),
+    ]
+    for label, filters, deleted, picker in routes:
+        def queryset(filters=filters, deleted=deleted, picker=picker):
+            return p6_registry(filters, deleted=deleted, picker=picker)
+
+        full_order = list(queryset().values_list("registered_at", "pk"))
+        assert full_order == sorted(full_order, reverse=True)
+        ids = [pk for _, pk in full_order]
+        assert len(set(ids)) == len(ids)
+        page = Paginator(queryset(), 25).get_page(filters.get("page"))
+        offset = (page.number - 1) * 25
+        assert page.paginator.count == len(ids)
+        results[label+"_order"] = hashlib.sha256(json.dumps(ids).encode()).hexdigest()
+        results[label+"_count"] = p6_read(profile, variant, label+"_count",
+                                          lambda queryset=queryset: queryset().count(), lambda x: x)
+        results[label+"_page"] = p6_read(
+            profile, variant, label+"_page",
+            lambda queryset=queryset, offset=offset: list(queryset()[offset:offset+25]),
+            p6_doc_facts)
+        assert [x[0] for x in results[label+"_page"][0]] == ids[offset:offset+25]
+        url = reverse("task_document_pick", args=[hot.pk]) if picker else reverse(
+            "documents:trash" if deleted else "documents:index")
+
+        def request(url=url, filters=filters):
+            response = client.get(url, filters)
+            assert response.status_code == 200, (url, response.status_code)
+            return response
+
+        def http_facts(response):
+            page = response.context["page"]
+            return page.paginator.count, page.number, p6_doc_facts(page)
+
+        results[label+"_http"] = p6_read(profile, variant, label+"_http", request, http_facts)
+        assert results[label+"_http"][0] == (len(ids), page.number, results[label+"_page"][0])
+    return results
+
+
+def p6_archive_facts(documents):
+    return [(doc.pk, doc.entry_name, doc.movement_pending, doc.replaced_by_id) for doc in documents]
+
+
+def p6_archive_reads(profile, variant, client):
+    results = {}
+    routes = [
+        ("root", "", 1, 1),
+        ("upper", "PERF", 1, 1),
+        ("direction", "PERF/01", 1, 1),
+        ("intermediate", "PERF/01/2026", 1, 1),
+        ("leaf_small", "П6 каталог/малый", 1, 1),
+        ("leaf_large", "PERF/01/2026/02", 1, 1),
+        ("leaf_deep", "PERF/01/2026/02", 1, 999999),
+        ("folder_pages", "П6 каталоги", 2, 1),
+        ("folder_last", "П6 каталоги", 3, 1),
+        ("missing", "П6 отсутствует", 1, 1),
+        ("unicode", "П6 каталог", 1, 1),
+        ("like_literal", "П6_%/Сверка", 1, 1),
+        ("case_upper", "П6 Регистр/Case", 1, 1),
+        ("case_lower", "П6 Регистр/case", 1, 1),
+        ("private_staging", "staging", 1, 1),
+        ("private_trash", "TrAsH", 1, 1),
+    ]
+    for label, path, folder_number, doc_number in routes:
+        label = "archive_"+label
+        folders, originals = archive_entries(path)
+        all_folders = list(folders)
+        all_originals = list(originals.values_list("pk", flat=True))
+        assert len(set(all_folders)) == len(all_folders)
+        assert len(set(all_originals)) == len(all_originals)
+        if not path:
+            assert not any(name.casefold() in ("staging", "trash") for name in all_folders)
+        folder_page = Paginator(folders, 25).get_page(folder_number)
+        doc_page = Paginator(originals, 25).get_page(doc_number)
+        fo, do = (folder_page.number-1)*25, (doc_page.number-1)*25
+        results[label+"_all"] = hashlib.sha256(json.dumps([all_folders, all_originals]).encode()).hexdigest()
+        for suffix, fn, facts in (
+            ("folder_count", folders.count, lambda x: x),
+            ("original_count", originals.count, lambda x: x),
+            ("folders", lambda folders=folders, fo=fo: list(folders[fo:fo+25]), lambda x: x),
+            ("originals", lambda originals=originals, do=do: list(originals[do:do+25]), p6_archive_facts),
+        ):
+            results[label+"_"+suffix] = p6_read(profile, variant, label+"_"+suffix, fn, facts)
+        assert results[label+"_folders"][0] == all_folders[fo:fo+25]
+        assert [row[0] for row in results[label+"_originals"][0]] == all_originals[do:do+25]
+        if path == "П6 каталог/малый":
+            actual = results[label+"_originals"][0]
+            assert len(actual) == 5 and sum(row[2] for row in actual) == 1
+            assert sum(row[3] is not None for row in actual) == 1
+        if path in ("П6_%/Сверка", "П6 Регистр/Case", "П6 Регистр/case"):
+            assert len(all_originals) == 1
+
+        def request(path=path, folder_number=folder_number, doc_number=doc_number):
+            return client.get(reverse("documents:archive"), {
+                "path": path, "folders": folder_number, "page": doc_number})
+
+        def http_facts(response):
+            if response.status_code != 200:
+                return response.status_code
+            context = response.context
+            return (200, context["folder_page"].paginator.count, context["page"].paginator.count,
+                    list(context["folder_page"]), p6_archive_facts(context["page"]))
+
+        results[label+"_http"] = p6_read(profile, variant, label+"_http", request, http_facts)
+        expected = 404 if path and not (all_folders or all_originals) else (
+            200, len(all_folders), len(all_originals), results[label+"_folders"][0],
+            results[label+"_originals"][0])
+        assert results[label+"_http"][0] == expected, (label, expected)
+    return results
+
+
+class P6WriteMeter(P5WriteMeter):
+    def __init__(self):
+        super().__init__()
+        self.document_ms = Counter()
+        self.document_count = Counter()
+
+    def __call__(self, execute, sql, params, many, context):
+        started = perf_counter()
+        try:
+            return super().__call__(execute, sql, params, many, context)
+        finally:
+            verb = sql.split(None, 1)[0].upper()
+            if sql.upper().startswith(('INSERT INTO "DOCUMENTS_DOCUMENT"', 'UPDATE "DOCUMENTS_DOCUMENT"')):
+                self.document_ms[verb] += (perf_counter()-started)*1000
+                self.document_count[verb] += 1
+
+
+def p6_write_sample(profile, variant, trial, label, fn, expected, file_ms):
+    meter = P6WriteMeter()
+    commits = []
+    real_commit = connection.commit
+
+    def commit():
+        started = perf_counter()
+        try:
+            return real_commit()
+        finally:
+            commits.append((perf_counter()-started)*1000)
+
+    file_ms.clear()
+    started = perf_counter()
+    with patch.object(connection, "commit", side_effect=commit), connection.execute_wrapper(meter):
+        response = fn()
+    elapsed = (perf_counter()-started)*1000
+    if expected is not None:
+        assert response.status_code == expected, (label, response.status_code)
+    emit("P6_WRITE", profile=profile, variant=variant, trial=trial, route=label,
+         wall_ms=round(elapsed, 3), sql=meter.count, sql_ms=round(meter.sql_ms, 3),
+         write_count=meter.write_count, write_ms=dict(meter.write_ms),
+         document_count=meter.document_count, document_ms=dict(meter.document_ms),
+         commits=len(commits), commit_ms=sum(commits), file_ms=dict(file_ms))
+    return response
+
+
+def p6_writes(profile, variant, owner, direction, kind):
+    # Actual production services on temporary LOCAL files. Only mount discovery
+    # is replaced, as in file_profiles; hash/link/fsync execute normally.
+    client = Client()
+    client.force_login(owner)
+    results = []
+    file_ms = Counter()
+
+    def timed(fn, name):
+        def call(*args, **kwargs):
+            started = perf_counter()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                file_ms[name] += (perf_counter()-started)*1000
+        return call
+
+    def fields(title):
+        return {"document_type": kind.pk, "title": title, "direction": direction.pk,
+                "organization_scope": "common", "document_date": "2026-12-14"}
+
+    def original(byte):
+        return SimpleUploadedFile("sample.txt", byte * 65536)
+
+    def run(trial):
+        with TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            archive, staging = root/"archive", root/"staging"
+            for path in (archive, staging, root/"trash"):
+                path.mkdir()
+            stack.enter_context(override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive"))
+            for module in ("views", "registration", "reclassification"):
+                stack.enter_context(patch(f"documents.{module}.storage_roots", return_value=(archive, staging)))
+            for module, name in (("views", "stage_upload"), ("registration", "publish_staged_file"),
+                                 ("reclassification", "link_archive_original"),
+                                 ("reclassification", "remove_previous_archive_link"),
+                                 ("registration", "_cleanup_registration")):
+                # These timings include nested file calls, not additive totals.
+                target = f"documents.{module}.{name}"
+                fn = getattr(import_module(f"documents.{module}"), name)
+                stack.enter_context(patch(target, side_effect=timed(fn, name)))
+
+            def sample(label, fn, expected=None, trial=trial):
+                return p6_write_sample(profile, variant, trial, label, fn, expected, file_ms)
+
+            url = reverse("documents:register")
+            ticket = client.get(url).context["form"]["registration_key"].value()
+            sample("register", lambda: client.post(url, {
+                **fields("P6 write single"), "registration_key": ticket, "original": original(b"a"),
+            }), 302)
+            doc = Document.objects.get(title="P6 write single", direction=direction)
+            batch = reverse("documents:register_batch")
+            ticket = client.get(batch).context["ticket"]
+            sample("batch_two", lambda: client.post(batch, {
+                **fields("P6 write batch"), "batch_ticket": ticket,
+                "form-TOTAL_FORMS": "2", "form-INITIAL_FORMS": "0",
+                "form-0-original": original(b"b"), "form-1-original": original(b"c"),
+            }), 200)
+            replace = reverse("documents:replace", args=[doc.pk])
+            ticket = client.get(replace).context["form"]["registration_key"].value()
+            sample("replace", lambda: client.post(replace, {
+                **fields("P6 write replacement"), "registration_key": ticket,
+                "original": original(b"d"), "reason": "Уточнение",
+            }), 302)
+            doc = Document.objects.get(title="P6 write replacement", direction=direction)
+            metadata = Document(title="P6 write moved", document_type=kind, direction=direction,
+                                organization_scope="common", document_date=NOW.date()+timedelta(days=40))
+            sample("reclassify", lambda: finish_reclassification(prepare_reclassification(
+                actor=owner, document_id=doc.pk, metadata=metadata,
+            ).pk))
+            for action in ("deleted", "restored"):
+                sample(action, lambda action=action: finish_reclassification(prepare_lifecycle_movement(
+                    actor=owner, document_id=doc.pk, kind=action, reason="Проверка",
+                ).pk))
+            documents = list(Document.objects.filter(direction=direction).order_by("pk"))
+            assert len(documents) == 4 and not list(staging.iterdir())
+            facts = []
+            for item in documents:
+                path = (root/"trash" if item.is_deleted else archive)/item.relative_path
+                assert hashlib.sha256(path.read_bytes()).hexdigest() == item.sha256
+                assert path.stat().st_size == item.size_bytes
+                facts.append((item.title, item.sha256, item.is_deleted, item.replaced_by_id is not None,
+                              list(item.events.order_by("pk").values_list("kind", flat=True))))
+            results.append(facts)
+        # Disposable migrator only, outside measured operations; logical cleanup
+        # does not reset physical heap or cache.
+        docs = Document.objects.filter(direction=direction)
+        DocumentMovement.objects.filter(document__in=docs).delete()
+        DocumentRegistration.objects.filter(document__in=docs).delete()
+        DocumentEvent.objects.filter(document__in=docs).delete()
+        docs.update(replaced_by=None)
+        docs.delete()
+        with connection.cursor() as cursor:
+            cursor.execute("VACUUM (ANALYZE) documents_document")
+    for trial in range(3):
+        run(trial)
+    assert results[0] == results[1] == results[2]
+    return results[0]
+
+
+def p6_compare(profile, owner, client, hot, dirs, kind, org, special_type, other_org, write_direction):
+    original = p6_indexes()
+    installed = [key for key, (name, _) in P6_DDL.items() if any(row[0] == name for row in original)]
+    for key in installed:
+        p6_ddl(key, False)
+    reads = {}
+    writes = {}
+    variants = (("base", ()), ("order", ("order",)), ("path", ("path",)), ("both", ("order", "path")))
+    try:
+        # Independent candidates first, joint probe last; no DML between read variants.
+        for variant, keys in variants:
+            for key in keys:
+                elapsed = p6_ddl(key, True)
+                emit("P6_BUILD", profile=profile, variant=variant, key=key, ms=elapsed, indexes=p6_indexes())
+            try:
+                reads[variant] = p6_registry_reads(
+                    profile, variant, client, hot, dirs, kind, org, special_type, other_org)
+                reads[variant].update(p6_archive_reads(profile, variant, client))
+                if variant != "base":
+                    assert reads["base"] == reads[variant], (profile, variant, "read mismatch")
+                    emit("P6_EQUAL", profile=profile, variant=variant, checks=len(reads[variant]), equal=True)
+            finally:
+                for key in reversed(keys):
+                    p6_ddl(key, False)
+        # Actual write scenarios on the stress background, each variant independent.
+        if profile == "stress":
+            for variant, keys in variants:
+                for key in keys:
+                    p6_ddl(key, True)
+                try:
+                    writes[variant] = p6_writes(profile, variant, owner, write_direction, kind)
+                    assert writes[variant] == writes["base"], (variant, "write mismatch")
+                    emit("P6_WRITE_EQUAL", profile=profile, variant=variant, equal=True)
+                finally:
+                    for key in reversed(keys):
+                        p6_ddl(key, False)
+    finally:
+        for key in installed:
+            p6_ddl(key, True)
+    assert [(row[0], row[1]) for row in p6_indexes()] == [(row[0], row[1]) for row in original]
+
+
 def database_profiles():
     owner = actor("perf-manager-0", True)
     employees = [actor(f"perf-worker-{i}") for i in range(12)]
@@ -1188,6 +1623,9 @@ def database_profiles():
         restricted.user_permissions.remove(Permission.objects.get(
             content_type__app_label="documents", codename="view_document"))
         light = actor("perf-p5-light")
+    if P6_ONLY:
+        write_direction = Direction.objects.create(code="perf_p6_write", name="P6 запись")
+        ArchivePolicy.objects.create(direction=write_direction, folder="P6 write", monthly=True)
     old_n = 0
     managers = 1
     p3_budgets = None
@@ -1200,6 +1638,11 @@ def database_profiles():
             actor(f"perf-manager-{i}", True)
         managers = target_managers
         hot, hot_doc = seed(old_n, n, candidates, history, owner, employees, dirs, org, kind)
+        if P6_ONLY:
+            special_type, other_org = p6_fixture(owner, dirs, kind, org, hot, old_n, n)
+            p6_compare(name, owner, client, hot, dirs, kind, org, special_type, other_org, write_direction)
+            old_n = n
+            continue
         if P5_ONLY:
             p5_visibility(owner, restricted, light, hot, old_n, n)
             p5_compare(name, owner, restricted, light, hot)
@@ -1583,7 +2026,7 @@ emit("ENV", postgres=connection.pg_version, python=os.sys.version, rss_kib=resou
 if P4_ONLY:
     p4_profiles()
 else:
-    if not P3_ONLY and not P5_ONLY:
+    if not P3_ONLY and not P5_ONLY and not P6_ONLY:
         file_profiles()
     database_profiles()
 emit("DONE", rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
