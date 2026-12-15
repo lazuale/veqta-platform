@@ -9,14 +9,15 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 
 from directories.models import Direction, Organization
-from documents.models import Document, DocumentEvent, DocumentRegistration, DocumentType
+from documents.models import ArchivePolicy, Document, DocumentEvent, DocumentRegistration, DocumentType
 from documents.registration import finish_registration, prepare_registration
 from documents.storage import stage_upload
 
 
+@override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive")
 class DocumentRegistrationTests(TransactionTestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -29,6 +30,7 @@ class DocumentRegistrationTests(TransactionTestCase):
         self.actor = get_user_model().objects.create_user(username="registrar")
         self.kind = DocumentType.objects.create(code="report", name="Отчёт")
         self.direction = Direction.objects.create(code="waybills", name="Путевые листы")
+        ArchivePolicy.objects.create(direction=self.direction, folder="Путевые листы", monthly=True)
         self.org = Organization.objects.create(name="Организация")
 
     def prepare(self):
@@ -37,9 +39,8 @@ class DocumentRegistrationTests(TransactionTestCase):
             title="Отчёт", document_type=self.kind, direction=self.direction,
             organization_scope="organizations", document_date=date(2026, 12, 14),
             registered_by=self.actor, original_filename="source.xlsx",
-            relative_path="Отчёт.xlsx",
         )
-        operation = prepare_registration(document, staged, [self.org.pk])
+        operation = prepare_registration(document, staged, [self.org.pk], archive_root=self.archive)
         return staged, operation
 
     def finish(self, operation):
@@ -122,10 +123,9 @@ class DocumentRegistrationTests(TransactionTestCase):
             title="Отчёт", document_type=self.kind, direction=self.direction,
             organization_scope="common", document_date=date(2026, 12, 14),
             registered_by=self.actor, original_filename="source.xlsx",
-            relative_path="Отчёт.xlsx",
         )
         with self.assertRaises(ValidationError):
-            prepare_registration(document, staged, [self.org.pk])
+            prepare_registration(document, staged, [self.org.pk], archive_root=self.archive)
         self.assertFalse(DocumentRegistration.objects.exists())
 
     def test_operator_lists_and_resumes_pending_registration(self):

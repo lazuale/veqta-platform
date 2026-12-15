@@ -8,14 +8,15 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 
 from directories.models import Direction
-from documents.models import Document, DocumentRegistration, DocumentType
+from documents.models import ArchivePolicy, Document, DocumentRegistration, DocumentType
 from documents.registration import finish_registration, prepare_registration
 from documents.storage import publish_staged_file, stage_upload
 
 
+@override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive")
 class DocumentReconcileTests(TransactionTestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -36,15 +37,16 @@ class DocumentReconcileTests(TransactionTestCase):
         self.actor = get_user_model().objects.create_user(username="registrar")
         self.kind = DocumentType.objects.create(code="report", name="Отчёт")
         self.direction = Direction.objects.create(code="fuel", name="ГСМ")
+        ArchivePolicy.objects.create(direction=self.direction, folder="ГСМ", monthly=True)
 
     def prepare(self, name):
         staged = stage_upload(self.staging, [b"original"])
         document = Document(
-            title="Отчёт", document_type=self.kind, direction=self.direction,
+            title=Path(name).stem, document_type=self.kind, direction=self.direction,
             organization_scope="common", document_date=date(2026, 12, 14),
-            registered_by=self.actor, original_filename="source.txt", relative_path=name,
+            registered_by=self.actor, original_filename="source.txt",
         )
-        return staged, prepare_registration(document, staged)
+        return staged, prepare_registration(document, staged, archive_root=self.archive)
 
     def finish(self, operation):
         return finish_registration(
@@ -88,10 +90,10 @@ class DocumentReconcileTests(TransactionTestCase):
     def test_missing_corrupt_untracked_and_unsafe_entries(self):
         _, missing = self.prepare("missing.txt")
         self.finish(missing)
-        (self.archive / "missing.txt").unlink()
+        (self.archive / missing.relative_path).unlink()
         _, wrong_size = self.prepare("size.txt")
         self.finish(wrong_size)
-        (self.archive / "size.txt").write_bytes(b"x")
+        (self.archive / wrong_size.relative_path).write_bytes(b"x")
         staged, pending = self.prepare("conflict.txt")
         (self.archive / pending.relative_path).write_bytes(b"original")
         orphan = stage_upload(self.staging, [b"orphan"])
