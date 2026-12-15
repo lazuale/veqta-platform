@@ -52,6 +52,28 @@ class DocumentViewsTests(TestCase):
         self.assertContains(self.client.get(self.detail_url), self.document.sha256)
         self.assertEqual(self.client.post(self.download_url).status_code, 405)
 
+    def test_history_is_paginated_without_losing_registration(self):
+        DocumentEvent.objects.bulk_create([
+            DocumentEvent(
+                document=self.document, actor=self.actor, kind=DocumentEvent.Kind.RECLASSIFIED,
+                text=f"Изменение {number:02d}",
+            )
+            for number in range(25)
+        ])
+        self.client.force_login(self.reader)
+        first = self.client.get(self.detail_url)
+        history = first.context["history"]
+        self.assertEqual(history.paginator.count, 26)
+        self.assertEqual(len(history), 25)
+        self.assertEqual(history[0].text, "Изменение 24")
+        self.assertNotContains(first, "Документ зарегистрирован")
+        self.assertContains(first, "?history=2#document-history")
+        second = self.client.get(self.detail_url, {"history": 2})
+        self.assertEqual(len(second.context["history"]), 1)
+        self.assertContains(second, "Документ зарегистрирован")
+        self.assertContains(second, "?history=1#document-history")
+        self.assertNotContains(second, "Изменение 24")
+
     def test_search_filters_and_period_overlap(self):
         self.client.force_login(self.reader)
         for query in (

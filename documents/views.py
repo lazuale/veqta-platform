@@ -70,7 +70,7 @@ def detail(request, pk):
     document = get_object_or_404(
         Document.objects.select_related(
             "direction", "document_type", "registered_by", "replaced_by", "replaces"
-        ).prefetch_related("organizations", "events__actor"),
+        ).prefetch_related("organizations"),
         pk=pk,
     )
     pending = pending_movements(document).first()
@@ -78,8 +78,10 @@ def detail(request, pk):
         document.task_links.select_related("task").order_by("task_id", "role")
         if request.user.has_perm("tasks.view_task") else ()
     )
+    history = Paginator(document.events.select_related("actor"), 25).get_page(request.GET.get("history"))
     return render(request, "documents/detail.html", {
         "document": document, "pending": pending, "related_tasks": related_tasks,
+        "history": history,
     })
 
 

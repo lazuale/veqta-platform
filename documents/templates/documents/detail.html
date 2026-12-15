@@ -82,7 +82,7 @@
 <section class="card" aria-labelledby="document-history">
     <div class="card-header bg-body"><h2 class="h5 mb-0" id="document-history">История</h2></div>
     <ul class="list-group list-group-flush">
-        {% for event in document.events.all %}
+        {% for event in history %}
             <li class="list-group-item">
                 <div class="fw-semibold">{{ event.get_kind_display }}</div>
                 <div class="small text-body-secondary">{{ event.created_at|date:"d.m.Y H:i" }} · {{ event.actor }}</div>
@@ -98,5 +98,12 @@
             <li class="list-group-item text-body-secondary">Нет событий.</li>
         {% endfor %}
     </ul>
+    {% if history.has_other_pages %}
+        <nav class="card-footer d-flex flex-wrap gap-2 align-items-center" aria-label="Страницы истории">
+            {% if history.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring history=history.previous_page_number %}#document-history">Более поздние</a>{% endif %}
+            <span class="small text-body-secondary">{{ history.number }} из {{ history.paginator.num_pages }}</span>
+            {% if history.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{% querystring history=history.next_page_number %}#document-history">Более ранние</a>{% endif %}
+        </nav>
+    {% endif %}
 </section>
 {% endblock %}
