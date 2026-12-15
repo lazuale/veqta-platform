@@ -202,6 +202,7 @@ def preview_completion(request, task, form):
             ids = result_selection(form)
             picked, = form.fields["result_document_ids"].clean(request.POST["result_pick"])
         except (ValidationError, ValueError):
+            form.add_error("result_document_ids", "Укажите корректные номера оригиналов.")
             return _render_card(request, task, failed_kind=kind, failed_form=form)
         if picked in ids:
             ids = [pk for pk in ids if pk != picked]

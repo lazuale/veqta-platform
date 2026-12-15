@@ -1,6 +1,7 @@
 """Разовый воспроизводимый PERF-CI; только после restore в одноразовом кластере."""
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -49,6 +50,7 @@ from documents.reclassification import (
     prepare_reclassification,
 )
 from tasks.models import (
+    DocumentRole,
     Notification,
     Task,
     TaskDocument,
@@ -85,6 +87,8 @@ NOW = timezone.now()
 P1_ONLY = os.environ.get("VEQTA_PERF_P1") == "1"
 P2_ONLY = os.environ.get("VEQTA_PERF_P2") == "1"
 P3_ONLY = os.environ.get("VEQTA_PERF_P3") == "1"
+P4_ONLY = os.environ.get("VEQTA_PERF_P4") == "1"
+P4_BASE = "c25b63cda30229ad39ae6a94d443bb659e2a6b1c"
 
 
 def emit(kind, **data):
@@ -975,6 +979,164 @@ def database_profiles():
     inventory()
 
 
+
+def p4_source(path):
+    return subprocess.check_output(["git", "show", f"{P4_BASE}:{path}"], text=True)
+
+
+def p4_baseline_module(root, name):
+    path = Path(root, f"{name}.py")
+    path.write_text(p4_source(f"tasks/{name}.py"))
+    spec = importlib.util.spec_from_file_location(f"tasks._perf_p4_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def p4_templates(source):
+    config = settings.TEMPLATES[0]
+    return [{
+        **config, "APP_DIRS": False,
+        "OPTIONS": {
+            **config["OPTIONS"],
+            "loaders": [("django.template.loaders.cached.Loader", [
+                ("django.template.loaders.locmem.Loader", {"tasks/detail.html": source}),
+                "django.template.loaders.filesystem.Loader",
+                "django.template.loaders.app_directories.Loader",
+            ])],
+        },
+    }]
+
+
+def p4_sample(profile, variant, label, request, expected_status, selected):
+    def facts(response):
+        assert response.status_code == expected_status, (profile, variant, label, response.status_code)
+        form = response.context["complete"]["form"]
+        field = form.fields["result_document_ids"]
+        assert field.clean(form["result_document_ids"].value()) == selected
+        if variant == "base":
+            choices = len(field.widget.choices)
+        else:
+            choices = len(response.context["result_page"])
+            assert choices <= 25
+        return choices, len(response.content)
+
+    expected = facts(request())
+    elapsed, sql_times, counts, peaks = [], [], [], []
+    for _ in range(5):
+        response, meter, duration = measure(request)
+        assert facts(response)[0] == expected[0]
+        elapsed.append(duration)
+        sql_times.append(meter.sql_ms)
+        counts.append(meter.count)
+    for _ in range(3):
+        tracemalloc.start()
+        response = request()
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert facts(response)[0] == expected[0]
+        peaks.append(peak)
+    assert len(set(counts)) == 1
+    emit("P4_AB", profile=profile, variant=variant, route=label,
+         choices=expected[0], html_bytes=expected[1], sql=counts[0],
+         ms=[round(value, 3) for value in elapsed], median_ms=round(statistics.median(elapsed), 3),
+         sql_median_ms=round(statistics.median(sql_times), 3),
+         memory_peaks=peaks, memory_median=statistics.median(peaks),
+         process_highwater_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return counts[0]
+
+
+def p4_complete(client, url, task, data):
+    with transaction.atomic():
+        response = client.post(url, data)
+        assert response.status_code == 302, response.status_code
+        assert client.post(url, data).status_code == 302
+        completed = Task.objects.get(pk=task.pk)
+        assert completed.status == TaskStatus.COMPLETED
+        event = completed.events.get(kind=TaskEvent.Kind.COMPLETED)
+        facts = (completed.status, completed.version, event.text, event.details)
+        transaction.set_rollback(True)
+    assert not task.events.filter(kind=TaskEvent.Kind.COMPLETED).exists()
+    return facts
+
+
+def p4_profiles():
+    owner = actor("perf-p4-manager", True)
+    direction = Direction.objects.create(code="perf_p4", name="PERF P4")
+    kind = DocumentType.objects.create(code="perf_p4", name="PERF P4")
+    task = register_task(actor=owner, registration_key=uuid4(), status=TaskStatus.IN_PROGRESS,
+                         result="", organizations=[], title="PERF P4", description="Основание",
+                         direction=direction, period_start=None, period_end=None, due_at=None, priority=1)
+    client = Client()
+    client.force_login(owner)
+    detail = reverse("tasks:detail", args=[task.pk])
+    url = reverse("tasks:command", args=[task.pk, "completed"])
+    old_template = p4_source("tasks/templates/tasks/detail.html")
+    new_template = Path("tasks/templates/tasks/detail.html").read_text()
+    with TemporaryDirectory() as root:
+        baseline_forms = p4_baseline_module(root, "forms")
+        baseline_views = p4_baseline_module(root, "views")
+        baseline_views.TaskCommandForm = baseline_forms.TaskCommandForm
+        ids = []
+        budgets = None
+        for count in (25, 301, 1501, 10000):
+            originals = Document.objects.bulk_create([
+                Document(title=f"PERF оригинал {index:05}", document_type=kind, direction=direction,
+                         organization_scope="common", document_date=NOW.date(), registered_by=owner,
+                         original_filename="source.txt", relative_path=f"PERF P4/{index:05}.txt",
+                         sha256=f"{index + 2000000:064x}", size_bytes=8)
+                for index in range(len(ids), count)
+            ], batch_size=1000)
+            TaskDocument.objects.bulk_create([
+                TaskDocument(task=task, document=document, role=DocumentRole.RESULT)
+                for document in originals
+            ], batch_size=1000)
+            ids.extend(document.pk for document in originals)
+            selected = [ids[0], ids[24]]
+            data = {"version": task.version, "command_key": str(uuid4()), "text": "PERF результат",
+                    "result_document_ids": selected}
+            invalid = data | {"version": 0}
+            with connection.cursor() as cursor:
+                cursor.execute("ANALYZE")
+            before = None
+            candidate_budgets = []
+            for variant, template in (("base", old_template), ("candidate", new_template)):
+                with ExitStack() as stack:
+                    stack.enter_context(override_settings(TEMPLATES=p4_templates(template)))
+                    if variant == "base":
+                        stack.enter_context(patch("tasks.views._render_card", baseline_views._render_card))
+                        stack.enter_context(patch("tasks.views.TaskCommandForm", baseline_forms.TaskCommandForm))
+                    initial_sql = p4_sample(count, variant, "initial", lambda: client.get(detail), 200, [])
+                    selected_sql = p4_sample(count, variant, "selected",
+                                             lambda invalid=invalid: client.post(url, invalid), 400, selected)
+                    facts = p4_complete(client, url, task, data)
+                    if before is None:
+                        before = facts
+                    else:
+                        assert before == facts
+                        assert facts[3]["result_document_ids"] == selected
+                        candidate_budgets = [initial_sql, selected_sql]
+                        last = (count + 24) // 25
+                        candidate_budgets.append(p4_sample(
+                            count, variant, "navigate",
+                            lambda data=data, last=last: client.post(url, data | {"result_page": last}),
+                            200, selected))
+                        # Pick an original different from the fixed pair, even on the first profile.
+                        picked = ids[-1] if count > 25 else ids[1]
+                        candidate_budgets.append(p4_sample(
+                            count, variant, "pick",
+                            lambda data=data, picked=picked, last=last: client.post(
+                                url, data | {"result_pick": picked, "result_page_number": last}),
+                            200, [*selected, picked]))
+            assert not task.events.filter(kind=TaskEvent.Kind.COMPLETED).exists()
+            if budgets is None:
+                budgets = candidate_budgets
+            # One-page vs multi-page template rendering does not add SQL.
+            assert candidate_budgets == budgets, (count, candidate_budgets, budgets)
+            emit("P4_EQUAL", profile=count, snapshots=True, replay=True, navigation_read_only=True,
+                 selected=selected, budgets=candidate_budgets)
+
+
 def file_profiles():
     owner = actor("perf-file-manager", True)
     direction = Direction.objects.create(code="perf_files", name="PERF файлы")
@@ -1117,7 +1279,10 @@ def file_profiles():
 guard()
 setup_test_environment()
 emit("ENV", postgres=connection.pg_version, python=os.sys.version, rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-if not P3_ONLY:
-    file_profiles()
-database_profiles()
+if P4_ONLY:
+    p4_profiles()
+else:
+    if not P3_ONLY:
+        file_profiles()
+    database_profiles()
 emit("DONE", rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)

@@ -847,3 +847,57 @@ class ConcurrentSourceRegistrationTests(TransactionTestCase):
             self.assertEqual(future.result(timeout=10), "conflict")
         self.assertFalse(Task.objects.filter(registration_key=key).exists())
         self.assertFalse(document.task_links.exists())
+
+
+class ConcurrentResultSelectionTests(TransactionTestCase):
+    def test_detach_serializes_with_completion(self):
+        actor = get_user_model().objects.create_user(username="result-concurrent")
+        actor.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="tasks", codename__in=("view_task", "add_task"),
+        ), Permission.objects.get(content_type__app_label="documents", codename="view_document"))
+        direction = Direction.objects.create(code="fuel", name="ГСМ")
+        kind = DocumentType.objects.create(code="report", name="Отчёт")
+        document = Document.objects.create(
+            title="Оригинал", document_type=kind, direction=direction, organization_scope="common",
+            document_date=date(2026, 12, 14), registered_by=actor, original_filename="source.txt",
+            relative_path="ГСМ/Общие/2026/result.txt", sha256="a" * 64, size_bytes=8,
+        )
+        task = register_task(
+            actor=actor, registration_key=uuid4(), status=TaskStatus.IN_PROGRESS, result="",
+            organizations=[], title="Задача", description="Основание", direction=direction,
+            period_start=None, period_end=None, due_at=None, priority=1,
+        )
+        TaskDocument.objects.create(task=task, document=document, role=DocumentRole.RESULT)
+        data = {"task_id": task.pk, "actor": actor, "kind": TaskEvent.Kind.COMPLETED,
+                "version": task.version, "command_key": uuid4(), "result_document_ids": [document.pk]}
+        attempted = Event()
+
+        def complete():
+            close_old_connections()
+            try:
+                attempted.set()
+                apply_command(**data)
+                return "completed"
+            except TaskConflict:
+                return "conflict"
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                Task.objects.select_for_update().get(pk=task.pk)
+                future = pool.submit(complete)
+                self.assertTrue(attempted.wait(timeout=10))
+                change_task_document(
+                    task_id=task.pk, actor=actor, kind=TaskEvent.Kind.DOCUMENT_DETACHED,
+                    version=task.version, command_key=uuid4(), document_id=document.pk,
+                    role=DocumentRole.RESULT, text="Ошибочная связь",
+                )
+            self.assertEqual(future.result(timeout=10), "conflict")
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+        self.assertFalse(task.document_links.exists())
+        self.assertFalse(task.events.filter(kind=TaskEvent.Kind.COMPLETED).exists())
+        with self.assertRaises(TaskConflict):
+            apply_command(**(data | {"version": task.version}))
+        self.assertFalse(task.events.filter(kind=TaskEvent.Kind.COMPLETED).exists())
