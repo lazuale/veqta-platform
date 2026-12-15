@@ -7,7 +7,8 @@ trap 'pg_ctl -D "$lab/data" -m fast stop >/dev/null 2>&1 || true; rm -rf -- "$la
 export PGHOST="$lab" PGPORT=55432 PGUSER="$(id -un)"
 unset PGPASSWORD PGDATABASE PGOPTIONS
 initdb -D "$lab/data" --auth-local=trust --auth-host=scram-sha-256 --encoding=UTF8 >/dev/null
-pg_ctl -D "$lab/data" -o "-h 127.0.0.1 -p $PGPORT -k $lab" -l "$lab/postgres.log" -w start >/dev/null
+pg_ctl -D "$lab/data" -o "-h 127.0.0.1 -p $PGPORT -k $lab -c log_line_prefix=%e:%u:%d:" \
+    -l "$lab/postgres.log" -w start >/dev/null
 
 export DB_PASSWORD DB_MIGRATION_PASSWORD
 DB_PASSWORD=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
@@ -126,22 +127,29 @@ from datetime import date
 from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from directories.models import Direction
+from django.db import DatabaseError, connection, transaction
+
+from config.task_documents import change_task_document
+from directories.models import Direction, Organization
 from documents.models import Document, DocumentEvent, DocumentType, OrganizationScope
-from tasks.models import TaskStatus, TaskEvent
-from tasks.services import register_task, apply_command
+from tasks.models import DocumentRole, TaskEvent, TaskStatus
+from tasks.services import apply_command, register_task
 
 User = get_user_model()
 assert User._meta.label == "accounts.User"
 actor = User.objects.get(username="foundation-probe")
+organization = Organization.objects.create(name="Проверка восстановления", external_id="restore-probe")
 task = register_task(
     actor=actor, registration_key=uuid4(), status=TaskStatus.IN_PROGRESS,
-    result="", organizations=[], title="Проверка Runtime", description="Текстовое основание",
+    result="", organizations=[organization], title="Проверка Runtime", description="Текстовое основание",
     direction=Direction.objects.get(code="waybills"),
     period_start=None, period_end=None, due_at=None, priority=1,
 )
 target = User.objects.create_user(username="assignment-probe")
-target.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="view_task"))
+target.user_permissions.add(
+    Permission.objects.get(content_type__app_label="tasks", codename="view_task"),
+    Permission.objects.get(content_type__app_label="documents", codename="view_document"),
+)
 apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.ASSIGNED,
               version=1, command_key=uuid4(), text="Передача", assignee=target)
 apply_command(task_id=task.pk, actor=target, kind=TaskEvent.Kind.COMPLETED,
@@ -168,49 +176,167 @@ print("Аддитивная миграция и Runtime Tasks: PASS")
 # Только синтетическая метаданная запись в одноразовом кластере CI, без реального архива.
 kind = DocumentType.objects.create(code="report", name="Отчёт")
 document = Document.objects.create(title="Проверка метаданных", document_type=kind,
-    direction=task.direction, organization_scope=OrganizationScope.COMMON,
+    direction=task.direction, organization_scope=OrganizationScope.ORGANIZATIONS,
     document_date=date(2026, 12, 14), registered_by=actor, original_filename="probe.pdf",
-    relative_path="Общие/2026/probe.pdf", size_bytes=123, sha256="a"*64)
+    relative_path="Проверка восстановления/2026/probe.pdf", size_bytes=123, sha256="a"*64)
+document.organizations.add(organization)
 DocumentEvent.objects.create(document=document, actor=actor, kind=DocumentEvent.Kind.REGISTERED)
 assert document.events.count() == 1
-print("Runtime Documents metadata: PASS")
+task = change_task_document(
+    task_id=task.pk, actor=target, kind=TaskEvent.Kind.DOCUMENT_ATTACHED,
+    version=task.version, command_key=uuid4(), document_id=document.pk, role=DocumentRole.RESULT,
+)
+task = apply_command(
+    task_id=task.pk, actor=target, kind=TaskEvent.Kind.COMPLETED,
+    version=task.version, command_key=uuid4(), result_document_ids=[document.pk],
+)
+assert task.status == TaskStatus.COMPLETED
+assert task.events.filter(kind=TaskEvent.Kind.COMPLETED).first().details["result_documents"] == [
+    {"document_id": document.pk, "title": document.title, "sha256": document.sha256},
+]
+print("Runtime Documents metadata and TaskDocument result: PASS")
+
+def expect_denial(statement, state, constraint=None):
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(statement)
+            raise AssertionError(f"Runtime выполнила запрещённую операцию: {statement}")
+    except DatabaseError as error:
+        cause = error.__cause__
+        actual = (cause.sqlstate, cause.diag.constraint_name)
+        assert actual == (state, constraint), (statement, actual, state, constraint)
+
+for statement in (
+    "SELECT * FROM django_migrations",
+    "CREATE TABLE denied_probe (id int)",
+    "TRUNCATE accounts_user",
+    "UPDATE tasks_taskevent SET text = text",
+    "DELETE FROM tasks_task WHERE false",
+    "DELETE FROM tasks_taskevent",
+    "TRUNCATE tasks_taskevent",
+    "DELETE FROM documents_document WHERE false",
+    "UPDATE documents_documentevent SET text = text",
+    "DELETE FROM documents_documentevent",
+):
+    expect_denial(statement, "42501")
+expect_denial(
+    "UPDATE documents_document SET size_bytes = size_bytes + 1",
+    "23514", "documents_original_immutable",
+)
+expect_denial(
+    "UPDATE directories_organization SET external_id = 'other-probe' WHERE external_id = 'restore-probe'",
+    "23514", "directories_organization_identity_immutable",
+)
+print("Запреты Runtime: SQLSTATE 42501 и точные ограничения 23514: PASS")
 PY
-runtime_sql() { PGPASSWORD="$runtime_password" psql -X -w -h "$DB_HOST" -U svc_platform_dev -d veqta_dev -v ON_ERROR_STOP=1 "$@"; }
-runtime_sql -c 'SELECT count(*) FROM accounts_user'
-for statement in 'SELECT * FROM django_migrations' 'CREATE TABLE denied_probe (id int)' 'TRUNCATE accounts_user' 'UPDATE tasks_taskevent SET text = text' 'DELETE FROM tasks_task WHERE false' 'DELETE FROM tasks_taskevent' 'TRUNCATE tasks_taskevent' 'DELETE FROM documents_document WHERE false' 'UPDATE documents_documentevent SET text=text' 'DELETE FROM documents_documentevent' 'UPDATE documents_document SET size_bytes=size_bytes+1'; do
-    if runtime_sql -c "$statement"; then
-        echo "FAIL: Runtime: $statement" >&2
-        exit 1
-    fi
-done
 for role in svc_platform_dev svc_platform_dev_migrator svc_platform_prod svc_platform_prod_migrator; do
     case "$role" in
-        svc_platform_dev) password=$runtime_password; target=veqta_prod ;;
-        svc_platform_dev_migrator) password=$migrator_password; target=veqta_prod ;;
-        svc_platform_prod) password=$prod_runtime; target=veqta_dev ;;
-        *) password=$prod_migrator; target=veqta_dev ;;
+        svc_platform_dev) password=$runtime_password; own=veqta_dev; target=veqta_prod ;;
+        svc_platform_dev_migrator) password=$migrator_password; own=veqta_dev; target=veqta_prod ;;
+        svc_platform_prod) password=$prod_runtime; own=veqta_prod; target=veqta_dev ;;
+        *) password=$prod_migrator; own=veqta_prod; target=veqta_dev ;;
     esac
+    identity=$(PGPASSWORD="$password" psql -XAtw -h "$DB_HOST" -U "$role" -d "$own" \
+        -v ON_ERROR_STOP=1 -c 'SELECT current_database(), session_user, current_user')
+    [[ "$identity" == "$own|$role|$role" ]]
+    # libpq не выдаёт SQLSTATE через обычную ошибку подключения.
+    # Код берём из новой строки журнала этого временного PostgreSQL.
+    log_start=$(wc -l < "$lab/postgres.log")
     if PGPASSWORD="$password" psql -Xw -h "$DB_HOST" -U "$role" -d "$target" -c 'SELECT 1'; then
         echo "FAIL: межконтурный доступ $role" >&2
         exit 1
     fi
+    new_log=$(tail -n "+$((log_start + 1))" "$lab/postgres.log")
+    if [[ "$new_log" != *"42501:$role:$target:"* ]]; then
+        echo "FAIL: нет SQLSTATE 42501 при подключении $role к $target" >&2
+        exit 1
+    fi
 done
-echo 'Runtime и изоляция DEV/PROD: PASS'
+echo 'Runtime и изоляция DEV/PROD (четыре отказа SQLSTATE 42501): PASS'
 
 # Реальная копия и восстановление нового фундамента в одноразовую БД.
 export DB_PASSWORD=$migrator_password DB_USER=svc_platform_dev_migrator DJANGO_SETTINGS_MODULE=config.migration
-python manage.py shell -c 'from directories.models import Organization; Organization.objects.create(name="Проверка восстановления", external_id="restore-probe")'
+restore_facts() {
+    python manage.py shell --no-imports <<'PY'
+import json
+
+from django.db import connection
+from django.db.migrations.recorder import MigrationRecorder
+
+from directories.models import Organization
+from documents.models import Document
+from tasks.models import Task, TaskDocument, TaskEvent
+
+organization = Organization.objects.get(external_id="restore-probe")
+document = Document.objects.get(title="Проверка метаданных")
+task = Task.objects.get(title="Уточнённая работа")
+historical = Task.objects.get(title="Прежняя задача")
+link = TaskDocument.objects.get(task=task, document=document)
+facts = {
+    "organization": [organization.pk, organization.name, organization.external_id],
+    "tasks": list(Task.objects.filter(pk__in=[task.pk, historical.pk]).order_by("pk").values(
+        "id", "title", "description", "created_by_id", "assignee_id", "status", "wait_until",
+        "wait_reason", "deleted_at", "priority", "version", "registration_key",
+    )),
+    "task_events": list(TaskEvent.objects.filter(task_id__in=[task.pk, historical.pk]).order_by("pk").values(
+        "id", "task_id", "actor_id", "previous_assignee_id", "next_assignee_id",
+        "kind", "text", "details", "created_at", "command_key",
+    )),
+    "document": [
+        document.pk, document.registered_by_id, document.registered_at, document.document_date,
+        document.original_filename, document.relative_path, document.size_bytes, document.sha256,
+    ],
+    "document_events": list(document.events.order_by("pk").values("id", "actor_id", "kind", "created_at")),
+    "links": [link.pk, link.task_id, link.document_id, link.role,
+              task.organizations.get().pk, document.organizations.get().pk],
+    "migrations": list(MigrationRecorder(connection).migration_qs.order_by("app", "name").values_list("app", "name")),
+}
+print(json.dumps(facts, default=str, ensure_ascii=False, sort_keys=True))
+PY
+}
+restore_facts > "$lab/source-facts.json"
 PGPASSWORD="$migrator_password" pg_dump -h "$DB_HOST" -U "$DB_USER" -Fc -f "$lab/foundation.dump" veqta_dev
-psql -Xw -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE veqta_dev_restore OWNER svc_platform_dev_migrator TEMPLATE template0'
-pg_restore --exit-on-error --no-owner --role=svc_platform_dev_migrator -d veqta_dev_restore "$lab/foundation.dump"
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT name FROM directories_organization WHERE external_id='restore-probe'")" = 'Проверка восстановления'
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM django_migrations")" = "$(psql -XAtw -d veqta_dev -c "SELECT count(*) FROM django_migrations")"
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.django_migrations','SELECT')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM tasks_taskevent")" = 12
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_taskevent','UPDATE, DELETE, TRUNCATE')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.tasks_task','DELETE')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM documents_document WHERE sha256=repeat('a',64) AND size_bytes=123")" = 1
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM documents_documentevent")" = 1
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.documents_document','DELETE')")" = f
-test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.documents_documentevent','UPDATE, DELETE, TRUNCATE')")" = f
-echo 'Восстановление фундамента и метаданных Documents: PASS'
+# Освобождаем имя только во временном кластере. --create сохраняет ACL базы и владельцев,
+# поэтому восстановление проверяется штатной командой с обычной проверкой имени контура.
+psql -Xw -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE veqta_dev RENAME TO veqta_dev_before_restore'
+pg_restore --create --exit-on-error -d postgres "$lab/foundation.dump"
+python -m scripts.database_access
+python manage.py migrate --check
+restore_facts > "$lab/restored-facts.json"
+diff -u "$lab/source-facts.json" "$lab/restored-facts.json"
+echo 'Восстановление Tasks/Documents: факты, связи, история, роли и физические гарантии: PASS'
+
+# Имитируем дрейф только после положительной проверки восстановленной БД.
+psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE svc_platform_dev_migrator;
+ALTER TABLE public.tasks_task DROP CONSTRAINT tasks_task_wait_valid;
+ALTER TABLE public.documents_document DROP CONSTRAINT documents_doc_bytes_ck;
+ALTER TABLE public.documents_document ADD CONSTRAINT documents_doc_bytes_ck CHECK (size_bytes >= 0);
+ALTER TABLE public.tasks_taskdocument
+    ALTER CONSTRAINT tasks_taskdocument_document_id_7e296197_fk_documents NOT DEFERRABLE;
+DROP INDEX public.documents_pending_path_ci_uq;
+CREATE UNIQUE INDEX documents_pending_path_ci_uq ON public.documents_documentregistration
+    (lower(relative_path)) WHERE document_id IS NULL;
+CREATE OR REPLACE FUNCTION public.documents_guard_original()
+RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+COMMIT;
+SQL
+if drift=$(python -m scripts.database_access 2>&1); then
+    echo 'FAIL: верификатор пропустил изменённую физическую схему' >&2
+    exit 1
+fi
+for expected in \
+    'нет CHECK: public.tasks_task.tasks_task_wait_valid' \
+    'изменён CHECK: public.documents_document.documents_doc_bytes_ck' \
+    'нет или изменён FK: public.tasks_taskdocument.document_id' \
+    'изменён уникальный индекс: public.documents_pending_path_ci_uq' \
+    'нет или изменена защита: public.documents_document.documents_original_bu'; do
+    if [[ $'\n'"$drift"$'\n' != *$'\n'"$expected"$'\n'* ]]; then
+        printf '%s\n' "$drift" >&2
+        echo "FAIL: не обнаружено отклонение $expected" >&2
+        exit 1
+    fi
+done
+printf '%s\n' "$drift"
+echo 'Проверка дрейфа физических гарантий: PASS'

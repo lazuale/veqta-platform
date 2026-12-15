@@ -70,8 +70,10 @@ class TaskDocumentTests(TestCase):
         self.document.refresh_from_db()
         self.assertEqual(self.document.relative_path, "ГСМ/Общие/2026/source.txt")
         self.assertEqual(self.document.sha256, "a" * 64)
-        with self.assertRaises(IntegrityError), transaction.atomic():
+        with self.assertRaises(IntegrityError) as violation, transaction.atomic():
             TaskDocument.objects.create(task=self.task, document=self.document, role=DocumentRole.BASIS)
+        error = violation.exception.__cause__
+        self.assertEqual((error.sqlstate, error.diag.constraint_name), ("23505", "tasks_document_role_uq"))
 
     def test_detach_keeps_original_and_append_only_history(self):
         change_task_document(**self.command())
@@ -344,7 +346,10 @@ class TaskDocumentTests(TestCase):
             {"result_documents": [snapshot | {"title": " "}]},
         )
         for details in malformed:
-            with self.subTest(details=details), self.assertRaises(IntegrityError), transaction.atomic():
-                TaskEvent.objects.create(
-                    task=self.task, actor=self.owner, kind="completed", text="", details=details,
-                )
+            with self.subTest(details=details):
+                with self.assertRaises(IntegrityError) as violation, transaction.atomic():
+                    TaskEvent.objects.create(
+                        task=self.task, actor=self.owner, kind="completed", text="", details=details,
+                    )
+                error = violation.exception.__cause__
+                self.assertEqual((error.sqlstate, error.diag.constraint_name), ("23514", "tasks_event_text_present"))

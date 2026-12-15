@@ -1,4 +1,4 @@
--- Выводим отклонения от утверждённых прав в одном согласованном снимке каталогов.
+-- Проверяем ACL и критические физические гарантии на одном снимке каталогов.
 WITH target AS (
     SELECT (SELECT oid FROM pg_roles WHERE rolname = %(runtime)s) AS runtime,
            current_user::regrole::oid AS migrator,
@@ -50,6 +50,116 @@ WITH target AS (
     SELECT r.*, attname, attnum, attacl FROM relations AS r
     JOIN pg_attribute ON attrelid = r.oid AND NOT attisdropped
     WHERE r.kind = 'r'
+-- Только гарантии ядра: ожидание, результат, история, повторы и резервы оригиналов.
+-- Формы выражений и определений берём из PostgreSQL 19 после штатных миграций.
+), required_checks(table_name, constraint_name, expressions) AS (
+    VALUES
+        ('tasks_task', 'tasks_task_assignee_by_status',
+            ARRAY[$check$(((status)::text = ANY ((ARRAY['new'::character varying, 'cancelled'::character varying])::text[]))
+            OR ((assignee_id IS NOT NULL)
+            AND ((status)::text = ANY ((ARRAY['in_progress'::character varying, 'waiting'::character varying, 'completed'::character varying])::text[]))))$check$,
+            -- При pg_restore PostgreSQL переносит приведение text[] на отдельные элементы.
+            $check$(((status)::text = ANY (ARRAY[('new'::character varying)::text, ('cancelled'::character varying)::text]))
+            OR ((assignee_id IS NOT NULL)
+            AND ((status)::text = ANY (ARRAY[('in_progress'::character varying)::text, ('waiting'::character varying)::text, ('completed'::character varying)::text]))))$check$]),
+        ('tasks_task', 'tasks_task_wait_valid',
+            ARRAY[$check$((((status)::text = 'waiting'::text)
+            AND (wait_reason ~ '\S'::text)
+            AND (wait_until IS NOT NULL))
+            OR ((NOT ((status)::text = 'waiting'::text))
+            AND (wait_reason = ''::text)
+            AND (wait_until IS NULL)))$check$]),
+        ('tasks_taskevent', 'tasks_event_text_present',
+            ARRAY[$check$(((kind)::text = 'registered'::text)
+            OR ((kind)::text = 'taken'::text)
+            OR ((kind)::text = 'resumed'::text)
+            OR ((kind)::text = 'edited'::text)
+            OR ((kind)::text = 'document_attached'::text)
+            OR (text ~ '\S'::text)
+            OR CASE
+            WHEN (((details #>> '{result_documents,0,document_id}'::text[]) ~ '^[1-9][0-9]*$'::text)
+            AND ((details #>> '{result_documents,0,sha256}'::text[]) ~ '^[0-9a-f]{64}$'::text)
+            AND ((details #>> '{result_documents,0,title}'::text[]) ~ '\S'::text)
+            AND ((kind)::text = 'completed'::text))
+            THEN true
+            ELSE false END)$check$]),
+        ('documents_document', 'documents_doc_bytes_ck',
+            ARRAY[$check$(((sha256)::text ~ '^[0-9a-f]{64}$'::text)
+            AND (size_bytes >= 0))$check$]),
+        ('documents_documentregistration', 'documents_registration_abandon_ck',
+            ARRAY[$check$((((abandon_reason)::text = ''::text)
+            AND (abandoned_at IS NULL))
+            OR (((abandon_reason)::text ~ '\S'::text)
+            AND (abandoned_at IS NOT NULL)
+            AND (document_id IS NULL)))$check$]),
+        ('documents_documentmovement', 'documents_reclass_state_ck',
+            ARRAY[$check$((((NOT completed)
+            OR applied
+            OR ((kind)::text = 'replaced'::text))
+            AND (abandon_reason = ''::text)
+            AND (abandoned_at IS NULL))
+            OR ((abandon_reason ~ '\S'::text)
+            AND (abandoned_at IS NOT NULL)
+            AND (NOT applied)
+            AND completed
+            AND (NOT ((kind)::text = 'replaced'::text))))$check$]),
+        ('documents_documentmovement', 'documents_movement_replacement_ck',
+            ARRAY[$check$((((kind)::text = 'replaced'::text)
+            AND (replacement_registration_id IS NOT NULL))
+            OR ((NOT ((kind)::text = 'replaced'::text))
+            AND (replacement_registration_id IS NULL)))$check$])
+), required_indexes(table_name, index_name, definition) AS (
+    VALUES
+        ('documents_document', 'documents_doc_path_ci_uq',
+            $index$USING btree (lower((relative_path)::text))$index$),
+        ('documents_document', 'documents_document_replaced_by_id_key',
+            $index$USING btree (replaced_by_id)$index$),
+        ('documents_documentmovement', 'documents_documentmovement_replacement_registration_id_key',
+            $index$USING btree (replacement_registration_id)$index$),
+        ('documents_documentregistration', 'documents_documentregistration_document_id_key',
+            $index$USING btree (document_id)$index$),
+        ('documents_documentevent', 'documents_event_registration_uq',
+            $index$USING btree (document_id) WHERE ((kind)::text = 'registered'::text)$index$),
+        ('documents_documentregistration', 'documents_pending_path_ci_uq',
+            $index$USING btree (lower((relative_path)::text)) WHERE ((abandoned_at IS NULL) AND (document_id IS NULL))$index$),
+        ('documents_documentmovement', 'documents_reclass_document_uq',
+            $index$USING btree (document_id) WHERE (NOT completed)$index$),
+        ('documents_documentmovement', 'documents_reclass_target_uq',
+            $index$USING btree (lower((target_path)::text)) WHERE (NOT completed)$index$),
+        ('tasks_taskdocument', 'tasks_document_role_uq',
+            $index$USING btree (task_id, document_id, role)$index$),
+        ('tasks_taskevent', 'tasks_event_command_unique',
+            $index$USING btree (task_id, actor_id, command_key)$index$),
+        ('tasks_taskevent', 'tasks_event_registration_unique',
+            $index$USING btree (task_id) WHERE ((kind)::text = 'registered'::text)$index$),
+        ('tasks_task', 'tasks_task_registration_unique',
+            $index$USING btree (created_by_id, registration_key)$index$),
+        ('tasks_taskdocumentregistration', 'tasks_taskdocumentregistration_pkey',
+            $index$USING btree (registration_id)$index$)
+), required_fks(table_name, column_name, target_table) AS (
+    VALUES
+        ('tasks_task', 'created_by_id', 'accounts_user'),
+        ('tasks_task', 'assignee_id', 'accounts_user'),
+        ('tasks_taskevent', 'task_id', 'tasks_task'),
+        ('tasks_taskevent', 'actor_id', 'accounts_user'),
+        ('tasks_taskdocument', 'task_id', 'tasks_task'),
+        ('tasks_taskdocument', 'document_id', 'documents_document'),
+        ('tasks_taskdocumentregistration', 'task_id', 'tasks_task'),
+        ('tasks_taskdocumentregistration', 'registration_id', 'documents_documentregistration'),
+        ('documents_document', 'registered_by_id', 'accounts_user'),
+        ('documents_document', 'replaced_by_id', 'documents_document'),
+        ('documents_documentevent', 'document_id', 'documents_document'),
+        ('documents_documentevent', 'actor_id', 'accounts_user'),
+        ('documents_documentregistration', 'document_id', 'documents_document'),
+        ('documents_documentmovement', 'document_id', 'documents_document'),
+        ('documents_documentmovement', 'replacement_registration_id', 'documents_documentregistration')
+-- SHA-256 тела действующей функции после нормализации пробельных символов.
+), required_guards(table_name, trigger_name, function_name, body_sha256) AS (
+    VALUES
+        ('directories_organization', 'directories_organization_identity_bu',
+         'directories_guard_organization_identity', '481de3c0075d8fcdaad4fe1852ba8d141f3a482e65df97b3263ae456e5bc315f'),
+        ('documents_document', 'documents_original_bu',
+         'documents_guard_original', '6e4cf00e9498545c84dd033b818d3337dc36680614caeedbf97d1b6cda3d447e')
 )
 SELECT 'версия PostgreSQL отличается от 19 или сеанс вне режима origin' AS problem
 WHERE current_setting('server_version_num')::int / 10000 <> 19
@@ -158,4 +268,64 @@ UNION ALL
 SELECT 'отключён триггер ограничения: public.' || relname || '.' || tgname
 FROM pg_trigger JOIN pg_class ON pg_class.oid = tgrelid, target
 WHERE relnamespace = public_schema AND tgisinternal AND tgenabled NOT IN ('O', 'A')
+UNION ALL
+SELECT 'не действует ограничение: ' || conrelid::regclass::text || '.' || conname
+FROM pg_constraint, target
+WHERE connamespace = public_schema AND (NOT convalidated OR NOT conenforced)
+UNION ALL
+SELECT CASE WHEN c.oid IS NULL THEN 'нет CHECK: ' ELSE 'изменён CHECK: ' END
+       || 'public.' || expected.table_name || '.' || expected.constraint_name
+FROM required_checks AS expected
+LEFT JOIN pg_constraint AS c ON c.conrelid = to_regclass('public.' || expected.table_name)
+    AND c.conname = expected.constraint_name AND c.contype = 'c'
+WHERE NOT EXISTS (
+    SELECT FROM unnest(expected.expressions) AS accepted(expression)
+    WHERE btrim(regexp_replace(pg_get_expr(c.conbin, c.conrelid), '[[:space:]]+', ' ', 'g'))
+          = btrim(regexp_replace(accepted.expression, '[[:space:]]+', ' ', 'g'))
+)
+UNION ALL
+SELECT CASE WHEN i.indexrelid IS NULL THEN 'нет уникального индекса: ' ELSE 'изменён уникальный индекс: ' END
+       || 'public.' || expected.index_name
+FROM required_indexes AS expected
+LEFT JOIN pg_index AS i ON i.indrelid = to_regclass('public.' || expected.table_name)
+    AND i.indexrelid = to_regclass('public.' || expected.index_name)
+WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready AND i.indislive AND i.indimmediate)
+    OR pg_get_indexdef(i.indexrelid) IS DISTINCT FROM format(
+        'CREATE UNIQUE INDEX %%I ON public.%%I %%s', expected.index_name, expected.table_name, expected.definition
+    )
+UNION ALL
+SELECT 'нет или изменён FK: public.' || expected.table_name || '.' || expected.column_name
+FROM required_fks AS expected
+WHERE NOT EXISTS (
+    SELECT FROM pg_constraint AS c
+    JOIN pg_attribute AS source_column ON source_column.attrelid = c.conrelid
+        AND source_column.attname = expected.column_name AND NOT source_column.attisdropped
+    JOIN pg_attribute AS target_column ON target_column.attrelid = c.confrelid
+        AND target_column.attname = 'id' AND NOT target_column.attisdropped
+    WHERE c.conrelid = to_regclass('public.' || expected.table_name)
+        AND c.confrelid = to_regclass('public.' || expected.target_table)
+        AND c.contype = 'f' AND c.conkey = ARRAY[source_column.attnum]
+        AND c.confkey = ARRAY[target_column.attnum] AND c.confmatchtype = 's'
+        AND c.confupdtype = 'a' AND c.confdeltype = 'a'
+        AND c.condeferrable AND c.condeferred AND c.convalidated AND c.conenforced
+)
+UNION ALL
+SELECT 'нет или изменена защита: public.' || expected.table_name || '.' || expected.trigger_name
+FROM required_guards AS expected
+WHERE NOT EXISTS (
+    SELECT FROM pg_trigger AS t
+    JOIN pg_proc AS p ON p.oid = t.tgfoid
+    JOIN pg_language AS language ON language.oid = p.prolang
+    WHERE t.tgrelid = to_regclass('public.' || expected.table_name)
+        AND t.tgname = expected.trigger_name AND t.tgenabled = 'O' AND NOT t.tgisinternal
+        AND pg_get_triggerdef(t.oid) = format(
+            'CREATE TRIGGER %%I BEFORE UPDATE ON public.%%I FOR EACH ROW EXECUTE FUNCTION public.%%I()',
+            expected.trigger_name, expected.table_name, expected.function_name
+        )
+        AND language.lanname = 'plpgsql' AND p.prorettype = 'pg_catalog.trigger'::regtype
+        AND NOT p.prosecdef AND p.proconfig IS NULL
+        AND encode(sha256(convert_to(
+            btrim(regexp_replace(p.prosrc, '[[:space:]]+', ' ', 'g')), 'UTF8'
+        )), 'hex') = expected.body_sha256
+)
 ORDER BY problem;

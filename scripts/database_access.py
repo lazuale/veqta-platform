@@ -1,4 +1,4 @@
-"""Проверка изоляции и прав общего фундамента VEQTA."""
+"""Проверка физической схемы, изоляции и прав фундамента VEQTA."""
 
 import argparse
 import os
@@ -43,28 +43,6 @@ def verify_database():
         actual = {name for (name,) in cursor.fetchall()}
         problems += [f"Нет таблицы {name}" for name in sorted(expected - actual)]
         problems += [f"Лишняя таблица {name}" for name in sorted(actual - expected)]
-        cursor.execute("""
-            SELECT conname FROM pg_constraint
-            WHERE connamespace = 'public'::regnamespace
-              AND (NOT convalidated OR NOT conenforced)
-        """)
-        problems += [f"Не действует ограничение {name}" for (name,) in cursor.fetchall()]
-        cursor.execute("""
-            SELECT count(*) FROM pg_trigger
-            WHERE tgrelid = 'public.directories_organization'::regclass
-              AND tgname = 'directories_organization_identity_bu'
-              AND tgenabled = 'O' AND NOT tgisinternal
-        """)
-        if cursor.fetchone() != (1,):
-            problems.append("Нет активной защиты идентичности организации")
-        cursor.execute("""
-            SELECT count(*) FROM pg_trigger
-            WHERE tgrelid = 'public.documents_document'::regclass
-              AND tgname = 'documents_original_bu'
-              AND tgenabled = 'O' AND NOT tgisinternal
-        """)
-        if cursor.fetchone() != (1,):
-            problems.append("Нет активной защиты оригиналов документов")
     if problems:
         raise CommandError("Отклонения в PostgreSQL:\n" + "\n".join(problems))
 
@@ -84,7 +62,7 @@ def main():
             print("PostgreSQL: права журнала миграций применены")
         else:
             verify_database()
-            print("PostgreSQL: изоляция, ACL, состав таблиц и действующие ограничения проверены")
+            print("PostgreSQL: изоляция, ACL, таблицы и критические физические гарантии проверены")
     except CommandError as error:
         parser.exit(1, f"{error}\n")
 
