@@ -205,9 +205,11 @@ class DocumentRegistrationTests(TransactionTestCase):
                     raise PermissionError(errno.EACCES, "Нет доступа к каталогу")
                 return lstat(path, *args, **kwargs)
 
-            with patch.object(Path, "lstat", inaccessible_directory):
-                with self.assertRaisesMessage(CommandError, "Нет доступа к каталогу"):
-                    call_command("document_registrations", *command)
+            with (
+                patch.object(Path, "lstat", inaccessible_directory),
+                self.assertRaisesMessage(CommandError, "Нет доступа к каталогу"),
+            ):
+                call_command("document_registrations", *command)
             operation.refresh_from_db()
             self.assertIsNone(operation.abandoned_at)
             call_command("document_registrations", *command)
