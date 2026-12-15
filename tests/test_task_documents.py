@@ -552,9 +552,8 @@ class TaskDocumentTests(TestCase):
                 raise IntegrityError("Synthetic attachment history failure")
             return insert_event(**event)
 
-        with patch.object(TaskEvent.objects, "create", side_effect=fail_attachment):
-            with self.assertRaises(IntegrityError):
-                register_task(**fields)
+        with patch.object(TaskEvent.objects, "create", side_effect=fail_attachment), self.assertRaises(IntegrityError):
+            register_task(**fields)
         self.assertFalse(Task.objects.filter(registration_key=fields["registration_key"]).exists())
         self.assertFalse(self.document.task_links.exists())
         task = register_task(**fields)
