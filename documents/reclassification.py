@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from directories.models import Organization
 
@@ -212,15 +213,37 @@ def _movement_roots(operation, archive):
     return archive, archive
 
 
-def abandon_replacement(key, reason):
-    """Прекращает только неприменённую замену, не теряя исходный оригинал."""
+def abandon_movement(key, reason):
+    """Прекращает неприменённое намерение, сохраняя исходный оригинал."""
+    reason = reason.strip()
+    if not reason or len(reason) > 2000:
+        raise ValidationError("Укажите причину отказа (до 2000 символов).")
     archive, staging = storage_roots()
     document_id = DocumentMovement.objects.values_list("document_id", flat=True).get(pk=key)
     with transaction.atomic(durable=True):
         document = Document.objects.select_for_update().get(pk=document_id)
         operation = DocumentMovement.objects.select_for_update().get(pk=key)
-        if operation.kind != DocumentMovement.Kind.REPLACED or operation.applied:
-            raise ReclassificationConflict("Прекратить можно только неприменённую замену.")
+        if operation.applied:
+            raise ReclassificationConflict("Прекратить можно только неприменённое перемещение.")
+        if operation.kind != DocumentMovement.Kind.REPLACED:
+            if operation.completed:
+                if operation.abandon_reason != reason:
+                    raise ReclassificationConflict("Отказ уже зафиксирован с другой причиной.")
+                return
+            if document.relative_path != operation.source_path or document.is_deleted != operation.source_deleted:
+                raise ReclassificationConflict("Исходный документ изменился после резервирования.")
+            source_root, target_root = _movement_roots(operation, archive)
+            metadata = StagedFile(source_root / operation.source_path, document.size_bytes, document.sha256)
+            # Обратная очистка: исходный путь остаётся действующим. Чужой
+            # файл или повреждённый оригинал требуют отдельного разбора.
+            remove_previous_archive_link(
+                target_root, operation.target_path, operation.source_path, metadata, target_root=source_root,
+            )
+            operation.completed = True
+            operation.abandoned_at = timezone.now()
+            operation.abandon_reason = reason
+            operation.save(update_fields=["completed", "abandoned_at", "abandon_reason"])
+            return
         registration = DocumentRegistration.objects.select_for_update().get(
             pk=operation.replacement_registration_id,
         )
@@ -255,7 +278,7 @@ def finish_reclassification(key):
         operation = DocumentMovement.objects.select_for_update().get(pk=key)
         if operation.completed:
             if not operation.applied:
-                raise ReclassificationConflict("Замена прекращена оператором. Откройте новую форму.")
+                raise ReclassificationConflict("Перемещение прекращено оператором. Откройте новую форму.")
             return document
         if not operation.applied:
             if document.relative_path != operation.source_path or document.is_deleted != operation.source_deleted:
@@ -301,7 +324,7 @@ def finish_reclassification(key):
         document = Document.objects.select_for_update().get(pk=document_id)
         operation = DocumentMovement.objects.select_for_update().get(pk=key)
         if operation.completed and not operation.applied:
-            raise ReclassificationConflict("Замена прекращена оператором.")
+            raise ReclassificationConflict("Перемещение прекращено оператором.")
         if not operation.completed:
             if (
                 not operation.applied or document.relative_path != operation.target_path

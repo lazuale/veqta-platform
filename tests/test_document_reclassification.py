@@ -613,6 +613,66 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertEqual(DocumentEvent.objects.count(), 3)
         call_command("document_reconcile", hash=True, stdout=StringIO())
 
+    def test_abandon_unapplied_movements_preserves_original_and_unlocks_document(self):
+        for kind in (DocumentMovement.Kind.RECLASSIFIED, DocumentMovement.Kind.DELETED,
+                     DocumentMovement.Kind.RESTORED):
+            with self.subTest(kind=kind):
+                if kind == DocumentMovement.Kind.RESTORED:
+                    self.document = finish_reclassification(self.lifecycle(DocumentMovement.Kind.DELETED).pk)
+                operation = self.prepare() if kind == DocumentMovement.Kind.RECLASSIFIED else self.lifecycle(kind)
+                source = (self.trash if operation.source_deleted else self.archive) / operation.source_path
+                target = (self.trash if operation.target_deleted else self.archive) / operation.target_path
+                with (
+                    patch.object(DocumentEvent.objects, "create", side_effect=RuntimeError("interrupted")),
+                    self.assertRaises(RuntimeError),
+                ):
+                    finish_reclassification(operation.pk)
+                self.assertTrue(source.samefile(target))
+                command = ("--abandon", str(operation.pk), "--reason", "Операция больше не нужна")
+                before = self.document.events.count()
+                call_command("document_reclassifications", *command, stdout=StringIO())
+                call_command("document_reclassifications", *command, stdout=StringIO())
+                operation.refresh_from_db()
+                self.document.refresh_from_db()
+                self.assertTrue(operation.completed)
+                self.assertFalse(operation.applied)
+                self.assertIsNotNone(operation.abandoned_at)
+                self.assertEqual(operation.abandon_reason, "Операция больше не нужна")
+                self.assertEqual(self.document.relative_path, operation.source_path)
+                self.assertEqual(self.document.is_deleted, operation.source_deleted)
+                self.assertEqual(source.read_bytes(), b"original")
+                self.assertFalse(target.exists())
+                self.assertEqual(self.document.events.count(), before)
+                self.assertFalse(self.document.pending_movements().exists())
+                with self.assertRaises(CommandError):
+                    call_command("document_reclassifications", "--resume", str(operation.pk))
+                call_command("document_reconcile", hash=True, stdout=StringIO())
+        restored = finish_reclassification(self.lifecycle(DocumentMovement.Kind.RESTORED).pk)
+        self.assertFalse(restored.is_deleted)
+
+    def test_abandon_requires_intact_source_and_never_removes_foreign_target(self):
+        operation = self.prepare()
+        target = self.archive / operation.target_path
+        command = ("--abandon", str(operation.pk), "--reason", "Не удалось переместить")
+        target.write_bytes(b"other")
+        with self.assertRaises(CommandError):
+            call_command("document_reclassifications", *command)
+        self.assertEqual(target.read_bytes(), b"other")
+        target.unlink()
+        self.old.write_bytes(b"corrupted")
+        with self.assertRaises(CommandError):
+            call_command("document_reclassifications", *command)
+        operation.refresh_from_db()
+        self.assertFalse(operation.completed)
+        self.assertIsNone(operation.abandoned_at)
+        self.old.write_bytes(b"original")
+        call_command("document_reclassifications", *command, stdout=StringIO())
+        completed = self.prepare()
+        finish_reclassification(completed.pk)
+        with self.assertRaises(CommandError):
+            call_command("document_reclassifications", "--abandon", str(completed.pk), "--reason", "Нельзя")
+        call_command("document_reconcile", hash=True, stdout=StringIO())
+
     def test_abandon_unapplied_replacement_preserves_old_original(self):
         movement = self.replacement()
         registration = movement.replacement_registration

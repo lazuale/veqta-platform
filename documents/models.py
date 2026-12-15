@@ -206,6 +206,8 @@ class DocumentMovement(models.Model):
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     applied = models.BooleanField(default=False)
     completed = models.BooleanField(default=False)
+    abandoned_at = models.DateTimeField(null=True, blank=True)
+    abandon_reason = models.TextField(blank=True)
 
     @property
     def source_deleted(self):
@@ -237,7 +239,13 @@ class DocumentMovement(models.Model):
                 name="documents_movement_replacement_ck",
             ),
             models.CheckConstraint(
-                condition=Q(completed=False) | Q(applied=True) | Q(kind="replaced"),
+                condition=(
+                    (Q(completed=False) | Q(applied=True) | Q(kind="replaced"))
+                    & Q(abandoned_at__isnull=True, abandon_reason="")
+                ) | (
+                    Q(completed=True, applied=False, abandoned_at__isnull=False, abandon_reason__regex=r"\S")
+                    & ~Q(kind="replaced")
+                ),
                 name="documents_reclass_state_ck",
             ),
         ]

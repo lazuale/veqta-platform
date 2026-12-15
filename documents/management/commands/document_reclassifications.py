@@ -8,11 +8,11 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
 from documents.models import DocumentMovement
-from documents.reclassification import abandon_replacement, finish_reclassification
+from documents.reclassification import abandon_movement, finish_reclassification
 
 
 class Command(BaseCommand):
-    help = "Показать или повторить перемещение; прекратить неприменённую замену."
+    help = "Показать или повторить перемещение; прекратить неприменённое перемещение."
 
     def add_arguments(self, parser):
         actions = parser.add_mutually_exclusive_group()
@@ -33,8 +33,8 @@ class Command(BaseCommand):
             return
         try:
             if options["abandon"]:
-                abandon_replacement(key, options["reason"])
-                self.stdout.write(self.style.SUCCESS(f"Замена {key} прекращена; исходный оригинал сохранён."))
+                abandon_movement(key, options["reason"])
+                self.stdout.write(self.style.SUCCESS(f"Перемещение {key} прекращено; исходный оригинал сохранён."))
                 return
             document = finish_reclassification(key)
         except DocumentMovement.DoesNotExist as error:
