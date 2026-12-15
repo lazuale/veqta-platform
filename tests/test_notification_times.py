@@ -178,9 +178,11 @@ class NotificationTimeTests(TestCase):
                 raise RuntimeError("rollback after promotion and insert")
             return get_or_create(**kwargs)
 
-        with patch.object(Notification.objects, "get_or_create", side_effect=fail_last):
-            with self.assertRaisesMessage(RuntimeError, "rollback after promotion and insert"):
-                run(self.now)
+        with (
+            patch.object(Notification.objects, "get_or_create", side_effect=fail_last),
+            self.assertRaisesMessage(RuntimeError, "rollback after promotion and insert"),
+        ):
+            run(self.now)
         original.refresh_from_db()
         self.assertTrue(original.management_only)
         self.assertEqual(original.read_at, self.now)
