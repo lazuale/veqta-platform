@@ -35,25 +35,39 @@ class ConfigurationTests(SimpleTestCase):
             env=environment,
             check=False,
             capture_output=True,
+            text=True,
             timeout=10,
-        ).returncode
+        )
+
+    def assert_settings_rejected(self, reason, module="config.settings", **overrides):
+        result = self.settings_process(module, **overrides)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"django.core.exceptions.ImproperlyConfigured: {reason}", result.stderr)
 
     def test_runtime_and_migration_are_separated(self):
-        self.assertEqual(self.settings_process(), 0)
-        self.assertEqual(
-            self.settings_process("config.migration", DB_USER="svc_platform_dev_migrator"), 0
-        )
-        self.assertNotEqual(self.settings_process(DB_NAME="veqta_prod"), 0)
-        self.assertNotEqual(self.settings_process(DB_USER="svc_platform_dev_migrator"), 0)
-        self.assertNotEqual(self.settings_process("config.migration"), 0)
+        runtime = self.settings_process()
+        self.assertEqual(runtime.returncode, 0, runtime.stderr)
+        migration = self.settings_process("config.migration", DB_USER="svc_platform_dev_migrator")
+        self.assertEqual(migration.returncode, 0, migration.stderr)
+        reason = "Контур, имя БД и роль подключения не совпадают"
+        self.assert_settings_rejected(reason, DB_NAME="veqta_prod")
+        self.assert_settings_rejected(reason, DB_USER="svc_platform_dev_migrator")
+        self.assert_settings_rejected(reason, "config.migration")
 
     def test_production_is_rejected(self):
-        self.assertNotEqual(self.settings_process(
-            VEQTA_ENV="prod", DB_NAME="veqta_prod", DB_USER="svc_platform_prod"
-        ), 0)
+        self.assert_settings_rejected(
+            "Новый фундамент VEQTA разрешён только в DEV до приёмки G08",
+            VEQTA_ENV="prod", DB_NAME="veqta_prod", DB_USER="svc_platform_prod",
+            DJANGO_TRUST_PROXY="1", DJANGO_SECURE_COOKIES="1",
+        )
 
     def test_remote_connection_requires_verify_full(self):
-        self.assertNotEqual(self.settings_process(DB_HOST="db.example.invalid"), 0)
+        self.assert_settings_rejected(
+            "Удалённая PostgreSQL требует DB_SSLMODE=verify-full",
+            DB_HOST="db.example.invalid",
+        )
+        accepted = self.settings_process(DB_HOST="db.example.invalid", DB_SSLMODE="verify-full")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
 
     def test_actual_identity_is_checked(self):
         db = MagicMock()
