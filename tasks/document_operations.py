@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 
 from config.auth import active_actor
@@ -12,7 +12,7 @@ from documents.registration import (
     abandon_registration,
     accept_original,
     batch_registration_keys,
-    finish_registration,
+    finish_task_registration,
 )
 
 from .models import DocumentRole, Task, TaskDocument, TaskDocumentRegistration, TaskEvent
@@ -138,19 +138,7 @@ def finish_task_original(key, context=None, *, require_cleanup=False):
         if any(context.get(name) != value for name, value in expected.items()) or (keys and key not in keys):
             raise RegistrationConflict("Идентификатор относится к другой задаче или назначению.")
 
-    with transaction.atomic(durable=True):
-        # Закрытие задачи проверяет намерения под той же блокировкой Task.
-        task = Task.objects.select_for_update().get(pk=intent.task_id)
-        if (task.deleted_at is not None or task.status not in OPEN_STATUSES) and intent.registration.document_id is None:
-            raise ValidationError("Нарушен контекст незавершённой регистрации задачи.")
-
-        def attach(document):
-            _record_document_link(
-                task=task, document=document, actor_id=document.registered_by_id,
-                kind=TaskEvent.Kind.DOCUMENT_ATTACHED, role=intent.role, registration_id=key,
-            )
-
-        return finish_registration(key, task_id=task.pk, record_link=attach, require_cleanup=require_cleanup)
+    return finish_task_registration(intent.pk, require_cleanup=require_cleanup)
 
 
 def abandon_task_original(key, reason):

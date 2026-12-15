@@ -13,7 +13,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import close_old_connections, connections
+from django.db import close_old_connections, connections, transaction
 from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -128,11 +128,16 @@ class TaskDocumentUploadTests(TransactionTestCase):
         with patch.object(TaskEvent.objects, "create", side_effect=OSError("interrupted")):
             self.assertEqual(self.post(ticket).status_code, 503)
         intent = TaskDocumentRegistration.objects.get()
+        with transaction.atomic(), self.assertRaisesMessage(TypeError, "unexpected keyword argument 'task_id'"):
+            finish_registration(intent.pk, task_id=intent.task_id, record_link=lambda document: None)
         registration = DocumentRegistration.objects.get(pk=intent.pk)
         self.assertIsNone(registration.document_id)
         self.assertEqual(Document.objects.count(), 0)
         self.assertEqual(DocumentEvent.objects.count(), 0)
         self.assertFalse(self.task.document_links.exists())
+        self.assertFalse(self.task.events.filter(kind=TaskEvent.Kind.DOCUMENT_ATTACHED).exists())
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.version, 1)
         self.assertTrue((self.staging / f"{intent.pk.hex}.part").samefile(
             self.archive / registration.relative_path
         ))
@@ -153,11 +158,16 @@ class TaskDocumentUploadTests(TransactionTestCase):
         call_command("task_document_registrations", "--resume", str(intent.pk))
         call_command("task_document_registrations", "--resume", str(intent.pk))
         self.assertEqual(self.post(ticket).status_code, 302)
-        self.assertEqual(self.task.document_links.count(), 1)
-        self.assertEqual(self.task.events.filter(kind="document_attached").count(), 1)
+        registration.refresh_from_db()
+        self.assertEqual(self.task.document_links.get().document_id, registration.document_id)
+        event = self.task.events.get(kind=TaskEvent.Kind.DOCUMENT_ATTACHED)
+        self.assertEqual(event.details["registration_id"], str(intent.pk))
+        self.assertEqual(event.details["document_id"], registration.document_id)
+        self.assertEqual(DocumentEvent.objects.get().document_id, registration.document_id)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.version, 2)
         self.assertFalse(list(self.staging.iterdir()))
         call_command("document_reconcile", hash=True)
-        self.task.refresh_from_db()
         apply_command(
             task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
             version=self.task.version, command_key=uuid4(), text="Готово",

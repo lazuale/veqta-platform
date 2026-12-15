@@ -1,7 +1,9 @@
+from contextlib import contextmanager
 from typing import ClassVar
 
 from django.conf import settings
-from django.db import models
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -177,6 +179,32 @@ class TaskDocumentRegistration(models.Model):
     task = models.ForeignKey(Task, on_delete=models.PROTECT, related_name="document_registrations")
     role = models.CharField(max_length=16, choices=DocumentRole)
     task_version = models.PositiveIntegerField()
+
+    @contextmanager
+    def complete_original(self):
+        """Удерживает Task первой и подтверждает связь вместе с оригиналом."""
+        from .document_operations import _record_document_link
+        from .services import OPEN_STATUSES
+
+        with transaction.atomic(durable=True):
+            task = Task.objects.select_for_update().get(pk=self.task_id)
+            intent = TaskDocumentRegistration.objects.select_related("registration").select_for_update(
+                of=("registration",),
+            ).get(pk=self.pk, task=task)
+            registration = intent.registration
+            pending = registration.document_id is None
+            if pending and (task.deleted_at is not None or task.status not in OPEN_STATUSES):
+                raise ValidationError("Нарушен контекст незавершённой регистрации задачи.")
+            yield registration
+            if pending:
+                registration.refresh_from_db(fields=["document"])
+                document = registration.document
+                if document is None:
+                    raise ValidationError("Оригинал задачи не зарегистрирован.")
+                _record_document_link(
+                    task=task, document=document, actor_id=document.registered_by_id,
+                    kind=TaskEvent.Kind.DOCUMENT_ATTACHED, role=intent.role, registration_id=intent.pk,
+                )
 
     class Meta:
         default_permissions = ()

@@ -241,28 +241,34 @@ def _locked_registration(key, task_id):
         yield operation
 
 
-def finish_registration(key: UUID, *, require_cleanup=False, task_id=None, record_link=None) -> Document:
-    """Публикует принятое намерение, при связи записывает её в том же COMMIT."""
+def finish_registration(key: UUID, *, require_cleanup=False) -> Document:
+    """Публикует самостоятельную регистрацию."""
     if not isinstance(key, UUID):
         raise TypeError("Требуется UUID регистрации.")
-    if (task_id is None) != (record_link is None):
-        raise ValueError("Для регистрации из задачи требуется запись связи.")
     archive, staging = storage_roots()
-    with _locked_registration(key, task_id) as operation:
-        if DocumentMovement.objects.filter(replacement_registration=operation).exists():
-            # Связанный оригинал нельзя зарегистрировать отдельно от замены.
-            raise RegistrationConflict("Завершите связанную операцию перемещения оригинала.")
-        already_registered = operation.document_id is not None
-        if already_registered:
-            document = operation.document
-        else:
-            document = _publish_registration(operation, archive, staging)
-            if record_link is not None:
-                record_link(document)
-        transaction.on_commit(partial(
-            _cleanup_registration, document, staging / f"{key.hex}.part", archive,
-            already_registered=already_registered, require_cleanup=require_cleanup,
-        ))
+    with _locked_registration(key, None) as operation:
+        return _finish_locked_registration(operation, archive, staging, require_cleanup)
+
+
+def finish_task_registration(key: UUID, *, require_cleanup=False) -> Document:
+    """Публикует оригинал в транзакции его сохранённого контекста Tasks."""
+    intent = getattr(DocumentRegistration.objects.get(pk=key), "task_intent", None)
+    if intent is None:
+        raise RegistrationConflict("Идентификатор не относится к регистрации из задачи.")
+    archive, staging = storage_roots()
+    with intent.complete_original() as operation:
+        return _finish_locked_registration(operation, archive, staging, require_cleanup)
+
+
+def _finish_locked_registration(operation, archive, staging, require_cleanup):
+    if DocumentMovement.objects.filter(replacement_registration=operation).exists():
+        raise RegistrationConflict("Завершите связанную операцию перемещения оригинала.")
+    already_registered = operation.document_id is not None
+    document = operation.document if already_registered else _publish_registration(operation, archive, staging)
+    transaction.on_commit(partial(
+        _cleanup_registration, document, staging / f"{operation.pk.hex}.part", archive,
+        already_registered=already_registered, require_cleanup=require_cleanup,
+    ))
     return document
 
 
