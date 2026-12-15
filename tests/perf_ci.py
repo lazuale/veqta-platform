@@ -1,0 +1,494 @@
+"""Разовый воспроизводимый PERF-CI; только после restore в одноразовом кластере."""
+
+import hashlib
+import json
+import os
+import resource
+import statistics
+import subprocess
+import tracemalloc
+from collections import Counter
+from contextlib import ExitStack
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.core.files import File
+from django.core.files.uploadedfile import SimpleUploadedFile, UploadedFile
+from django.core.management import call_command
+from django.db import connection, transaction
+from django.db.models import Count
+from django.test import Client, RequestFactory, override_settings
+from django.test.utils import setup_test_environment
+from django.urls import reverse
+from django.utils import timezone
+
+from config.notifications import notification_context
+from directories.models import Direction, Organization
+from documents import registration, storage, views
+from documents.models import (
+    ArchivePolicy,
+    Document,
+    DocumentEvent,
+    DocumentOrganization,
+    DocumentRegistration,
+    DocumentType,
+)
+from documents.reclassification import finish_reclassification, prepare_lifecycle_movement, prepare_reclassification
+from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskStatus
+from tasks.notification_times import sync_time_notifications
+from tasks.services import register_task
+
+User = get_user_model()
+MIB = 1024**2
+TABLES = ("tasks_task", "tasks_taskevent", "tasks_notification", "documents_document",
+          "documents_documentevent", "documents_documentregistration")
+NOW = timezone.now()
+
+
+def emit(kind, **data):
+    print("PERF " + kind + " " + json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":")), flush=True)
+
+
+def guard():
+    lab = os.environ.get("VEQTA_PERF_LAB")
+    assert lab and os.environ.get("PGHOST") == lab
+    assert Path(lab, "data", "PG_VERSION").read_text().strip() == "19"
+    assert settings.VEQTA_ENV == "dev" and connection.settings_dict["NAME"] == "veqta_dev"
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_user, current_database(), inet_server_port()")
+        assert cursor.fetchone() == ("svc_platform_dev_migrator", "veqta_dev", 55432)
+
+
+class Measure:
+    def __init__(self):
+        self.count = 0
+        self.sql_ms = 0
+        self.types = Counter()
+        self.samples = {}
+
+    def __call__(self, execute, sql, params, many, context):
+        started = perf_counter()
+        try:
+            return execute(sql, params, many, context)
+        finally:
+            self.count += 1
+            self.sql_ms += (perf_counter() - started) * 1000
+            upper = sql.upper()
+            if upper.startswith(("SAVEPOINT", "RELEASE", "ROLLBACK")):
+                label = "savepoint"
+            elif "FROM \"tasks_taskevent\"" in sql:
+                label = "event"
+            elif "FROM \"tasks_notification\"" in sql or "INTO \"tasks_notification\"" in sql:
+                label = "notification"
+            elif "FROM \"accounts_user\"" in sql or "FROM \"auth_permission\"" in sql:
+                label = "identity_permission"
+            elif "FROM \"tasks_task\"" in sql:
+                label = "task"
+            else:
+                label = "other"
+            self.types[label] += 1
+            if upper.startswith("SELECT") and not many and "PG_ADVISORY" not in upper:
+                self.samples.setdefault(sql, params)
+
+
+def measure(fn):
+    meter = Measure()
+    started = perf_counter()
+    with connection.execute_wrapper(meter):
+        result = fn()
+    return result, meter, (perf_counter() - started) * 1000
+
+
+def plans(profile, route, meter):
+    # Реальные параметры ORM, включая COUNT/PREFETCH. Не EXPLAIN служебных auth/session SQL.
+    for index, (sql, params) in enumerate(meter.samples.items()):
+        if not any(f'"{table}"' in sql for table in TABLES):
+            continue
+        with connection.cursor() as cursor:
+            cursor.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params)
+            plan = cursor.fetchone()[0][0]
+        root = plan["Plan"]
+        emit("PLAN", profile=profile, route=route, index=index, sql=sql,
+             params=params, execution_ms=plan["Execution Time"], planning_ms=plan["Planning Time"],
+             rows=root["Actual Rows"], estimated=root["Plan Rows"],
+             hit=root.get("Shared Hit Blocks", 0), read=root.get("Shared Read Blocks", 0),
+             plan=root)
+
+
+def actor(name, management=False):
+    user = User.objects.create_user(username=name)
+    perms = Permission.objects.filter(content_type__app_label="tasks",
+                                      codename__in=("view_task", "add_task", "change_task") if management
+                                      else ("view_task", "add_task"))
+    user.user_permissions.add(*perms, *Permission.objects.filter(
+        content_type__app_label="documents", codename__in=("view_document", "add_document", "change_document"),
+    ))
+    return user
+
+
+def seed(start, end, candidates, long_history, owner, employees, dirs, org, kind):
+    hot = None
+    hot_doc = None
+    for offset in range(start, end, 1000):
+        tasks = []
+        documents = []
+        for i in range(offset, min(offset + 1000, end)):
+            status = (TaskStatus.NEW, TaskStatus.IN_PROGRESS, TaskStatus.WAITING,
+                      TaskStatus.COMPLETED, TaskStatus.CANCELLED)[i % 5]
+            candidate = i - start < candidates
+            if candidate:
+                status = TaskStatus.WAITING if i % 2 else TaskStatus.IN_PROGRESS
+            assignee = None if status == TaskStatus.NEW and i % 2 else employees[i % len(employees)]
+            if i == start:
+                assignee = owner
+            waiting = status == TaskStatus.WAITING
+            due = NOW - timedelta(hours=1) if candidate else NOW + timedelta(days=10)
+            created = NOW - timedelta(days=i % 90)
+            tasks.append(Task(
+                title=f"PERF {'rare-marker' if i % 101 == 0 else 'операция'} {i}",
+                description="Синтетическое основание " * 4, direction=dirs[i % len(dirs)],
+                additional_direction=dirs[(i + 1) % len(dirs)] if i % 3 == 0 else None,
+                status=status, assignee=assignee, created_by=owner, created_at=created,
+                due_at=due, wait_until=due if waiting else None, wait_reason="Ответ" if waiting else "",
+                priority=3 if candidate and i % 2 else 1 + i % 2,
+                registration_key=uuid4(), deleted_at=NOW if i % 29 == 0 and not candidate else None,
+                period_start=created.date(), period_end=created.date(),
+            ))
+            documents.append(Document(
+                title=f"PERF {'rare-marker' if i % 101 == 0 else 'оригинал'} {i}", document_type=kind,
+                direction=dirs[i % len(dirs)], organization_scope="organizations",
+                document_date=created.date(), registered_by=owner, registered_at=created,
+                original_filename=f"perf-{i}.txt", sha256=f"{i + 1000000:064x}", size_bytes=1024,
+                relative_path=f"PERF/{i % 10:02}/2026/{i % 12 + 1:02}/perf-{i}.txt", is_deleted=i % 37 == 0,
+            ))
+        with transaction.atomic():
+            Task.objects.bulk_create(tasks, batch_size=1000)
+            Document.objects.bulk_create(documents, batch_size=1000)
+            TaskOrganization.objects.bulk_create([TaskOrganization(task=t, organization=org) for t in tasks])
+            DocumentOrganization.objects.bulk_create([
+                DocumentOrganization(document=d, organization=org) for d in documents
+            ])
+            TaskDocument.objects.bulk_create([
+                TaskDocument(task=t, document=d, role="result") for t, d in zip(tasks, documents, strict=True)
+            ])
+            events = TaskEvent.objects.bulk_create([
+                TaskEvent(task=t, actor=owner, kind="registered", created_at=t.created_at,
+                          next_assignee=t.assignee, details={
+                              "status": t.status, "due_at": t.due_at.isoformat(),
+                              "wait_until": t.wait_until.isoformat() if t.wait_until else None,
+                          }) for t in tasks
+            ])
+            TaskEvent.objects.bulk_create([
+                TaskEvent(task=t, actor=owner, kind="completed", text="Готово", created_at=NOW)
+                for t in tasks if t.status == TaskStatus.COMPLETED
+            ])
+            comments = TaskEvent.objects.bulk_create([
+                TaskEvent(task=t, actor=employees[0], kind="comment", text="Проверено", created_at=NOW)
+                for t in tasks
+            ])
+            Notification.objects.bulk_create([
+                Notification(recipient=owner, event=e, kind="event", read_at=NOW if i % 3 else None)
+                for i, e in enumerate(comments)
+            ])
+            DocumentEvent.objects.bulk_create([
+                DocumentEvent(document=d, actor=owner, kind="registered") for d in documents
+            ])
+            DocumentRegistration.objects.bulk_create([
+                DocumentRegistration(id=uuid4(), relative_path=d.relative_path, document=d,
+                                     payload={"sha256": d.sha256}) for d in documents
+            ])
+            DocumentRegistration.objects.bulk_create([
+                DocumentRegistration(id=uuid4(), relative_path=f"PERF/pending/{d.pk}.txt",
+                                     payload={"sha256": f"{d.pk + 9000000:064x}"})
+                for d in documents[::50]
+            ])
+        if hot is None:
+            hot, hot_doc = tasks[0], documents[1]
+    with transaction.atomic():
+        TaskEvent.objects.bulk_create([
+            TaskEvent(task=hot, actor=owner, kind="comment", text=f"История {i}")
+            for i in range(long_history)
+        ], batch_size=1000)
+        DocumentEvent.objects.bulk_create([
+            DocumentEvent(document=hot_doc, actor=owner, kind="reclassified")
+            for _ in range(long_history)
+        ], batch_size=1000)
+        links = list(Document.objects.filter(relative_path__startswith="PERF/", is_deleted=False)
+                     .exclude(pk__in=hot.document_links.values("document_id")).order_by("pk")[:min(long_history, 1500)])
+        TaskDocument.objects.bulk_create([
+            TaskDocument(task=hot, document=d, role="result") for d in links
+        ], batch_size=1000)
+        TaskDocument.objects.bulk_create([
+            TaskDocument(task=t, document=hot_doc, role="material")
+            for t in Task.objects.filter(title__startswith="PERF ").exclude(pk=hot.pk).order_by("pk")[:min(long_history, 1500)]
+        ], batch_size=1000)
+    with connection.cursor() as cursor:
+        cursor.execute("ANALYZE")
+    return hot, hot_doc
+
+
+def http(profile, client, name, url, query=None):
+    def request():
+        response = client.get(url, query or {})
+        assert response.status_code == 200, (name, response.status_code)
+        return response
+    response, meter, first = measure(request)
+    samples = [measure(request)[2] for _ in range(3)]
+    emit("HTTP", profile=profile, route=name, first_ms=round(first, 3),
+         warm_ms=round(statistics.median(samples), 3), sql=meter.count,
+         sql_ms=round(meter.sql_ms, 3), html=len(response.content), groups=meter.types)
+    if name in {"tasks", "task_deep", "documents", "doc_deep", "task_card", "doc_card", "summary", "notifications", "archive_leaf"}:
+        tracemalloc.start()
+        request()
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        emit("MEMORY", profile=profile, route=name, python_peak_bytes=peak,
+             process_highwater_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    plans(profile, name, meter)
+
+
+def temporal(profile, label):
+    errors = []
+    counts, meter, elapsed = measure(lambda: sync_time_notifications(NOW, report=errors.append))
+    assert not errors, errors[:5]
+    emit("TIME", profile=profile, run=label, counts=counts, sql=meter.count,
+         elapsed_ms=round(elapsed, 3), sql_ms=round(meter.sql_ms, 3), groups=meter.types)
+    if label == "repeat":
+        plans(profile, "time_repeat", meter)
+    return counts
+
+
+def inventory():
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT tablename, indexname, indexdef, pg_relation_size(indexname::regclass)
+            FROM pg_indexes WHERE schemaname = 'public'
+            AND (tablename LIKE 'tasks_%%' OR tablename LIKE 'documents_%%')
+            ORDER BY tablename, indexname
+        """)
+        for table, index, definition, size in cursor.fetchall():
+            emit("INDEX", table=table, index=index, definition=definition, bytes=size)
+
+
+def database_profiles():
+    owner = actor("perf-manager-0", True)
+    employees = [actor(f"perf-worker-{i}") for i in range(12)]
+    dirs = [Direction.objects.create(code=f"perf_{i}", name=f"PERF {i}") for i in range(10)]
+    org = Organization.objects.create(name="PERF организация", external_id="perf-org")
+    kind = DocumentType.objects.create(code="perf_meta", name="PERF метаданные")
+    client = Client()
+    client.force_login(owner)
+    old_n = 0
+    managers = 1
+    for name, n, candidates, history, target_managers in (
+        ("small", 1000, 10, 300, 2),
+        ("medium", 30000, 100, 3000, 6),
+        ("stress", 100000, 400, 10000, 12),
+    ):
+        for i in range(managers, target_managers):
+            actor(f"perf-manager-{i}", True)
+        managers = target_managers
+        hot, hot_doc = seed(old_n, n, candidates, history, owner, employees, dirs, org, kind)
+        old_n = n
+        emit("DATA", profile=name, tasks=Task.objects.count(), documents=Document.objects.count(),
+             task_events=TaskEvent.objects.count(), document_events=DocumentEvent.objects.count(),
+             links=TaskDocument.objects.count(), notices=Notification.objects.count(),
+             registrations=DocumentRegistration.objects.count(),
+             statuses=list(Task.objects.values("status").order_by("status").annotate(
+                 count=Count("pk"))),
+             hot_events=hot.events.count(), hot_links=hot.document_links.count(),
+             hot_doc_events=hot_doc.events.count(), managers_added=managers,
+             timestamp=NOW.isoformat())
+        for route, url, query in (
+            ("tasks", reverse("tasks:index"), {}),
+            ("tasks_search", reverse("tasks:index"), {"q": "rare-marker"}),
+            ("tasks_direction", reverse("tasks:index"), {"direction": dirs[0].pk}),
+            ("task_deep", reverse("tasks:index"), {"page": max(1, n // 50)}),
+            ("home", reverse("home"), {}),
+            ("flow", reverse("home"), {"scope": "flow"}),
+            ("documents", reverse("documents:index"), {}),
+            ("documents_search", reverse("documents:index"), {"q": "rare-marker"}),
+            ("doc_deep", reverse("documents:index"), {"page": max(1, n // 50)}),
+            ("archive_root", reverse("documents:archive"), {}),
+            ("archive_leaf", reverse("documents:archive"), {"path": "PERF/01/2026/02"}),
+            ("picker", reverse("task_document_pick", args=[hot.pk]), {"q": "rare-marker"}),
+            ("task_card", reverse("tasks:detail", args=[hot.pk]), {"history": 5, "documents": 5}),
+            ("doc_card", reverse("documents:detail", args=[hot_doc.pk]), {"history": 5, "tasks": 5}),
+            ("summary", reverse("tasks:summary"), {}),
+            ("notifications", reverse("tasks:notifications"), {}),
+            ("notification_deep", reverse("tasks:notifications"), {"page": max(1, n // 50)}),
+        ):
+            http(name, client, route, url, query)
+        request = RequestFactory().get("/")
+        request.user = User.objects.get(pk=owner.pk)
+        request.user.has_perm("tasks.view_task")  # isolate shell cost after ordinary Django auth
+        result, meter, elapsed = measure(lambda: notification_context(request))
+        emit("SHELL", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3), unread=result["unread_notifications"])
+        plans(name, "shell", meter)
+        with transaction.atomic():
+            _, meter, elapsed = measure(lambda: registration._check_duplicates("f" * 64, ()))
+            emit("DUPLICATE", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3))
+            plans(name, "duplicate", meter)
+        temporal(name, "first")
+        repeat = temporal(name, "repeat")
+        assert repeat["created"] == 0 and repeat["promoted"] == 0
+        if name == "small":
+            actor("perf-manager-extra", True)
+            temporal(name, "extra_manager")
+            repeat = temporal(name, "repeat_extra_manager")
+            assert repeat["created"] == 0
+    inventory()
+
+
+def file_profiles():
+    owner = actor("perf-file-manager", True)
+    direction = Direction.objects.create(code="perf_files", name="PERF файлы")
+    kind = DocumentType.objects.create(code="perf_file", name="PERF файл")
+    ArchivePolicy.objects.create(direction=direction, folder="PERF files", monthly=True)
+    task = register_task(actor=owner, registration_key=uuid4(), status=TaskStatus.IN_PROGRESS,
+                         result="", organizations=[], title="PERF file task", description="Основание",
+                         direction=direction, period_start=None, period_end=None, due_at=None, priority=1)
+    client = Client()
+    client.force_login(owner)
+    counts = Counter()
+    original_chunks = File.chunks
+    original_digest = hashlib.file_digest
+    original_stage = views.stage_upload
+
+    def chunks(file, *args, **kwargs):
+        if isinstance(file, UploadedFile):
+            counts["upload_passes"] += 1
+        for chunk in original_chunks(file, *args, **kwargs):
+            if isinstance(file, UploadedFile):
+                counts["upload_read_bytes"] += len(chunk)
+            yield chunk
+
+    def digest(file, *args, **kwargs):
+        counts["full_hash_reads"] += 1
+        counts["full_hash_bytes"] += os.fstat(file.fileno()).st_size
+        return original_digest(file, *args, **kwargs)
+
+    def stage(*args, **kwargs):
+        result = original_stage(*args, **kwargs)
+        counts["staging_writes"] += 1
+        counts["staging_write_bytes"] += result.size_bytes
+        return result
+
+    def counted(fn, key):
+        def wrapped(*args, **kwargs):
+            counts[key] += 1
+            return fn(*args, **kwargs)
+        return wrapped
+
+    def sample(label, fn, expected=None, stream=False):
+        counts.clear()
+        result, meter, elapsed = measure(fn)
+        if expected is not None:
+            assert result.status_code == expected, (label, result.status_code)
+        if stream:
+            started = perf_counter()
+            counts["download_bytes"] = sum(len(chunk) for chunk in result.streaming_content)
+            result.close()
+            counts["download_stream_ms"] = round((perf_counter() - started) * 1000, 3)
+        emit("FILE", route=label, ms=round(elapsed, 3), sql=meter.count,
+             sql_ms=round(meter.sql_ms, 3), ops=dict(counts),
+             expected_findmnt=4 * counts["storage_roots"])
+        return result
+
+    def fields(title):
+        return {"document_type": kind.pk, "title": title, "direction": direction.pk,
+                "organization_scope": "common", "document_date": "2026-12-14"}
+
+    def original(byte):
+        return SimpleUploadedFile("sample.txt", byte * (3 * MIB))
+
+    with TemporaryDirectory() as tmp, ExitStack() as stack:
+        root = Path(tmp).resolve()
+        archive, staging = root / "archive", root / "staging"
+        for path in (archive, staging, root / "trash"):
+            path.mkdir()
+        stack.enter_context(override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive"))
+
+        def roots():
+            counts["storage_roots"] += 1
+            return archive, staging
+
+        for module in ("views", "registration", "reclassification"):
+            stack.enter_context(patch(f"documents.{module}.storage_roots", side_effect=roots))
+        for name in ("_directory", "archive_path_if_parent_exists", "_sync_directory"):
+            stack.enter_context(patch.object(storage, name, side_effect=counted(getattr(storage, name), name)))
+        stack.enter_context(patch.object(File, "chunks", chunks))
+        stack.enter_context(patch.object(hashlib, "file_digest", digest))
+        stack.enter_context(patch.object(views, "stage_upload", side_effect=stage))
+        stack.enter_context(patch.object(os, "fsync", side_effect=counted(os.fsync, "fsync")))
+        stack.enter_context(patch.object(os, "link", side_effect=counted(os.link, "link")))
+
+        url = reverse("documents:register")
+        ticket = client.get(url).context["form"]["registration_key"].value()
+        sample("register", lambda: client.post(url, {
+            **fields("PERF single"), "registration_key": ticket, "original": original(b"a"),
+        }), 302)
+        doc = Document.objects.get(title="PERF single")
+        sample("register_retry", lambda: client.post(url, {
+            **fields("PERF single"), "registration_key": ticket, "original": original(b"a"),
+        }), 302)
+        linked = reverse("task_document_register", args=[task.pk])
+        ticket = client.get(linked).context["form"]["registration_key"].value()
+        sample("linked_register", lambda: client.post(linked, {
+            **fields("PERF linked"), "registration_key": ticket, "original": original(b"b"), "role": "basis",
+        }), 302)
+        batch = reverse("documents:register_batch")
+        ticket = client.get(batch).context["ticket"]
+        sample("batch_two", lambda: client.post(batch, {
+            **fields("PERF batch"), "batch_ticket": ticket,
+            "form-TOTAL_FORMS": "2", "form-INITIAL_FORMS": "0",
+            "form-0-original": original(b"c"), "form-1-original": original(b"d"),
+        }), 200)
+        replace = reverse("documents:replace", args=[doc.pk])
+        ticket = client.get(replace).context["form"]["registration_key"].value()
+        sample("replace", lambda: client.post(replace, {
+            **fields("PERF replacement"), "registration_key": ticket,
+            "original": original(b"e"), "reason": "Уточнение",
+        }), 302)
+        doc = Document.objects.get(title="PERF replacement")
+        metadata = Document(title="PERF moved", document_type=kind, direction=direction,
+                            organization_scope="common", document_date=NOW.date() + timedelta(days=40))
+        sample("reclassify", lambda: finish_reclassification(prepare_reclassification(
+            actor=owner, document_id=doc.pk, metadata=metadata,
+        ).pk))
+        for action in ("deleted", "restored"):
+            sample(action, lambda action=action: finish_reclassification(prepare_lifecycle_movement(
+                actor=owner, document_id=doc.pk, kind=action, reason="Проверка",
+            ).pk))
+        sample("download", lambda: client.get(reverse("documents:download", args=[doc.pk])), 200, stream=True)
+        ticket = client.get(url).context["form"]["registration_key"].value()
+        with patch("documents.registration.DocumentEvent.objects.create", side_effect=OSError("PERF interruption")):
+            sample("interrupted_registration", lambda: client.post(url, {
+                **fields("PERF recovery"), "registration_key": ticket, "original": original(b"f"),
+            }), 503)
+        intent = DocumentRegistration.objects.get(payload__title="PERF recovery")
+        sample("operator_resume", lambda: call_command("document_registrations", "--resume", str(intent.pk)))
+        sample("operator_repeat", lambda: call_command("document_registrations", "--resume", str(intent.pk)))
+        assert not list(staging.iterdir())
+        # Native command overhead only, local filesystem; no CIFS claim.
+        timings = []
+        for _ in range(20):
+            started = perf_counter()
+            subprocess.check_output(["/usr/bin/findmnt", "-n", "-T", str(archive), "-o", "FSTYPE"], text=True)
+            timings.append((perf_counter() - started) * 1000)
+        emit("FINDMNT_LOCAL", median_ms=statistics.median(timings), n=len(timings))
+
+
+guard()
+setup_test_environment()
+emit("ENV", postgres=connection.pg_version, python=os.sys.version, rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+file_profiles()
+database_profiles()
+emit("DONE", rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)

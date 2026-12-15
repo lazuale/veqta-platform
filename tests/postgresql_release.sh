@@ -418,6 +418,11 @@ restore_facts > "$lab/restored-facts.json"
 diff -u "$lab/source-facts.json" "$lab/restored-facts.json"
 echo 'Восстановление Tasks/Documents: факты, связи, история, роли и физические гарантии: PASS'
 
+# PERF-CI: только явный диагностический проход в одноразовом кластере после restore.
+if [[ "${VEQTA_PERF_CI:-0}" == 1 ]]; then
+    VEQTA_PERF_LAB="$lab" python manage.py shell --no-imports < tests/perf_ci.py
+fi
+
 # Имитируем дрейф только после положительной проверки восстановленной БД.
 psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;

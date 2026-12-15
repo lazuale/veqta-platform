@@ -56,4 +56,6 @@ jobs:
           for script in scripts/*.sh tests/*.sh; do bash -n "$script"; done
           sudo bash tests/linux_permissions.sh
       - name: PostgreSQL cold start, permissions, Django and restore
+        env:
+          VEQTA_PERF_CI: '1'
         run: bash tests/postgresql_release.sh
