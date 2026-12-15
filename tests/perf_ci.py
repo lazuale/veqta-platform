@@ -468,10 +468,10 @@ P2_RELEVANT_INDEX = "tasks_event_anchor_idx"
 P2_KINDS = ("registered", "edited", "reopened", "waiting", "resumed", "completed", "cancelled", "assigned")
 
 
-# Read-only ORM candidates; no change to the application's functions yet.
-def due_anchor_filtered(task):
-    events = task.events.filter(kind__in=P2_KINDS)
-    source = events.filter(
+# Exact pre-P2 anchors from 8e5ff117b2fe7f2a05008e7c29e1141f2fb5df36.
+# Only names differ; current implementation is imported from Tasks.
+def due_anchor_before_p2(task):
+    source = task.events.filter(
         Q(kind=Kind.REGISTERED) | Q(kind=Kind.EDITED, details__differences__has_key="due_at")
     ).first()
     if source is None:
@@ -480,18 +480,17 @@ def due_anchor_filtered(task):
              if source.kind == Kind.EDITED else source.details.get("due_at"))
     if not matches_instant(value, task.due_at):
         return None
-    reopened = events.filter(kind=Kind.REOPENED, pk__gt=source.pk).values_list("pk", flat=True).first()
+    reopened = task.events.filter(kind=Kind.REOPENED, pk__gt=source.pk).values_list("pk", flat=True).first()
     return reopened or source.pk
 
 
-def wait_anchor_filtered(task, *, bounded=False):
-    events = task.events.filter(kind__in=P2_KINDS)
+def wait_anchor_before_p2(task):
     starts = Q(kind=Kind.REGISTERED, details__status=TaskStatus.WAITING) | Q(kind=Kind.WAITING)
     exits = (Kind.RESUMED, Kind.COMPLETED, Kind.CANCELLED, Kind.REOPENED)
-    latest = events.filter(starts | Q(kind__in=exits)).first()
+    latest = task.events.filter(starts | Q(kind__in=exits)).first()
     if latest is None or latest.kind in exits or not matches_instant(latest.details.get("wait_until"), task.wait_until):
         return None
-    anchor = events.filter(
+    anchor = task.events.filter(
         Q(kind=Kind.REGISTERED, details__status=TaskStatus.WAITING)
         | (Q(kind=Kind.WAITING) & (
             Q(details__previous_wait_until__isnull=True)
@@ -500,16 +499,9 @@ def wait_anchor_filtered(task, *, bounded=False):
     ).first()
     if anchor is None or not matches_instant(anchor.details.get("wait_until"), task.wait_until):
         return None
-    later_exit = events.filter(kind__in=exits, pk__gt=anchor.pk)
-    if bounded:
-        later_exit = later_exit.filter(pk__lte=latest.pk)
-    if later_exit.exists():
+    if task.events.filter(kind__in=exits, pk__gt=anchor.pk).exists():
         return None
     return anchor.pk
-
-
-def wait_anchor_bounded(task):
-    return wait_anchor_filtered(task, bounded=True)
 
 
 def p2_index_inventory(profile, variant):
@@ -629,14 +621,17 @@ def p2_ddl(name):
 def p2_compare(profile, hot, owner):
     initial = p2_index_inventory(profile, "initial")
     installed = [name for name in (P2_INDEX, P2_RELEVANT_INDEX) if name in initial]
-    assert len(installed) <= 1
+    assert installed == [P2_RELEVANT_INDEX], installed
 
     def sample(variant, name=None):
-        results = p2_reads(profile, variant, hot)
+        due_fn, wait_fn = ((due_anchor, wait_anchor) if name in installed else
+                           (due_anchor_before_p2, wait_anchor_before_p2))
+        results = p2_reads(profile, variant, hot, due_fn, wait_fn)
         p2_insert(profile, variant, owner)
         command = None
-        if profile == "stress" and installed and (name is None or name in installed):
-            command = p2_command(profile, variant)
+        if profile == "stress" and (name is None or name in installed):
+            with patch.multiple("tasks.notification_times", due_anchor=due_fn, wait_anchor=wait_fn):
+                command = p2_command(profile, variant)
         return results, command
 
     # Drop only the chosen performance index in the baseline probe if present.
@@ -661,11 +656,6 @@ def p2_compare(profile, hot, owner):
                 emit("P2_BUILD", profile=profile, variant=variant, ms=round(elapsed, 3), bytes=size)
             p2_index_inventory(profile, variant)
             after = sample(variant, name)
-            if variant == "relevant" and not installed:
-                for label, wait_fn in (("filtered", wait_anchor_filtered), ("bounded", wait_anchor_bounded)):
-                    readings = p2_reads(profile, label, hot, due_anchor_filtered, wait_fn)
-                    assert readings == before[0]
-                    emit("P2_EQUAL", profile=profile, variant=label, anchor_and_history=True, command=False)
             transaction.set_rollback(True)
         assert before[0] == after[0]
         if after[1] is not None:
@@ -686,16 +676,12 @@ def p2_semantics(owner, direction):
         initial = p2_index_inventory("contract", "initial")
         installed = [name for name in (P2_INDEX, P2_RELEVANT_INDEX) if name in initial]
         before = None
+        assert installed == [P2_RELEVANT_INDEX], installed
         variants = [
-            ("base", None, due_anchor, wait_anchor),
-            ("composite", P2_INDEX, due_anchor, wait_anchor),
+            ("base", None, due_anchor_before_p2, wait_anchor_before_p2),
+            ("composite", P2_INDEX, due_anchor_before_p2, wait_anchor_before_p2),
             ("relevant", P2_RELEVANT_INDEX, due_anchor, wait_anchor),
         ]
-        if not installed:
-            variants.extend([
-                ("filtered", P2_RELEVANT_INDEX, due_anchor_filtered, wait_anchor_filtered),
-                ("bounded", P2_RELEVANT_INDEX, due_anchor_filtered, wait_anchor_bounded),
-            ])
         for variant, name, due_fn, wait_fn in variants:
             with transaction.atomic():
                 with connection.cursor() as cursor:

@@ -283,6 +283,7 @@ for statement in (
     "CREATE TABLE denied_probe (id int)",
     "TRUNCATE accounts_user",
     "UPDATE tasks_taskevent SET text = text",
+    "DROP INDEX public.tasks_event_anchor_idx",
     "DELETE FROM tasks_task WHERE false",
     "DELETE FROM tasks_taskevent",
     "TRUNCATE tasks_taskevent",
@@ -422,6 +423,209 @@ echo 'Восстановление Tasks/Documents: факты, связи, ис
 if [[ "${VEQTA_PERF_CI:-0}" == 1 ]]; then
     VEQTA_PERF_LAB="$lab" python manage.py shell --no-imports < tests/perf_ci.py
 fi
+
+# P2: отдельно проверяем отсутствие и неверное определение нового индекса.
+psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE svc_platform_dev_migrator;
+DROP INDEX public.tasks_event_anchor_idx;
+COMMIT;
+SQL
+if missing_index=$(python -m scripts.database_access 2>&1); then
+    echo 'FAIL: пропущен отсутствующий индекс TaskEvent' >&2
+    exit 1
+fi
+if [[ 
+psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE svc_platform_dev_migrator;
+CREATE INDEX tasks_event_anchor_idx ON public.tasks_taskevent (id, task_id);
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_semantic_uq;
+SELECT format('ALTER TABLE public.tasks_notification DROP CONSTRAINT %I', conname)
+FROM pg_constraint WHERE conrelid = 'public.tasks_notification'::regclass
+    AND confrelid = 'public.tasks_taskevent'::regclass \gexec
+GRANT UPDATE (kind) ON public.tasks_notification TO svc_platform_dev;
+REVOKE UPDATE (read_at) ON public.tasks_notification FROM svc_platform_dev;
+ALTER TABLE public.tasks_task DROP CONSTRAINT tasks_task_wait_valid;
+ALTER TABLE public.documents_document DROP CONSTRAINT documents_doc_bytes_ck;
+ALTER TABLE public.documents_document ADD CONSTRAINT documents_doc_bytes_ck CHECK (size_bytes >= 0);
+ALTER TABLE public.tasks_taskdocument
+    ALTER CONSTRAINT tasks_taskdocument_document_id_7e296197_fk_documents NOT DEFERRABLE;
+DROP INDEX public.documents_pending_path_ci_uq;
+CREATE UNIQUE INDEX documents_pending_path_ci_uq ON public.documents_documentregistration
+    (lower(relative_path)) WHERE document_id IS NULL;
+CREATE OR REPLACE FUNCTION public.documents_guard_original()
+RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+COMMIT;
+SQL
+if drift=$(python -m scripts.database_access 2>&1); then
+    echo 'FAIL: верификатор пропустил изменённую физическую схему' >&2
+    exit 1
+fi
+for expected in \
+    'изменён индекс: public.tasks_event_anchor_idx' \
+    'нет CHECK: public.tasks_notification.tasks_notification_kind_ck' \
+    'нет уникального индекса: public.tasks_notification_semantic_uq' \
+    'нет или изменён FK: public.tasks_notification.event_id' \
+    'неверные права столбца: public.tasks_notification.kind' \
+    'неверные права столбца: public.tasks_notification.read_at' \
+    'нет CHECK: public.tasks_task.tasks_task_wait_valid' \
+    'изменён CHECK: public.documents_document.documents_doc_bytes_ck' \
+    'нет или изменён FK: public.tasks_taskdocument.document_id' \
+    'изменён уникальный индекс: public.documents_pending_path_ci_uq' \
+    'нет или изменена защита: public.documents_document.documents_original_bu'; do
+    if [[ $'\n'"$drift"$'\n' != *$'\n'"$expected"$'\n'* ]]; then
+        printf '%s\n' "$drift" >&2
+        echo "FAIL: не обнаружено отклонение $expected" >&2
+        exit 1
+    fi
+done
+printf '%s\n' "$drift"
+echo 'Проверка дрейфа физических гарантий: PASS'
+\n'"$missing_index"
+psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE svc_platform_dev_migrator;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_semantic_uq;
+SELECT format('ALTER TABLE public.tasks_notification DROP CONSTRAINT %I', conname)
+FROM pg_constraint WHERE conrelid = 'public.tasks_notification'::regclass
+    AND confrelid = 'public.tasks_taskevent'::regclass \gexec
+GRANT UPDATE (kind) ON public.tasks_notification TO svc_platform_dev;
+REVOKE UPDATE (read_at) ON public.tasks_notification FROM svc_platform_dev;
+ALTER TABLE public.tasks_task DROP CONSTRAINT tasks_task_wait_valid;
+ALTER TABLE public.documents_document DROP CONSTRAINT documents_doc_bytes_ck;
+ALTER TABLE public.documents_document ADD CONSTRAINT documents_doc_bytes_ck CHECK (size_bytes >= 0);
+ALTER TABLE public.tasks_taskdocument
+    ALTER CONSTRAINT tasks_taskdocument_document_id_7e296197_fk_documents NOT DEFERRABLE;
+DROP INDEX public.documents_pending_path_ci_uq;
+CREATE UNIQUE INDEX documents_pending_path_ci_uq ON public.documents_documentregistration
+    (lower(relative_path)) WHERE document_id IS NULL;
+CREATE OR REPLACE FUNCTION public.documents_guard_original()
+RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+COMMIT;
+SQL
+if drift=$(python -m scripts.database_access 2>&1); then
+    echo 'FAIL: верификатор пропустил изменённую физическую схему' >&2
+    exit 1
+fi
+for expected in \
+    'нет CHECK: public.tasks_notification.tasks_notification_kind_ck' \
+    'нет уникального индекса: public.tasks_notification_semantic_uq' \
+    'нет или изменён FK: public.tasks_notification.event_id' \
+    'неверные права столбца: public.tasks_notification.kind' \
+    'неверные права столбца: public.tasks_notification.read_at' \
+    'нет CHECK: public.tasks_task.tasks_task_wait_valid' \
+    'изменён CHECK: public.documents_document.documents_doc_bytes_ck' \
+    'нет или изменён FK: public.tasks_taskdocument.document_id' \
+    'изменён уникальный индекс: public.documents_pending_path_ci_uq' \
+    'нет или изменена защита: public.documents_document.documents_original_bu'; do
+    if [[ $'\n'"$drift"$'\n' != *$'\n'"$expected"$'\n'* ]]; then
+        printf '%s\n' "$drift" >&2
+        echo "FAIL: не обнаружено отклонение $expected" >&2
+        exit 1
+    fi
+done
+printf '%s\n' "$drift"
+echo 'Проверка дрейфа физических гарантий: PASS'
+\n' != *
+psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE svc_platform_dev_migrator;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_semantic_uq;
+SELECT format('ALTER TABLE public.tasks_notification DROP CONSTRAINT %I', conname)
+FROM pg_constraint WHERE conrelid = 'public.tasks_notification'::regclass
+    AND confrelid = 'public.tasks_taskevent'::regclass \gexec
+GRANT UPDATE (kind) ON public.tasks_notification TO svc_platform_dev;
+REVOKE UPDATE (read_at) ON public.tasks_notification FROM svc_platform_dev;
+ALTER TABLE public.tasks_task DROP CONSTRAINT tasks_task_wait_valid;
+ALTER TABLE public.documents_document DROP CONSTRAINT documents_doc_bytes_ck;
+ALTER TABLE public.documents_document ADD CONSTRAINT documents_doc_bytes_ck CHECK (size_bytes >= 0);
+ALTER TABLE public.tasks_taskdocument
+    ALTER CONSTRAINT tasks_taskdocument_document_id_7e296197_fk_documents NOT DEFERRABLE;
+DROP INDEX public.documents_pending_path_ci_uq;
+CREATE UNIQUE INDEX documents_pending_path_ci_uq ON public.documents_documentregistration
+    (lower(relative_path)) WHERE document_id IS NULL;
+CREATE OR REPLACE FUNCTION public.documents_guard_original()
+RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+COMMIT;
+SQL
+if drift=$(python -m scripts.database_access 2>&1); then
+    echo 'FAIL: верификатор пропустил изменённую физическую схему' >&2
+    exit 1
+fi
+for expected in \
+    'нет CHECK: public.tasks_notification.tasks_notification_kind_ck' \
+    'нет уникального индекса: public.tasks_notification_semantic_uq' \
+    'нет или изменён FK: public.tasks_notification.event_id' \
+    'неверные права столбца: public.tasks_notification.kind' \
+    'неверные права столбца: public.tasks_notification.read_at' \
+    'нет CHECK: public.tasks_task.tasks_task_wait_valid' \
+    'изменён CHECK: public.documents_document.documents_doc_bytes_ck' \
+    'нет или изменён FK: public.tasks_taskdocument.document_id' \
+    'изменён уникальный индекс: public.documents_pending_path_ci_uq' \
+    'нет или изменена защита: public.documents_document.documents_original_bu'; do
+    if [[ $'\n'"$drift"$'\n' != *$'\n'"$expected"$'\n'* ]]; then
+        printf '%s\n' "$drift" >&2
+        echo "FAIL: не обнаружено отклонение $expected" >&2
+        exit 1
+    fi
+done
+printf '%s\n' "$drift"
+echo 'Проверка дрейфа физических гарантий: PASS'
+\n''нет индекса: public.tasks_event_anchor_idx'
+psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE svc_platform_dev_migrator;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_semantic_uq;
+SELECT format('ALTER TABLE public.tasks_notification DROP CONSTRAINT %I', conname)
+FROM pg_constraint WHERE conrelid = 'public.tasks_notification'::regclass
+    AND confrelid = 'public.tasks_taskevent'::regclass \gexec
+GRANT UPDATE (kind) ON public.tasks_notification TO svc_platform_dev;
+REVOKE UPDATE (read_at) ON public.tasks_notification FROM svc_platform_dev;
+ALTER TABLE public.tasks_task DROP CONSTRAINT tasks_task_wait_valid;
+ALTER TABLE public.documents_document DROP CONSTRAINT documents_doc_bytes_ck;
+ALTER TABLE public.documents_document ADD CONSTRAINT documents_doc_bytes_ck CHECK (size_bytes >= 0);
+ALTER TABLE public.tasks_taskdocument
+    ALTER CONSTRAINT tasks_taskdocument_document_id_7e296197_fk_documents NOT DEFERRABLE;
+DROP INDEX public.documents_pending_path_ci_uq;
+CREATE UNIQUE INDEX documents_pending_path_ci_uq ON public.documents_documentregistration
+    (lower(relative_path)) WHERE document_id IS NULL;
+CREATE OR REPLACE FUNCTION public.documents_guard_original()
+RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+COMMIT;
+SQL
+if drift=$(python -m scripts.database_access 2>&1); then
+    echo 'FAIL: верификатор пропустил изменённую физическую схему' >&2
+    exit 1
+fi
+for expected in \
+    'нет CHECK: public.tasks_notification.tasks_notification_kind_ck' \
+    'нет уникального индекса: public.tasks_notification_semantic_uq' \
+    'нет или изменён FK: public.tasks_notification.event_id' \
+    'неверные права столбца: public.tasks_notification.kind' \
+    'неверные права столбца: public.tasks_notification.read_at' \
+    'нет CHECK: public.tasks_task.tasks_task_wait_valid' \
+    'изменён CHECK: public.documents_document.documents_doc_bytes_ck' \
+    'нет или изменён FK: public.tasks_taskdocument.document_id' \
+    'изменён уникальный индекс: public.documents_pending_path_ci_uq' \
+    'нет или изменена защита: public.documents_document.documents_original_bu'; do
+    if [[ $'\n'"$drift"$'\n' != *$'\n'"$expected"$'\n'* ]]; then
+        printf '%s\n' "$drift" >&2
+        echo "FAIL: не обнаружено отклонение $expected" >&2
+        exit 1
+    fi
+done
+printf '%s\n' "$drift"
+echo 'Проверка дрейфа физических гарантий: PASS'
+\n'* ]]; then
+    printf '%s\n' "$missing_index" >&2
+    exit 1
+fi
+echo 'P2: отсутствие индекса обнаружено: PASS'
 
 # Имитируем дрейф только после положительной проверки восстановленной БД.
 psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'

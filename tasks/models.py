@@ -215,6 +215,10 @@ class TaskDocumentRegistration(models.Model):
         ]
 
 
+# Shared predicate for the historical lookup index and anchor query plans.
+TASK_EVENT_LOOKUP_KINDS = ("registered", "edited", "reopened", "waiting", "resumed", "completed", "cancelled", "assigned")
+
+
 class TaskEvent(models.Model):
     class Kind(models.TextChoices):
         REGISTERED = "registered", "Задача зарегистрирована"
@@ -251,6 +255,10 @@ class TaskEvent(models.Model):
     class Meta:
         ordering: ClassVar[list[str]] = ["-pk"]
         default_permissions = ()
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=["task", "id"], condition=Q(kind__in=TASK_EVENT_LOOKUP_KINDS),
+                         name="tasks_event_anchor_idx"),
+        ]
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.CheckConstraint(
                 condition=Q(kind="registered")

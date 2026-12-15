@@ -8,7 +8,7 @@ from django.db.models import Case, F, Q, When
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import Notification, Task, TaskEvent, TaskPriority, TaskStatus
+from .models import TASK_EVENT_LOOKUP_KINDS, Notification, Task, TaskEvent, TaskPriority, TaskStatus
 from .notifications import management_recipients
 from .queries import due_soon_filter, overdue_filter, wait_due_filter
 
@@ -27,7 +27,8 @@ def matches_instant(value, expected):
 
 
 def due_anchor(task):
-    source = task.events.filter(
+    events = task.events.filter(kind__in=TASK_EVENT_LOOKUP_KINDS)
+    source = events.filter(
         Q(kind=Kind.REGISTERED) | Q(kind=Kind.EDITED, details__differences__has_key="due_at")
     ).first()
     if source is None:
@@ -36,17 +37,18 @@ def due_anchor(task):
              if source.kind == Kind.EDITED else source.details.get("due_at"))
     if not matches_instant(value, task.due_at):
         return None
-    reopened = task.events.filter(kind=Kind.REOPENED, pk__gt=source.pk).values_list("pk", flat=True).first()
+    reopened = events.filter(kind=Kind.REOPENED, pk__gt=source.pk).values_list("pk", flat=True).first()
     return reopened or source.pk
 
 
 def wait_anchor(task):
+    events = task.events.filter(kind__in=TASK_EVENT_LOOKUP_KINDS)
     starts = Q(kind=Kind.REGISTERED, details__status=TaskStatus.WAITING) | Q(kind=Kind.WAITING)
     exits = (Kind.RESUMED, Kind.COMPLETED, Kind.CANCELLED, Kind.REOPENED)
-    latest = task.events.filter(starts | Q(kind__in=exits)).first()
+    latest = events.filter(starts | Q(kind__in=exits)).first()
     if latest is None or latest.kind in exits or not matches_instant(latest.details.get("wait_until"), task.wait_until):
         return None
-    anchor = task.events.filter(
+    anchor = events.filter(
         Q(kind=Kind.REGISTERED, details__status=TaskStatus.WAITING)
         | (Q(kind=Kind.WAITING) & (
             Q(details__previous_wait_until__isnull=True)
@@ -55,7 +57,7 @@ def wait_anchor(task):
     ).first()
     if anchor is None or not matches_instant(anchor.details.get("wait_until"), task.wait_until):
         return None
-    if task.events.filter(kind__in=exits, pk__gt=anchor.pk).exists():
+    if events.filter(kind__in=exits, pk__gt=anchor.pk).exists():
         return None
     return anchor.pk
 

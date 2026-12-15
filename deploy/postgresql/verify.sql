@@ -310,6 +310,15 @@ WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready AND i.indislive
         'CREATE UNIQUE INDEX %%I ON public.%%I %%s', expected.index_name, expected.table_name, expected.definition
     )
 UNION ALL
+SELECT CASE WHEN i.indexrelid IS NULL THEN 'нет индекса: ' ELSE 'изменён индекс: ' END
+       || 'public.tasks_event_anchor_idx'
+FROM (SELECT to_regclass('public.tasks_taskevent') AS table_oid,
+             to_regclass('public.tasks_event_anchor_idx') AS index_oid) AS expected
+LEFT JOIN pg_index AS i ON i.indrelid = expected.table_oid AND i.indexrelid = expected.index_oid
+WHERE i.indexrelid IS NULL OR NOT (i.indisvalid AND i.indisready AND i.indislive AND NOT i.indisunique)
+    OR pg_get_indexdef(i.indexrelid) IS DISTINCT FROM
+        $index$CREATE INDEX tasks_event_anchor_idx ON public.tasks_taskevent USING btree (task_id, id) WHERE ((kind)::text = ANY ((ARRAY['registered'::character varying, 'edited'::character varying, 'reopened'::character varying, 'waiting'::character varying, 'resumed'::character varying, 'completed'::character varying, 'cancelled'::character varying, 'assigned'::character varying])::text[]))$index$
+UNION ALL
 SELECT 'нет или изменён FK: public.' || expected.table_name || '.' || expected.column_name
 FROM required_fks AS expected
 WHERE NOT EXISTS (
