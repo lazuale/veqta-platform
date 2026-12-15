@@ -41,7 +41,13 @@ from documents.views import (
     _submit_original,
 )
 from tasks.models import DocumentRole, Task, TaskDocument, TaskDocumentRegistration, TaskEvent
-from tasks.services import OPEN_STATUSES, TaskConflict, active_actor, can_complete, record_document_link
+from tasks.services import (
+    OPEN_STATUSES,
+    TaskConflict,
+    active_actor,
+    can_complete,
+    record_document_link,
+)
 
 
 @transaction.atomic
