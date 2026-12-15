@@ -1,9 +1,28 @@
-from django.db.models import Case, IntegerField, Q, Value, When
+from django.db.models import Case, Count, IntegerField, Q, Value, When
 from django.db.models.functions import Least
 from django.utils import timezone
 
 from .models import Task, TaskStatus
 from .services import OPEN_STATUSES
+
+
+def workspace_filters(actor, now):
+    own_open = Q(assignee=actor, status__in=OPEN_STATUSES)
+    return {
+        "attention": own_open & (
+            Q(status=TaskStatus.NEW) | Q(due_at__lte=now) | Q(status=TaskStatus.WAITING, wait_until__lte=now)
+        ),
+        "check": own_open & Q(status=TaskStatus.WAITING, wait_until__lte=now),
+        "overdue": own_open & Q(due_at__lte=now),
+        "unassigned": Q(assignee__isnull=True, status=TaskStatus.NEW),
+    }
+
+
+def workspace_counts(actor, now):
+    filters = workspace_filters(actor, now)
+    return Task.objects.filter(deleted_at__isnull=True, status__in=OPEN_STATUSES).filter(
+        Q(assignee=actor) | Q(assignee__isnull=True)
+    ).aggregate(**{name: Count("pk", filter=condition) for name, condition in filters.items()})
 
 
 def registry_tasks(filters, actor, *, now=None):
@@ -18,20 +37,13 @@ def registry_tasks(filters, actor, *, now=None):
     if direction := filters.get("direction"):
         tasks = tasks.filter(Q(direction=direction) | Q(additional_direction=direction))
     scope = filters.get("scope")
-    if scope in {"mine", "mine_open", "attention", "check", "overdue"}:
+    metric_filters = workspace_filters(actor, now)
+    if scope in metric_filters:
+        return tasks.filter(metric_filters[scope])
+    if scope in {"mine", "mine_open"}:
         tasks = tasks.filter(assignee=actor)
-    if scope in {"mine_open", "flow", "attention", "check", "overdue"}:
+    if scope in {"mine_open", "flow"}:
         tasks = tasks.filter(status__in=OPEN_STATUSES)
-    if scope == "attention":
-        tasks = tasks.filter(
-            Q(status=TaskStatus.NEW) | Q(due_at__lte=now) | Q(status=TaskStatus.WAITING, wait_until__lte=now)
-        )
-    elif scope == "check":
-        tasks = tasks.filter(status=TaskStatus.WAITING, wait_until__lte=now)
-    elif scope == "overdue":
-        tasks = tasks.filter(due_at__lte=now)
-    elif scope == "unassigned":
-        tasks = tasks.filter(assignee__isnull=True, status=TaskStatus.NEW)
     return tasks
 
 

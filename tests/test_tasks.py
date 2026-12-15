@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from directories.models import Department, Direction, Organization
 from tasks.models import Task, TaskEvent, TaskPriority, TaskStatus
-from tasks.queries import registry_tasks
+from tasks.queries import registry_tasks, workspace_counts
 from tasks.services import TaskConflict, apply_command, register_task
 
 User = get_user_model()
@@ -70,6 +70,15 @@ class TaskTests(TestCase):
         ))
         deleted = register_task(**registration(self.actor, self.direction, title="Удалённая"))
         Task.objects.filter(pk=deleted.pk).update(deleted_at=now)
+        with self.assertNumQueries(4):
+            individual = {
+                scope: registry_tasks({"scope": scope}, self.actor, now=now).count()
+                for scope in ("attention", "check", "overdue", "unassigned")
+            }
+        with self.assertNumQueries(1):
+            combined = workspace_counts(self.actor, now)
+        self.assertEqual(combined, individual)
+        self.assertEqual(combined, {"attention": 1, "check": 1, "overdue": 1, "unassigned": 1})
         self.client.force_login(self.actor)
         response = self.client.get(reverse("home"))
         self.assertContains(response, "Рабочий центр")

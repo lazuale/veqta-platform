@@ -7,7 +7,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from portal.views import home as applications
-from tasks.queries import registry_tasks, task_rows, work_order
+from tasks.queries import registry_tasks, task_rows, work_order, workspace_counts
 
 
 @never_cache
@@ -23,8 +23,9 @@ def home(request):
     def registry(**filters):
         return registry_tasks(filters, actor, now=now)
 
+    counts = workspace_counts(actor, now)
     metrics = [
-        {"scope": name, "label": label, "count": registry(scope=name).count()}
+        {"scope": name, "label": label, "count": counts[name]}
         for name, label in (
             ("attention", "Требует внимания"),
             ("check", "Истекло ожидание"),
