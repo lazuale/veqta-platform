@@ -48,7 +48,15 @@ from documents.reclassification import (
     prepare_lifecycle_movement,
     prepare_reclassification,
 )
-from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskPriority, TaskStatus
+from tasks.models import (
+    Notification,
+    Task,
+    TaskDocument,
+    TaskEvent,
+    TaskOrganization,
+    TaskPriority,
+    TaskStatus,
+)
 from tasks.notification_times import (
     Kind,
     deliver_time,
@@ -58,8 +66,14 @@ from tasks.notification_times import (
     wait_anchor,
 )
 from tasks.notifications import available_notifications
-from tasks.queries import (OPEN_TASKS, completed_filter, management_summary, overdue_filter, registered_filter,
-                           wait_due_filter)
+from tasks.queries import (
+    OPEN_TASKS,
+    completed_filter,
+    management_summary,
+    overdue_filter,
+    registered_filter,
+    wait_due_filter,
+)
 from tasks.services import register_task
 from tests.test_notification_times import anchor_case_facts, anchor_case_results, build_anchor_cases
 
@@ -136,6 +150,19 @@ def plans(profile, route, meter):
             cursor.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params)
             plan = cursor.fetchone()[0][0]
         root = plan["Plan"]
+        if route.startswith("p3_"):
+            def event_nodes(node):
+                if node.get("Relation Name") == "tasks_taskevent":
+                    yield {"type": node["Node Type"], "loops": node["Actual Loops"],
+                           "rows_per_loop": node["Actual Rows"], "index": node.get("Index Name")}
+                for child in node.get("Plans", []):
+                    yield from event_nodes(child)
+
+            accesses = list(event_nodes(root))
+            emit("P3_PLAN", profile=profile, route=route, index=index,
+                 event_scan_loops=sum(node["loops"] for node in accesses),
+                 event_nodes=accesses, hit=root.get("Shared Hit Blocks", 0),
+                 read=root.get("Shared Read Blocks", 0))
         emit("PLAN", profile=profile, route=route, index=index, sql=sql,
              params=params, execution_ms=plan["Execution Time"], planning_ms=plan["Planning Time"],
              rows=root["Actual Rows"], estimated=root["Plan Rows"],
@@ -475,6 +502,7 @@ def p3_compare(profile, client):
     )
     variants = {"base": management_summary_before_p3, "candidate": management_summary}
     url = reverse("tasks:summary")
+    budgets = {}
     for label, period in cases:
         query = dict(zip(("date_from", "date_to"), period, strict=True)) if period else {
             "date_from": "invalid", "date_to": today,
@@ -515,18 +543,20 @@ def p3_compare(profile, client):
                     memory[variant].append(peak)
                 times, sql_times, counts = zip(*samples[variant], strict=True)
                 assert len(set(counts)) == 1
+                budgets[label, layer, variant] = counts[0]
                 emit("P3_AB", profile=profile, period=label, layer=layer, variant=variant,
                      samples_ms=[round(value, 3) for value in times],
                      median_ms=round(statistics.median(times), 3),
                      sql_median_ms=round(statistics.median(sql_times), 3), sql=counts[0],
                      memory_peaks=memory[variant], memory_median=statistics.median(memory[variant]),
+                     process_highwater_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                      result=expected if layer == "subject" else {
                          "html_bytes": len(expected[0]), "html_sha256": hashlib.sha256(expected[0]).hexdigest(),
                      })
             delta = samples["candidate"][0][2] - samples["base"][0][2]
             assert delta == (1 if period else 0), (profile, label, layer, delta)
             emit("P3_EQUAL", profile=profile, period=label, layer=layer, equal=True, sql_delta=delta)
-
+    return budgets
 
 def movement_probe(owner):
     period = (NOW.date().replace(day=1), NOW.date())
@@ -860,6 +890,7 @@ def database_profiles():
     client.force_login(owner)
     old_n = 0
     managers = 1
+    p3_budgets = None
     for name, n, candidates, history, target_managers in (
         ("small", 1000, 10, 300, 2),
         ("medium", 30000, 100, 3000, 6),
@@ -882,7 +913,10 @@ def database_profiles():
         if P3_ONLY:
             p3_distribution(hot, owner)
             with patch("tasks.views.timezone.now", return_value=NOW):
-                p3_compare(name, client)
+                budgets = p3_compare(name, client)
+            if p3_budgets is None:
+                p3_budgets = budgets
+            assert budgets == p3_budgets, (name, budgets, p3_budgets)
             continue
         if P2_ONLY:
             p2_compare(name, hot, owner)

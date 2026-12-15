@@ -9,8 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from directories.models import Department, Direction, Organization
-from directories.models import Direction
+from directories.models import Department, Direction
 from tasks.models import Task, TaskEvent, TaskPriority, TaskStatus
 from tasks.queries import management_summary
 from tasks.services import apply_command, register_task
