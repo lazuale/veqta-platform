@@ -2,7 +2,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from django.contrib.auth.decorators import login_required, permission_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -177,18 +177,45 @@ def register(request, *, source=None, source_revision=None):
     )
 
 
-def result_choices(task, actor):
-    if not actor.has_perm("documents.view_document"):
-        return []
-    return [
-        (pk, f"№ {pk} — {title}" + (" (заменён)" if replaced_by else ""))
-        for pk, title, replaced_by in available_originals(result_originals(task)).values_list(
-            "pk", "title", "replaced_by_id",
-        )
-    ]
+def result_choices(task, number):
+    originals = available_originals(result_originals(task)).values_list("pk", "title", "replaced_by_id")
+    return Paginator(originals, 25).get_page(number)
 
 
-def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=""):
+def result_selection(form):
+    field = form.fields["result_document_ids"]
+    return field.clean(form["result_document_ids"].value())
+
+
+def preview_completion(request, task, form):
+    # Navigation and selection only: never call the command service here.
+    if not request.user.has_perm("documents.view_document"):
+        raise PermissionDenied
+    kind = TaskEvent.Kind.COMPLETED
+    try:
+        check_command(request.user, task, kind)
+    except TaskStateConflict as error:
+        return _render_card(request, task, failed_kind=kind, failed_form=form, conflict=str(error))
+    initial = {name: form[name].value() for name in form.fields}
+    if "result_pick" in request.POST:
+        try:
+            ids = result_selection(form)
+            picked, = form.fields["result_document_ids"].clean(request.POST["result_pick"])
+        except (ValidationError, ValueError):
+            return _render_card(request, task, failed_kind=kind, failed_form=form)
+        if picked in ids:
+            ids = [pk for pk in ids if pk != picked]
+        elif available_originals(result_originals(task)).filter(pk=picked).exists():
+            ids.append(picked)
+        else:
+            return _render_card(request, task, failed_kind=kind, failed_form=form,
+                                conflict="Выберите доступный оригинал результата этой задачи.")
+        initial["result_document_ids"] = ", ".join(map(str, ids))
+    preview = TaskCommandForm(kind=kind, initial=initial, auto_id=f"id_{kind}_%s")
+    return _render_card(request, task, failed_kind=kind, failed_form=preview, preview=True)
+
+
+def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict="", preview=False):
     query = registry_query(request)
     now = timezone.now()
     show_documents = request.user.has_perm("documents.view_document")
@@ -212,8 +239,6 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
         )
         if kind == TaskEvent.Kind.ASSIGNED:
             form.fields["assignee"].queryset = eligible_assignees(request.user, task)
-        elif kind == TaskEvent.Kind.COMPLETED:
-            form.fields["result_document_ids"].widget.choices = result_choices(task, request.user)
         elif kind == TaskEvent.Kind.PRIMARY_COMPLETED:
             field = form.fields["continuation_department"]
             field.queryset = field.queryset.filter(is_active=True)
@@ -223,6 +248,16 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     claim = action(TaskEvent.Kind.CLAIMED)
     assign = action(TaskEvent.Kind.ASSIGNED)
     complete = action(TaskEvent.Kind.COMPLETED)
+    result_page = None
+    selected_result_ids = set()
+    if complete and show_documents:
+        number = (request.POST.get("result_page", request.POST.get("result_page_number"))
+                  if request.method == "POST" else request.GET.get("result_page"))
+        result_page = result_choices(task, number)
+        try:
+            selected_result_ids = set(result_selection(complete["form"]))
+        except ValidationError:
+            pass  # The bound field displays its own validation errors.
     wait = action(TaskEvent.Kind.WAITING)
     resume = action(TaskEvent.Kind.RESUMED)
     comment = action(TaskEvent.Kind.COMMENT)
@@ -242,9 +277,12 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
     lifecycle = [(item, label, explanation) for item, label, explanation in lifecycle if item is not None]
     visible_actions = (take, claim, assign, complete, wait, resume, comment, *(item for item, _, _ in lifecycle))
     unsaved_text = ""
+    unsaved_result_ids = ""
     if (failed_form is not None and "text" in failed_form.fields
         and not any(item and item["form"] is failed_form for item in visible_actions)):
         unsaved_text = failed_form["text"].value()
+        if "result_document_ids" in failed_form.fields:
+            unsaved_result_ids = failed_form["result_document_ids"].value()
     events = task.events.select_related("actor", "previous_assignee", "next_assignee")
     result = (
         events.filter(kind=TaskEvent.Kind.COMPLETED).first()
@@ -257,7 +295,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
         .get_page(request.GET.get("documents"))
         if show_documents else ()
     )
-    status = 409 if conflict else 400 if failed_form is not None else 200
+    status = 409 if conflict else 400 if failed_form is not None and not preview else 200
     return render(
         request,
         "tasks/detail.html",
@@ -268,6 +306,8 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "claim": claim,
             "assign": assign,
             "complete": complete,
+            "result_page": result_page,
+            "selected_result_ids": selected_result_ids,
             "comment": comment,
             "lifecycle": lifecycle,
             "wait": wait,
@@ -286,6 +326,7 @@ def _render_card(request, task, *, failed_kind=None, failed_form=None, conflict=
             "history": Paginator(events, 25).get_page(request.GET.get("history")),
             "conflict": conflict,
             "unsaved_text": unsaved_text,
+            "unsaved_result_ids": unsaved_result_ids,
         },
         status=status,
     )
@@ -308,6 +349,8 @@ def command(request, pk, kind):
         raise Http404
     # POST разбирает реквизиты. Принятый повтор и новую команду различает сервис.
     form = TaskCommandForm(kind=kind, data=request.POST, auto_id=f"id_{kind}_%s")
+    if kind == TaskEvent.Kind.COMPLETED and ("result_page" in request.POST or "result_pick" in request.POST):
+        return preview_completion(request, get_object_or_404(task_card(), pk=pk), form)
     conflict = ""
     if form.is_valid():
         try:

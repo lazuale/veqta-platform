@@ -339,6 +339,131 @@ class TaskDocumentTests(TestCase):
         self.assertEqual(self.client.get(url, {"q": ""}).context["page"].paginator.count, 28)
 
 
+    def result_fixture(self, count):
+        originals = Document.objects.bulk_create([
+            Document(
+                title=f"Результат {index}", document_type=self.document.document_type,
+                direction=self.direction, organization_scope="common", document_date=date(2026, 12, 14),
+                registered_by=self.owner, original_filename="source.txt",
+                relative_path=f"ГСМ/Общие/2026/result-{index}.txt", sha256="a" * 64, size_bytes=8,
+            )
+            for index in range(count)
+        ])
+        TaskDocument.objects.bulk_create([
+            TaskDocument(task=self.task, document=document, role=DocumentRole.RESULT)
+            for document in originals
+        ])
+        return originals
+
+    def test_result_selection_across_pages_keeps_exact_ids_text_and_version(self):
+        originals = self.result_fixture(52)
+        self.client.force_login(self.owner)
+        detail = reverse("tasks:detail", args=[self.task.pk])
+        url = reverse("tasks:command", args=[self.task.pk, "completed"])
+        initial_events = self.task.events.count()
+        response = self.client.get(detail)
+        self.assertEqual(len(response.context["result_page"]), 25)
+        self.assertEqual(response.context["result_page"].paginator.count, 52)
+        form = response.context["complete"]["form"]
+        data = {"version": form["version"].value(), "command_key": form["command_key"].value(),
+                "text": "Результат с двух страниц", "result_document_ids": "", "result_page_number": 1}
+
+        def preview(**changes):
+            response = self.client.post(url, data | changes)
+            self.assertEqual(response.status_code, 200)
+            form = response.context["complete"]["form"]
+            self.assertEqual(str(form["command_key"].value()), str(data["command_key"]))
+            self.assertEqual(str(form["version"].value()), str(data["version"]))
+            self.assertEqual(form["text"].value(), data["text"])
+            data["result_document_ids"] = form["result_document_ids"].value()
+            data["result_page_number"] = response.context["result_page"].number
+            self.assertEqual(self.task.events.count(), initial_events)
+            self.task.refresh_from_db()
+            self.assertEqual(self.task.version, data["version"])
+            return response
+
+        preview(result_pick=originals[0].pk)
+        preview(result_pick=originals[1].pk)
+        preview(result_pick=originals[0].pk)  # exclude before completion
+        response = preview(result_page=3)
+        self.assertEqual(len(response.context["result_page"]), 2)
+        preview(result_pick=originals[-1].pk)
+        selected = [originals[1].pk, originals[-1].pk]
+        self.assertEqual(data["result_document_ids"], ", ".join(map(str, selected)))
+        self.assertEqual(self.client.get(url).status_code, 405)
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.owner)
+        self.assertEqual(csrf.post(url, data | {"result_page": 2}).status_code, 403)
+        invalid = self.client.post(url, data | {"result_document_ids": "bad, " + data["result_document_ids"]})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertContains(invalid, "bad,", status_code=400)
+        self.assertEqual(invalid.context["complete"]["form"]["text"].value(), data["text"])
+        self.assertEqual(invalid.context["result_page"].number, 3)
+        apply_command(task_id=self.task.pk, actor=self.owner, kind=TaskEvent.Kind.EDITED,
+                      version=self.task.version, command_key=uuid4(), changes={"title": "Уточнение"})
+        conflict = self.client.post(url, data)
+        self.assertEqual(conflict.status_code, 409)
+        form = conflict.context["complete"]["form"]
+        self.assertEqual(form["result_document_ids"].value(), data["result_document_ids"])
+        self.assertEqual(form["text"].value(), data["text"])
+        self.assertEqual(conflict.context["result_page"].number, 3)
+        data["version"] = form["version"].value()
+        data["command_key"] = form["command_key"].value()
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.assertRedirects(self.client.post(url, data), detail)
+        event = self.task.events.get(kind="completed")
+        self.assertEqual(event.text, data["text"])
+        self.assertEqual(event.details["result_document_ids"], selected)
+        self.assertEqual([row["document_id"] for row in event.details["result_documents"]], selected)
+
+    def test_result_selection_filters_and_final_post_authority(self):
+        valid, replaced, deleted, pending, material, foreign = self.result_fixture(6)
+        TaskDocument.objects.filter(task=self.task, document=material).update(role=DocumentRole.MATERIAL)
+        TaskDocument.objects.filter(task=self.task, document=foreign).update(task=self.second)
+        Document.objects.filter(pk=replaced.pk).update(replaced_by=valid)
+        Document.objects.filter(pk=deleted.pk).update(is_deleted=True)
+        DocumentMovement.objects.create(
+            id=uuid4(), document=pending, actor=self.owner, source_path=pending.relative_path,
+            target_path="ГСМ/Общие/2026/pending-result.txt", payload={},
+        )
+        self.client.force_login(self.owner)
+        detail = reverse("tasks:detail", args=[self.task.pk])
+        url = reverse("tasks:command", args=[self.task.pk, "completed"])
+        response = self.client.get(detail)
+        self.assertEqual([row[0] for row in response.context["result_page"]], [valid.pk, replaced.pk])
+        data = {"version": self.task.version, "command_key": uuid4(), "text": "Готово"}
+        for original in (deleted, pending, material, foreign):
+            with self.subTest(original=original.pk):
+                payload = data | {"result_document_ids": str(original.pk)}
+                self.assertEqual(self.client.post(url, payload).status_code, 409)
+                self.assertEqual(self.client.post(url, data | {"result_pick": original.pk}).status_code, 409)
+                self.assertFalse(self.task.events.filter(kind="completed").exists())
+        self.client.force_login(self.other)
+        self.assertIsNone(self.client.get(detail).context["result_page"])
+        self.assertEqual(self.client.post(url, data | {"result_page": 2}).status_code, 403)
+        self.assertEqual(self.client.post(url, data | {"result_document_ids": str(valid.pk)}).status_code, 403)
+        self.client.force_login(self.owner)
+        permission = Permission.objects.get(content_type__app_label="documents", codename="view_document")
+        self.owner.user_permissions.remove(permission)
+        self.assertIsNone(self.client.get(detail).context["result_page"])
+        self.assertEqual(self.client.post(url, data | {"result_page": 2}).status_code, 403)
+        self.assertEqual(self.client.post(url, data | {"result_document_ids": str(valid.pk)}).status_code, 403)
+        self.owner.user_permissions.add(permission)
+        self.assertRedirects(self.client.post(url, data | {"result_document_ids": f"{valid.pk}, {replaced.pk}"}), detail)
+        self.assertEqual(self.task.events.get(kind="completed").details["result_document_ids"], [valid.pk, replaced.pk])
+
+    def test_empty_result_page_and_text_only(self):
+        self.client.force_login(self.owner)
+        detail = reverse("tasks:detail", args=[self.task.pk])
+        url = reverse("tasks:command", args=[self.task.pk, "completed"])
+        response = self.client.get(detail)
+        self.assertEqual(len(response.context["result_page"]), 0)
+        self.assertContains(response, "Нет доступных оригиналов результата.")
+        self.assertRedirects(self.client.post(url, {
+            "version": self.task.version, "command_key": uuid4(), "text": "Текстовый результат",
+        }), detail)
+        self.assertEqual(self.task.events.get(kind="completed").text, "Текстовый результат")
+
     def test_complete_document_only_and_preserve_exact_history(self):
         change_task_document(**self.command(role=DocumentRole.RESULT))
         self.task.refresh_from_db()
@@ -462,7 +587,7 @@ class TaskDocumentTests(TestCase):
         )
         self.assertEqual(self.client.post(url, data).status_code, 409)
         card = self.client.get(reverse("tasks:detail", args=[self.task.pk]))
-        self.assertFalse(card.context["complete"]["form"].fields["result_document_ids"].widget.choices)
+        self.assertEqual(len(card.context["result_page"]), 0)
         self.denied.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="add_task"))
         self.client.force_login(self.denied)
         self.assertNotContains(self.client.get(url), "Номера документов результата")

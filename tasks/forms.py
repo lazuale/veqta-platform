@@ -317,8 +317,9 @@ class TaskCommandForm(forms.Form):
 
         if kind == TaskEvent.Kind.COMPLETED:
             self.fields["result_document_ids"] = ResultDocumentIDs(
-                label="Документы результата", required=False,
-                widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
+                label="Документы результата (номера)", required=False,
+                help_text="Добавляйте оригиналы из списка или указывайте точные номера через запятую. Удалите номер, чтобы исключить документ из результата.",
+                widget=DocumentNumbersInput(attrs={"class": "form-control"}),
             )
         if kind == TaskEvent.Kind.WAITING:
             self.fields["text"].widget = forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"})
