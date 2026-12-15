@@ -1,10 +1,11 @@
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
 from django.db.models import QuerySet
 from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
@@ -74,6 +75,28 @@ class DocumentUploadTests(TransactionTestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(self.post(ticket).status_code, 403)
+
+    @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=0)
+    def test_disk_backed_upload_uses_bounded_reads_and_preserves_original(self):
+        ticket = self.ticket()
+        content = b"0123456789abcdef" * 32768
+
+        def bounded_read(upload, size=-1):
+            self.assertGreater(size, 0)
+            self.assertLessEqual(size, 64 * 1024)
+            return upload.file.read(size)
+
+        with patch.object(TemporaryUploadedFile, "read", bounded_read):
+            first = self.post(ticket, content=content)
+            self.assertEqual(first.status_code, 302)
+            self.assertEqual(self.post(ticket, content=content).url, first.url)
+            self.assertEqual(self.post(ticket, content=b"changed").status_code, 409)
+        document = Document.objects.get()
+        self.assertEqual(document.size_bytes, len(content))
+        self.assertEqual(document.sha256, hashlib.sha256(content).hexdigest())
+        self.assertEqual((self.archive / document.relative_path).read_bytes(), content)
+        self.assertEqual(DocumentEvent.objects.count(), 1)
+        self.assertFalse(list(self.staging.iterdir()))
 
     def test_duplicate_confirmation_is_bound_to_original_and_metadata(self):
         self.assertEqual(self.post(self.ticket()).status_code, 302)

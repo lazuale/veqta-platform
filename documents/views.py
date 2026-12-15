@@ -210,17 +210,19 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
     """Единственный HTTP-протокол одного оригинала, включая повтор и дубликаты."""
     data = form.cleaned_data
     original = data["original"]
-    content = original.read()
     document = form.save(commit=False)
     document.registered_by = actor
     document.original_filename = original.name
     organization_ids = [organization.pk for organization in data["organizations"]]
     try:
         archive, staging = storage_roots()
-        staged = StagedFile(
-            staging / f"{key.hex}.part", len(content), hashlib.sha256(content).hexdigest(),
-        )
-        payload = registration_payload(document, staged, organization_ids)
+        digest = hashlib.sha256()
+        size = 0
+        for chunk in original.chunks():
+            digest.update(chunk)
+            size += len(chunk)
+        expected = StagedFile(staging / f"{key.hex}.part", size, digest.hexdigest())
+        payload = registration_payload(document, expected, organization_ids)
         confirmed = ()
         if data["confirmation"]:
             try:
@@ -245,7 +247,7 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
             )
 
         try:
-            staged = stage_upload(staging, [content], key=key)
+            staged = stage_upload(staging, original.chunks(), key=key)
         except FileExistsError:
             form.add_error(None, f"Операция {key} уже выполняется или требует проверки.")
             return {"status": 409}
@@ -265,6 +267,10 @@ def _submit_original(actor, form, key, *, replacement=None, context=None, submit
             return _resume_original(
                 existing, payload, replacement, archive, staging, form, context=context, resume=resume,
             )
+
+        if staged != expected:
+            staged.path.unlink()
+            raise OSError("Содержимое загрузки изменилось при записи.")
 
         try:
             if submit is not None:
