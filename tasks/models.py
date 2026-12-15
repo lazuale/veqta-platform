@@ -183,8 +183,7 @@ class TaskDocumentRegistration(models.Model):
     @contextmanager
     def complete_original(self):
         """Удерживает Task первой и подтверждает связь вместе с оригиналом."""
-        from .document_operations import _record_document_link
-        from .services import OPEN_STATUSES
+        from .services import OPEN_STATUSES, record_document_link
 
         with transaction.atomic(durable=True):
             task = Task.objects.select_for_update().get(pk=self.task_id)
@@ -201,7 +200,7 @@ class TaskDocumentRegistration(models.Model):
                 document = registration.document
                 if document is None:
                     raise ValidationError("Оригинал задачи не зарегистрирован.")
-                _record_document_link(
+                record_document_link(
                     task=task, document=document, actor_id=document.registered_by_id,
                     kind=TaskEvent.Kind.DOCUMENT_ATTACHED, role=intent.role, registration_id=intent.pk,
                 )

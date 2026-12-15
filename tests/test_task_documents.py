@@ -1,16 +1,18 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
-from django.db import IntegrityError, transaction
-from django.test import Client, TestCase
+from django.db import IntegrityError, close_old_connections, connections, transaction
+from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
 
-from directories.models import Direction
-from documents.models import Document, DocumentMovement, DocumentType
+from directories.models import Direction, Organization
+from documents.models import Document, DocumentEvent, DocumentMovement, DocumentType
 from tasks.document_operations import change_task_document
 from tasks.models import DocumentRole, Task, TaskDocument, TaskEvent, TaskStatus
 from tasks.services import TaskConflict, apply_command, register_task
@@ -435,6 +437,133 @@ class TaskDocumentTests(TestCase):
         self.assertEqual(task.document_links.get().document_id, self.document.pk)
         self.assertEqual(task.events.filter(kind=TaskEvent.Kind.COMPLETED).count(), 1)
 
+    def test_register_from_document_context_and_exact_replay(self):
+        organization = Organization.objects.create(name="Организация", external_id="org-source")
+        second_org = Organization.objects.create(name="Другая", external_id="org-second")
+        self.document.organization_scope = "organizations"
+        self.document.period_start = date(2026, 11, 1)
+        self.document.period_end = date(2026, 11, 30)
+        self.document.save(update_fields=["organization_scope", "period_start", "period_end"])
+        self.document.organizations.add(organization, second_org)
+        self.client.force_login(self.owner)
+        url = reverse("document_task_register", args=[self.document.pk])
+        self.assertContains(self.client.get(reverse("documents:detail", args=[self.document.pk])), url)
+        form = self.client.get(url).context["form"]
+        self.assertEqual(form.initial["direction"], self.direction.pk)
+        self.assertCountEqual(form.initial["organizations"], [organization, second_org])
+        self.assertEqual(form.initial["period_start"], self.document.period_start)
+        self.assertEqual(form.initial["period_end"], self.document.period_end)
+        data = self.registration_form_data("Задача из документа") | {
+            "status": TaskStatus.NEW, "registration_key": form["registration_key"].value(),
+            "basis_revision": form["basis_revision"].value(),
+            "organizations": [organization.pk, second_org.pk],
+            "period_start": self.document.period_start, "period_end": self.document.period_end,
+        }
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.owner)
+        self.assertEqual(csrf.post(url, data).status_code, 403)
+        response = self.client.post(url, data)
+        task = Task.objects.get(registration_key=data["registration_key"])
+        self.assertRedirects(response, reverse("tasks:detail", args=[task.pk]))
+        self.assertEqual(task.version, 2)
+        self.assertCountEqual(task.organizations.all(), [organization, second_org])
+        self.assertEqual(task.document_links.get().document_id, self.document.pk)
+        self.assertEqual(task.document_links.get().role, DocumentRole.BASIS)
+        event = task.events.get(kind=TaskEvent.Kind.DOCUMENT_ATTACHED)
+        self.assertEqual(event.details["document_sha256"], self.document.sha256)
+        self.assertEqual(event.details["document_id"], self.document.pk)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(self.client.post(reverse("tasks:register"), data).status_code, 409)
+        Document.objects.filter(pk=self.document.pk).update(is_deleted=True)
+        self.assertRedirects(self.client.post(url, data), response.url)
+        self.assertEqual(self.client.post(url, data | {"registration_key": uuid4()}).status_code, 409)
+        self.assertEqual(task.events.count(), 2)
+        self.assertEqual(task.document_links.count(), 1)
+        self.assertEqual(self.client.get(url).status_code, 409)
+        self.owner.user_permissions.remove(Permission.objects.get(
+            content_type__app_label="tasks", codename="add_task",
+        ))
+        self.assertRedirects(self.client.post(url, data), response.url)
+        self.owner.user_permissions.remove(Permission.objects.get(
+            content_type__app_label="documents", codename="view_document",
+        ))
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+
+    def test_register_from_document_rejects_stale_and_pending_source(self):
+        self.client.force_login(self.owner)
+        url = reverse("document_task_register", args=[self.document.pk])
+        form = self.client.get(url).context["form"]
+        self.assertIsNone(form.initial["period_start"])
+        self.assertEqual(form.initial["organizations"], [])
+        data = self.registration_form_data("Основание") | {
+            "status": TaskStatus.NEW, "basis_revision": form["basis_revision"].value(),
+        }
+        DocumentEvent.objects.create(
+            document=self.document, actor=self.owner, kind=DocumentEvent.Kind.RECLASSIFIED,
+            text="Уточнена классификация",
+        )
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        data["basis_revision"] = self.client.get(url).context["form"]["basis_revision"].value()
+        self.assertFalse(Task.objects.filter(registration_key=data["registration_key"]).exists())
+        DocumentMovement.objects.create(
+            id=uuid4(), document=self.document, actor=self.owner,
+            source_path=self.document.relative_path, target_path="ГСМ/Общие/2026/checked.txt", payload={},
+        )
+        self.assertEqual(self.client.get(url).status_code, 409)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertFalse(Task.objects.filter(registration_key=data["registration_key"]).exists())
+        self.client.force_login(self.denied)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+
+    def test_register_from_replaced_document_keeps_exact_id(self):
+        other = Document.objects.create(
+            title="Новый оригинал", document_type=self.document.document_type, direction=self.direction,
+            organization_scope="common", document_date=self.document.document_date,
+            registered_by=self.owner, original_filename="new.txt",
+            relative_path="ГСМ/Общие/2026/new.txt", sha256="b" * 64, size_bytes=8,
+        )
+        Document.objects.filter(pk=self.document.pk).update(replaced_by=other)
+        self.client.force_login(self.owner)
+        url = reverse("document_task_register", args=[self.document.pk])
+        form = self.client.get(url).context["form"]
+        data = self.registration_form_data("Историческое основание") | {
+            "status": TaskStatus.NEW, "basis_revision": form["basis_revision"].value(),
+        }
+        response = self.client.post(url, data)
+        task = Task.objects.get(registration_key=data["registration_key"])
+        self.assertRedirects(response, reverse("tasks:detail", args=[task.pk]))
+        self.assertEqual(task.document_links.get().document_id, self.document.pk)
+        self.assertEqual(self.client.post(reverse("document_task_register", args=[other.pk]), data).status_code, 409)
+
+    def test_register_from_document_rolls_back_basis_and_history(self):
+        fields = {
+            "actor": self.owner, "registration_key": uuid4(), "status": TaskStatus.COMPLETED,
+            "result": "", "title": "Выполнено", "description": "Основание",
+            "direction": self.direction, "organizations": [], "period_start": None,
+            "period_end": None, "due_at": None, "priority": 1,
+            "result_document_ids": [self.document.pk], "basis_document_id": self.document.pk,
+            "basis_revision": 0,
+        }
+        insert_event = TaskEvent.objects.create
+
+        def fail_attachment(**event):
+            if event["kind"] == TaskEvent.Kind.DOCUMENT_ATTACHED:
+                raise IntegrityError("Synthetic attachment history failure")
+            return insert_event(**event)
+
+        with patch.object(TaskEvent.objects, "create", side_effect=fail_attachment):
+            with self.assertRaises(IntegrityError):
+                register_task(**fields)
+        self.assertFalse(Task.objects.filter(registration_key=fields["registration_key"]).exists())
+        self.assertFalse(self.document.task_links.exists())
+        task = register_task(**fields)
+        self.assertEqual(register_task(**fields).pk, task.pk)
+        self.assertCountEqual(task.document_links.values_list("document_id", "role"), [
+            (self.document.pk, DocumentRole.BASIS), (self.document.pk, DocumentRole.RESULT),
+        ])
+        self.assertEqual(task.events.count(), 3)
+
     def test_document_completion_rejects_nonresult_deleted_and_empty(self):
         change_task_document(**self.command())
         self.task.refresh_from_db()
@@ -483,3 +612,46 @@ class TaskDocumentTests(TestCase):
                     )
                 error = violation.exception.__cause__
                 self.assertEqual((error.sqlstate, error.diag.constraint_name), ("23514", "tasks_event_text_present"))
+
+
+class ConcurrentSourceRegistrationTests(TransactionTestCase):
+    def test_source_change_serializes_with_registration(self):
+        actor = get_user_model().objects.create_user(username="source-concurrent")
+        actor.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="tasks", codename__in=("view_task", "add_task"),
+        ), Permission.objects.get(content_type__app_label="documents", codename="view_document"))
+        direction = Direction.objects.create(code="fuel", name="ГСМ")
+        kind = DocumentType.objects.create(code="report", name="Отчёт")
+        document = Document.objects.create(
+            title="Оригинал", document_type=kind, direction=direction, organization_scope="common",
+            document_date=date(2026, 12, 14), registered_by=actor, original_filename="source.txt",
+            relative_path="ГСМ/Общие/2026/source.txt", sha256="a" * 64, size_bytes=8,
+        )
+        key = uuid4()
+        attempted = Event()
+
+        def register():
+            close_old_connections()
+            try:
+                attempted.set()
+                return register_task(
+                    actor=actor, registration_key=key, status=TaskStatus.NEW, result="",
+                    organizations=[], title="Задача", description="Основание", direction=direction,
+                    period_start=None, period_end=None, due_at=None, priority=1,
+                    basis_document_id=document.pk, basis_revision=0,
+                )
+            except TaskConflict:
+                return "conflict"
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                locked = Document.objects.select_for_update().get(pk=document.pk)
+                future = pool.submit(register)
+                self.assertTrue(attempted.wait(timeout=10))
+                locked.is_deleted = True
+                locked.save(update_fields=["is_deleted"])
+            self.assertEqual(future.result(timeout=10), "conflict")
+        self.assertFalse(Task.objects.filter(registration_key=key).exists())
+        self.assertFalse(document.task_links.exists())

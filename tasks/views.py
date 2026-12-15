@@ -65,14 +65,36 @@ def index(request):
 @login_required
 @permission_required("tasks.view_task", raise_exception=True)
 @require_http_methods(["GET", "HEAD", "POST"])
-def register(request):
-    form = TaskRegistrationForm(request.POST if request.method == "POST" else None)
+def register(request, *, source=None, source_revision=None):
+    initial = {}
+    if source is not None:
+        initial = {
+            "direction": source.direction_id,
+            "organizations": list(source.organizations.all()),
+            "period_start": source.period_start,
+            "period_end": source.period_end,
+        }
+    form = TaskRegistrationForm(
+        request.POST if request.method == "POST" else None,
+        initial=initial, basis_revision=source_revision,
+    )
+    if source is not None and not form.is_bound:
+        # Известные, но неактивные реквизиты видны; новая задача требует активных.
+        for name, ids in (
+            ("direction", [source.direction_id]),
+            ("organizations", [organization.pk for organization in initial["organizations"]]),
+        ):
+            field = form.fields[name]
+            field.queryset = field.queryset | field.queryset.model.objects.filter(pk__in=ids)
     if not form.is_bound and not request.user.has_perm("tasks.add_task"):
         raise PermissionDenied
     status = 400 if form.is_bound else 200
     if form.is_valid():
         try:
-            task = register_task(actor=request.user, **form.cleaned_data)
+            task = register_task(
+                actor=request.user, basis_document_id=source.pk if source is not None else None,
+                **form.cleaned_data,
+            )
         except TaskConflict as error:
             form.add_error(None, str(error))
             status = 409
@@ -85,7 +107,10 @@ def register(request):
         "tasks/register.html",
         {
             "form": form,
-            "back_url": reverse("tasks:index") + registry_query(request),
+            "source": source,
+            "back_url": reverse("documents:detail", args=[source.pk]) if source is not None else (
+                reverse("tasks:index") + registry_query(request)
+            ),
             "show_result": form["status"].value() == TaskStatus.COMPLETED
             or bool(form["result"].errors or form["result_document_ids"].errors),
             "show_documents": request.user.has_perm("documents.view_document"),

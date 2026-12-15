@@ -8,6 +8,9 @@
         <p class="small text-body-secondary mb-0">Документ № {{ document.pk }} · {{ document.document_type }}</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+        {% if perms.tasks.view_task and perms.tasks.add_task and not pending and not document.is_deleted %}
+            <a class="btn btn-outline-primary" href="{% url 'document_task_register' document.pk %}">Создать задачу</a>
+        {% endif %}
         {% if perms.documents.change_document and not pending and not document.is_deleted %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:reclassify' document.pk %}">Изменить классификацию</a>
         {% endif %}

@@ -95,6 +95,13 @@ class TaskRegistrationForm(TaskFieldsForm):
     wait_until = forms.DateTimeField(label="Следующий контроль", required=False,
                                     widget=forms.DateTimeInput(attrs={"class": "form-control", "type": "datetime-local"}, format="%Y-%m-%dT%H:%M"))
 
+    def __init__(self, *args, basis_revision=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if basis_revision is not None:
+            self.fields["basis_revision"] = forms.IntegerField(
+                min_value=0, initial=basis_revision, widget=forms.HiddenInput,
+            )
+
     def clean(self):
         data = super().clean()
         has_result = data.get("result") or data.get("result_document_ids")

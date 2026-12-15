@@ -14,40 +14,15 @@ from documents.registration import (
     finish_task_registration,
 )
 
-from .models import DocumentRole, Task, TaskDocument, TaskDocumentRegistration, TaskEvent
+from .models import DocumentRole, Task, TaskDocumentRegistration, TaskEvent
 from .services import (
     TaskConflict,
     TaskStateConflict,
     available_originals,
     check_command,
     command_confirmed,
+    record_document_link,
 )
-
-
-def _record_document_link(*, task, document, actor_id, kind, role, text="", command_key=None, registration_id=None):
-    """Изменяет связь и журнал под блокировками вызывающей транзакции."""
-    links = TaskDocument.objects.filter(task=task, document=document, role=role)
-    if kind == TaskEvent.Kind.DOCUMENT_ATTACHED:
-        if links.exists():
-            raise TaskConflict("Документ уже прикреплён с этим назначением.")
-        TaskDocument.objects.create(task=task, document=document, role=role)
-    elif kind == TaskEvent.Kind.DOCUMENT_DETACHED:
-        if not links.exists():
-            raise TaskConflict("Связь уже отсутствует.")
-        links.delete()
-    else:
-        raise TaskConflict("Недопустимое изменение связи.")
-    details = {
-        "version": task.version, "document_id": document.pk, "role": role,
-        "document_title": document.title, "document_sha256": document.sha256,
-    }
-    if registration_id is not None:
-        details["registration_id"] = str(registration_id)
-    task.version += 1
-    task.save(update_fields=["version"])
-    TaskEvent.objects.create(
-        task=task, actor_id=actor_id, kind=kind, text=text, command_key=command_key, details=details,
-    )
 
 
 @transaction.atomic
@@ -73,7 +48,7 @@ def change_task_document(
     document = Document.objects.select_for_update().get(pk=document_id)
     if attaching and not available_originals(Document.objects.filter(pk=document.pk)).exists():
         raise TaskStateConflict("Оригинал удалён или его перемещение ещё не завершено.")
-    _record_document_link(
+    record_document_link(
         task=task, document=document, actor_id=actor.pk, kind=kind,
         role=role, text=text, command_key=command_key,
     )

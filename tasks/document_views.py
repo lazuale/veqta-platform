@@ -7,7 +7,8 @@ from django import forms
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
 from django.core.paginator import Paginator
-from django.http import Http404, QueryDict
+from django.db import transaction
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -34,9 +35,28 @@ from .models import DocumentRole, Task, TaskDocument, TaskEvent
 from .services import (
     TaskConflict,
     TaskStateConflict,
+    available_originals,
     check_command,
     command_available,
 )
+from .views import register
+
+
+@never_cache
+@login_required
+@permission_required(("tasks.view_task", "documents.view_document"), raise_exception=True)
+@require_http_methods(["GET", "HEAD", "POST"])
+def register_from_document(request, document_id):
+    # Согласованный снимок реквизитов для формы; блокировка записи — в register_task.
+    with transaction.atomic():
+        documents = Document.objects.prefetch_related("organizations")
+        if request.method != "POST":
+            documents = documents.select_for_update()
+        source = get_object_or_404(documents, pk=document_id)
+        revision = source.events.order_by("-pk").values_list("pk", flat=True).first() or 0
+        if request.method != "POST" and not available_originals(documents.filter(pk=document_id)).exists():
+            return HttpResponse("Оригинал основания недоступен для новой задачи.", status=409)
+    return register(request, source=source, source_revision=revision)
 
 
 class LinkForm(forms.Form):

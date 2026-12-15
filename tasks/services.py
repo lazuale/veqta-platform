@@ -213,20 +213,48 @@ def registration_details(fields, status, organization_ids, result, ids):
     return details
 
 
+def record_document_link(*, task, document, actor_id, kind, role, text="", command_key=None, registration_id=None):
+    """Изменяет связь и журнал под блокировками вызывающей транзакции."""
+    links = TaskDocument.objects.filter(task=task, document=document, role=role)
+    if kind == TaskEvent.Kind.DOCUMENT_ATTACHED:
+        if links.exists():
+            raise TaskConflict("Документ уже прикреплён с этим назначением.")
+        TaskDocument.objects.create(task=task, document=document, role=role)
+    elif kind == TaskEvent.Kind.DOCUMENT_DETACHED:
+        if not links.exists():
+            raise TaskConflict("Связь уже отсутствует.")
+        links.delete()
+    else:
+        raise TaskConflict("Недопустимое изменение связи.")
+    details = {
+        "version": task.version, "document_id": document.pk, "role": role,
+        "document_title": document.title, "document_sha256": document.sha256,
+    }
+    if registration_id is not None:
+        details["registration_id"] = str(registration_id)
+    task.version += 1
+    task.save(update_fields=["version"])
+    TaskEvent.objects.create(
+        task=task, actor_id=actor_id, kind=kind, text=text, command_key=command_key, details=details,
+    )
+
+
 @transaction.atomic
 def register_task(
     *, actor, registration_key, status, result, organizations, title, description,
     direction, period_start, period_end, due_at, priority, wait_until=None, wait_reason="",
-    additional_direction=None, result_document_ids=(),
+    additional_direction=None, result_document_ids=(), basis_document_id=None, basis_revision=None,
 ):
     actor = active_actor(actor, "tasks.view_task")
     title, description, result = title.strip(), description.strip(), result.strip()
     wait_reason = wait_reason.strip()
     ids = sorted(set(result_document_ids))
-    if ids and not actor.has_perm("documents.view_document"):
+    if (ids or basis_document_id is not None) and not actor.has_perm("documents.view_document"):
         raise PermissionDenied
     if (
         not registration_key
+        or (basis_document_id is None) != (basis_revision is None)
+        or (basis_revision is not None and basis_revision < 0)
         or not title or len(title) > 255 or not description
         or (additional_direction is not None and additional_direction.pk == direction.pk)
         or status not in (*OPEN_STATUSES, TaskStatus.COMPLETED)
@@ -247,6 +275,8 @@ def register_task(
     }
     organization_ids = sorted({organization.pk for organization in organizations})
     details = registration_details(fields, status, organization_ids, result, ids)
+    if basis_document_id is not None:
+        details.update(basis_document_id=basis_document_id, basis_revision=basis_revision)
     tasks = Task.objects.select_for_update()
     key = {"created_by": actor, "registration_key": registration_key}
     if actor.has_perm("tasks.add_task"):
@@ -260,7 +290,7 @@ def register_task(
     if not created:
         actor = active_actor(actor, "tasks.view_task")
         event = task.events.get(kind=TaskEvent.Kind.REGISTERED)
-        if (ids or event.details.get("result_document_ids")) and not actor.has_perm("documents.view_document"):
+        if (ids or event.details.get("result_document_ids") or event.details.get("basis_document_id")) and not actor.has_perm("documents.view_document"):
             raise PermissionDenied
         if {key: value for key, value in event.details.items() if key != "due_set_by_management"} != details:
             raise TaskConflict("Этот ключ уже использован для другой регистрации. Откройте новую форму.")
@@ -270,6 +300,18 @@ def register_task(
         raise TaskConflict("Следующий контроль должен быть в будущем.")
 
     # Жизненный цикл оригинала блокирует Document до классификатора.
+    basis = None
+    if basis_document_id is not None:
+        # Сначала все оригиналы в порядке ID, в том числе при регистрации результата.
+        originals = Document.objects.select_for_update().filter(
+            pk__in={basis_document_id, *ids},
+        ).order_by("pk")
+        basis = {document.pk: document for document in originals}.get(basis_document_id)
+        if basis is None or not available_originals(Document.objects.filter(pk=basis_document_id)).exists():
+            raise TaskStateConflict("Оригинал основания удалён или его перемещение не завершено.")
+        revision = basis.events.order_by("-pk").values_list("pk", flat=True).first() or 0
+        if revision != basis_revision:
+            raise TaskStateConflict("Документ основания изменился. Откройте актуальную карточку.")
     completion = _result_details(ids)
     # Блокируем актуальные значения только для новой классификации.
     direction_ids = {direction.pk}
@@ -300,6 +342,11 @@ def register_task(
     )
     if status == TaskStatus.IN_PROGRESS:
         TaskEvent.objects.create(task=task, actor=actor, kind=TaskEvent.Kind.TAKEN, created_at=task.created_at)
+    if basis is not None:
+        record_document_link(
+            task=task, document=basis, actor_id=actor.pk,
+            kind=TaskEvent.Kind.DOCUMENT_ATTACHED, role=DocumentRole.BASIS,
+        )
     if status == TaskStatus.COMPLETED:
         TaskEvent.objects.create(
             task=task, actor=actor, kind=TaskEvent.Kind.COMPLETED, created_at=task.created_at,

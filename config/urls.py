@@ -17,6 +17,7 @@ urlpatterns = [
         "tasks/<int:pk>/documents/<int:document_id>/<str:role>/exclude/",
         document_views.detach, name="task_document_detach",
     ),
+    path("documents/<int:document_id>/task/new/", document_views.register_from_document, name="document_task_register"),
     path("tasks/", include("tasks.urls")),
     path("documents/", include("documents.urls")),
     path("", include("portal.urls")),
