@@ -91,9 +91,8 @@ class EventNotificationTests(TestCase):
         self.command(task, TaskEvent.Kind.COMMENT, self.other, text="Комментарий")
         self.command(task, TaskEvent.Kind.COMMENT, self.owner, text="Свой")
         self.assertEqual(Notification.objects.count(), 5)
-        with patch("tasks.notifications.deliver_event", side_effect=RuntimeError("rollback")):
-            with self.assertRaises(RuntimeError):
-                self.command(task, TaskEvent.Kind.CANCELLED, self.manager, text="Отмена")
+        with patch("tasks.notifications.deliver_event", side_effect=RuntimeError("rollback")), self.assertRaises(RuntimeError):
+            self.command(task, TaskEvent.Kind.CANCELLED, self.manager, text="Отмена")
         task.refresh_from_db()
         self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
         self.assertFalse(task.events.filter(kind="cancelled").exists())
