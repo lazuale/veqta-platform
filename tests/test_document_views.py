@@ -387,5 +387,5 @@ class DocumentViewsTests(TestCase):
                 self.assertLess(len(first), len(payload))
                 self.assertEqual(first + b"".join(chunks), payload)
                 self.assertTrue(all(0 < call.args[0] <= response.block_size for call in tracked.read.call_args_list))
-                response.close()
+                self.assertTrue(response.closed)
                 self.assertTrue(handle.closed)
