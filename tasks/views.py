@@ -11,7 +11,13 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
-from .forms import SummaryPeriodForm, TaskCommandForm, TaskEditForm, TaskFilterForm, TaskRegistrationForm
+from .forms import (
+    SummaryPeriodForm,
+    TaskCommandForm,
+    TaskEditForm,
+    TaskFilterForm,
+    TaskRegistrationForm,
+)
 from .models import Task, TaskEvent, TaskPriority, TaskStatus
 from .queries import management_summary, registry_tasks, task_card, task_rows
 from .services import (
