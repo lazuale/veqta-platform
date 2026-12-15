@@ -1,0 +1,500 @@
+# PERF-CI — аудит инженерной эффективности VEQTA
+
+Дата 15.12.2026. Прикладная база `e124364c7824d5aa9fe05ddf64de9efa691fa35b`,
+CI №606 SUCCESS, 234 теста. G05-N принят владельцем. Foundation Freeze сохранён.
+Настоящий документ — измерительный аудит, не разрешение на оптимизации
+или промышленный допуск. Изменений в прикладных моделях, сервисах,
+предметных правилах и миграциях нет.
+
+## 1. Воспроизводимость и границы
+
+- [CI №608 / полный журнал](https://github.com/lazuale/veqta-platform/actions/runs/49590102495/job/152704806208),
+  диагностическая ревизия `6396d351766535205341ebfa9d8e554ad18fb863`.
+  PostgreSQL 19.0, Python 3.14.4, штатный CI 234 теста / 38,646 с,
+  физические гарантии и restore PASS.
+- `tests/perf_ci.py` запускается только из `tests/postgresql_release.sh`
+  после штатного restore, в одноразовом кластере. Проверяются identity
+  migrator, имя БД, порт, окружение DEV, путь лаборатории. Синтетические
+  записи коммитятся для фактических транзакций; кластер уничтожается
+  штатным trap. Не запускать на сервере.
+- Воспроизведение: workflow Verify VEQTA Foundation, ручной запуск
+  с perf_ci=true; штатный push без диагностики. Профили накапливаются
+  по 1 тыс., 30 тыс., 100 тыс. задач и метаданных, 12 сотрудников,
+  растущее число руководителей, смешанные направления, удалённые и
+  закрытые задачи, 1/3 непрочитанных уведомлений у одного получателя.
+  Профили намеренно сильно перекошены по получателю; не прогноз
+  департаментской нагрузки. Синтетические записи создаются bulk_create,
+  не изображают реальную цепочку рабочих команд; события сроков
+  согласованы с текущими реквизитами. Метаданные не имеют оригиналов SMB.
+- HTTP — Django Client с действующими разрешениями, шаблонами, контекстом
+  и пагинатором. Время first после seed/ANALYZE, warm — медиана 3 повторов.
+  SQL — execute_wrapper (включая явно исполняемые savepoints; не
+  неявные BEGIN/COMMIT протокола). SQL time — сумма execute wall time,
+  не только время сервера. EXPLAIN ANALYZE BUFFERS FORMAT JSON на точных
+  SQL/параметрах ORM после HTTP, включая COUNT. 251 полный план в журнале
+  №608, строки PERF PLAN. Все Shared Read Blocks=0: строго холодный
+  кэш не моделировался; не делать выводов об I/O диска из hit blocks.
+- tracemalloc — отдельный вызов HTTP, пик Python allocations, включая
+  тестовый клиент и инструментацию; RSS — накопленный максимум процесса,
+  не приращение одной операции. Память PostgreSQL — наблюдаемые Sort Space
+  Used и temp blocks, не общий RSS сервера.
+- Файлы: локальная временная ФС, 3 МиБ на оригинал, настоящий HTTP для
+  регистрации/замены/группы/скачивания; сервисы для перемещений,
+  штатная команда восстановления. Подменён только storage_roots
+  (проверки реального CIFS нельзя воспроизвести), подсчитаны его вызовы,
+  фактические hash reads, staging writes, fsync, link, path primitives.
+  Ожидаемые findmnt = 4 на каждый storage_roots, а не измеренные
+  сетевые запросы. Дополнительный локальный findmnt benchmark
+  (20 повторов) измеряет накладные расходы процесса, не SMB.
+- Метрики не являются SLA и не вводят временных порогов в CI.
+
+## 2. Преемственность S5 и G05
+
+S5a: 64 МиБ полный read 67 109 034 B tracemalloc против 131 510 B
+при блоках 64 КиБ, одинаковый SHA. S5b: 4 findmnt на storage_roots.
+S5c: 4 count → 1 условная агрегация. S5d/e: пагинация истории и связей.
+[S5f](https://github.com/lazuale/veqta-platform/actions/runs/49468771860):
+30 тыс. задач/документов без полноценной истории, агрегация 1,404 мс,
+персональный поток 1,381 мс, общий поток 14,036 мс, Tasks 32,067 мс,
+поиск Tasks 11,267 мс, Documents 23,058 мс, поиск Documents 17,206 мс.
+Текущий medium: main select Tasks 26,908 мс, поиск 28,073 мс,
+Documents 13,910 мс, поиск 27,038 мс; агрегация рабочего центра
+1,661 мс. Сравнение ориентировочное: выборки, распределения и объём
+истории отличаются, причинную регрессию из этих цифр не выводить.
+
+G05-M: 5 предметных SQL; HTTP 9 на №596, 11 на №606 после счётчика.
+G05-N №606: 51 задача, 21 кандидат, 41 anchor SQL, первый 249 SQL/0,178 с,
+повтор 189 SQL/0,163 с, список 9 SQL. Новый профиль измеряет масштаб.
+CI №606 upload profile (локальный WSGI multipart): 100 МиБ
+parse+fixture 0,298 с / регистрация 1,117 с; 250 МиБ 0,388 / 2,765 с.
+Лимит+1 отвергнут без регистрации, процесс peak RSS 136040 КиБ.
+S5a/G04-D.4 не повторять ради повторения; реальный SMB/HTTP proxy — DEV.
+
+## 3. Состав данных
+
+| Профиль | Tasks | Documents | TaskEvent | DocumentEvent | Связи | Notices до проверки | Registrations | События/связи hot Task |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| small | 1005 | 1007 | 2520 | 1311 | 1603 | 1005 | 1027 | 302/301 |
+| medium | 30005 | 30007 | 69300 | 33311 | 33603 | 30074 | 30607 | 3002/1501 |
+| stress | 100005 | 100007 | 233220 | 113311 | 106603 | 101168 | 102007 | 10002/1501 |
+
+Статусы stress: cancelled=19898, completed=19900, in_progress=20155, new=19898, waiting=20154.
+У каждой длинной задачи свой длинный журнал; у stress 10002 событий,
+у длинного документа 10001. Глубокая страница stress — 2000-я (OFFSET 49975
+для Tasks/Documents, аналогичная для уведомлений, если доступна).
+
+## 4. HTTP
+
+В каждой ячейке: first/warm мс; SQL; HTML bytes. Фактические значения №608.
+
+| Маршрут | small | medium | stress |
+|---|---|---|---|
+| tasks | 26.245/22.957; 11; 53508 | 73.206/73.848; 11; 62027 | 138.818/135.254; 11; 62125 |
+| tasks_search | 23.899/20.716; 11; 29225 | 97.584/99.355; 11; 52755 | 179.798/181.668; 11; 52137 |
+| tasks_direction | 23.903/23.601; 12; 53854 | 48.66/47.523; 12; 55677 | 117.997/91.823; 12; 60886 |
+| task_deep | 27.207/27.361; 11; 52395 | 135.839/138.265; 11; 55194 | 349.386/345.817; 11; 55251 |
+| home | 17.836/15.511; 10; 12937 | 52.746/42.02; 10; 14549 | 89.157/84.956; 10; 16179 |
+| flow | 18.518/16.249; 10; 24200 | 66.051/61.257; 10; 24751 | 132.27/137.359; 10; 24804 |
+| documents | 17.664/15.036; 12; 37177 | 51.274/48.626; 12; 37265 | 104.342/104.51; 12; 37262 |
+| documents_search | 16.45/16.075; 12; 20666 | 87.956/87.24; 12; 37361 | 179.528/184.711; 12; 37378 |
+| doc_deep | 15.368/15.48; 12; 37440 | 60.711/63.691; 12; 37611 | 129.85/127.259; 12; 37615 |
+| archive_root | 13.41/10.997; 9; 7502 | 90.196/87.391; 9; 7504 | 201.024/200.266; 9; 7506 |
+| archive_leaf | 10.55/9.041; 9; 13977 | 55.823/42.04; 9; 18150 | 91.519/88.541; 9; 18153 |
+| picker | 19.859/19.05; 13; 17413 | 91.13/90.749; 13; 31016 | 183.657/180.667; 13; 31041 |
+| task_card | 57.797/53.399; 17; 160323 | 204.363/177.633; 15; 581649 | 263.259/269.087; 17; 583929 |
+| doc_card | 18.896/15.437; 13; 28423 | 32.699/31.8; 13; 28451 | 61.713/61.321; 13; 28463 |
+| summary | 15.993/14.379; 11; 20130 | 87.745/87.01; 11; 20176 | 227.981/231.119; 11; 20197 |
+| notifications | 16.419/14.369; 9; 26899 | 65.133/68.343; 9; 27051 | 162.064/158.363; 9; 27074 |
+| notification_deep | 14.256/14.433; 9; 26967 | 102.988/97.747; 9; 26778 | 233.665/240.868; 9; 26782 |
+
+### Пик выделений Python, байт
+
+| Маршрут | small | medium | stress |
+|---|---:|---:|---:|
+| tasks | 871150 | 908114 | 907144 |
+| task_deep | 876251 | 878014 | 891936 |
+| documents | 452581 | 451915 | 451397 |
+| doc_deep | 453147 | 455960 | 455225 |
+| archive_leaf | 161916 | 197372 | 193715 |
+| task_card | 3051815 | 12708216 | 12741913 |
+| doc_card | 261746 | 261992 | 261347 |
+| summary | 164310 | 165114 | 165148 |
+| notifications | 239339 | 239702 | 239182 |
+
+RSS диагностического процесса: 69880 → 142764 КиБ,
+накопленный максимум (включает seed/планы/HTTP). Реестры/история/уведомления
+не показывают роста SQL на строку; карточка Task показывает рост HTML
+160323 → 583929 B, Python peak 3051815 → 12741913 B из-за полной формы
+выбора 1501 оригинала результата. Пагинация связей сама по себе не
+ограничивает эту форму. Карточка Documents: около 28 КБ HTML и 0,26 МБ
+Python peak при 10001 событии; пагинация работает.
+
+## 5. PostgreSQL
+
+Все полные планы и параметры — PERF PLAN в журнале №608.
+Выдержки stress: Execution Time, логические hit blocks, temp blocks.
+Actual rows у параллельных узлов — среднее на loop, не суммарное.
+
+| Операция | мс | hit | temp read/write | План (значимый узел) |
+|---|---:|---:|---|---|
+| Tasks count | 18.044 | 4546 | 0/0 | Seq Scan tasks_task 96573/96475×1 |
+| Tasks 25 | 54.685 | 4617 | 0/0 | Sort top-N heapsort 22.33/40198×3; Seq Scan tasks_task 32191/40198×3; Seq Scan directories_direction 12/12×3; Seq Scan directories_direction 12/12×3; Seq Scan accounts_user 30/30×3 |
+| Tasks deep | 239.083 | 4629 | 3245/4560 | Sort external merge 16754.33/40198×3; Seq Scan tasks_task 32191/40198×3; Seq Scan directories_direction 12/12×3; Seq Scan directories_direction 12/12×3; Index Scan accounts_user 0.93/1×15 |
+| Documents count | 12.032 | 3217 | 0/0 | Seq Scan documents_document 97304/97520×1 |
+| Documents 25 | 28.889 | 3253 | 0/0 | Sort top-N heapsort 20.33/40633×3; Seq Scan documents_document 32434.67/40633×3; Seq Scan documents_documenttype 3/3×3; Seq Scan directories_direction 12/12×3 |
+| Search count | 82.984 | 3220 | 0/0 | Seq Scan documents_document 97304/97520×1; Seq Scan documents_documenttype 3/3×1; Seq Scan directories_direction 12/12×1; Seq Scan directories_organization 0/1×1; Index Scan documents_documentorganization 0/50000×0 |
+| Search page | 39.322 | 5729 | 1356/2804 | Sort external merge 971.67/40633×3; Seq Scan documents_document 32434.67/40633×3; Index Scan directories_direction 1/1×5; Index Scan documents_documenttype 1/1×2474; Seq Scan directories_organization 0/1×1 |
+| Picker count | 86.476 | 3221 | 0/0 | Seq Scan documents_document 97304/95095×1; Seq Scan documents_documenttype 3/3×1; Seq Scan directories_direction 12/12×1; Seq Scan directories_organization 0/1×1; Index Scan documents_documentorganization 0/50000×0 |
+| Root folder count | 74.315 | 3217 | 0/0 | Seq Scan documents_document 97304/96538×1 |
+| Root originals count | 33.218 | 3217 | 0/0 | Seq Scan documents_document 0/4×3 |
+| Root folders | 48.574 | 3293 | 0/0 | Sort quicksort 32434.67/40224×3; Seq Scan documents_document 32434.67/40224×3 |
+| Leaf originals | 13.783 | 3242 | 0/0 | Sort top-N heapsort 25/1×1; Seq Scan documents_document 540.67/1×3; Seq Scan documents_documentmovement 0/1×25; Index Scan documents_documentregistration 0/1×0 |
+| Historical movement | 105.961 | 486830 | 0/0 | Seq Scan tasks_task 96573/96475×1; Index Scan tasks_taskevent 0.2/1×96573 |
+| Unread count | 44.632 | 79321 | 0/0 | Seq Scan tasks_taskevent 77740/97175×3; Seq Scan tasks_notification 33513/33937×3; Index Scan tasks_task 0.97/1×33513 |
+| Inbox count | 62.1 | 9394 | 0/0 | Index Only Scan tasks_notification 33371/41712×3; Seq Scan tasks_taskevent 77740/97175×3; Seq Scan tasks_task 32191/40198×3 |
+| Inbox page | 51.084 | 10749 | 990/1565 | Sort external merge 318/41712×3; Index Scan tasks_taskevent 74407.67/97175×3; Index Scan tasks_notification 100113/100109×3; Index Scan tasks_task 0.96/1×26 |
+| Inbox deep | 136.518 | 15305 | 8452/10504 | Sort external merge 16743.33/40240×3; Index Scan tasks_taskevent 74407.67/97175×3; Index Scan tasks_notification 100113/100109×3; Seq Scan tasks_task 32191/40198×3 |
+| All result choices | 12.816 | 3234 | 0/0 | Sort quicksort 1501/1467×1; Seq Scan documents_document 97304/97520×1; Index Scan tasks_taskdocument 1501/1504×1; Seq Scan documents_documentmovement 0/1×1; Index Scan documents_documentregistration 0/1×0 |
+| Task history page | 0.184 | 8 | 0/0 | Index Scan tasks_taskevent 125/9655×1; Index Scan accounts_user 1/1×1; Index Scan accounts_user 0/1×1; Index Scan accounts_user 0/1×1 |
+| Document history page | 0.076 | 6 | 0/0 | Index Scan documents_documentevent 125/10319×1; Index Scan accounts_user 1/1×1 |
+| Pending SHA | 0.451 | 140 | 0/0 | Index Scan documents_documentregistration 0/10×1 |
+| Registered SHA | 0.011 | 3 | 0/0 | Sort quicksort 0/1×1; Index Scan documents_document 0/1×1 |
+| Candidate page | 30.547 | 4890 | 0/0 | Index Scan tasks_task 84/123×3 |
+| Anchor source | 0.024 | 4 | 0/0 | Sort quicksort 1/1×1; Index Scan tasks_taskevent 1/1×1 |
+
+Выводы:
+- Tasks dynamic order (Case/Least/now) не поддерживается простым статическим
+  индексом. Top-N ограничивает первую страницу; OFFSET 49975 обрабатывает
+  50000 строк, external merge, 3245/4560 temp blocks. Не менять порядок,
+  не повышать work_mem глобально. Keyset требует отдельного согласования
+  навигации и проверки стабильного порядка при конкурентных изменениях.
+- Поиск Documents: count 964 actual против 48784 estimated (hash join),
+  низкая селективность оценок OR/contains, не доказательство FTS/trigram.
+  Контекстный picker использует тот же реестр и Exists для pending.
+- Историческое движение G05-M: 96573 обращений к индексу TaskEvent,
+  105,961 мс и 486830 hit blocks. Пять SQL — не самостоятельный KPI:
+  проверяется вариант того же Exists в WHERE отдельно.
+- Корень архива: DISTINCT вычисляемого SPLIT_PART, COUNT и список
+  повторяют группировку; отдельный COUNT пустого списка оригиналов
+  сканирует все документы. Префикс листа raw startswith не покрыт
+  lower(path) unique. Не создавать таблицу папок.
+- Счётчик непрочитанных: 44,632 мс, 79321 hits на одном получателе с
+  100 тыс. исторических уведомлений; 2 SQL контекстного процессора после
+  проверки Django auth. Список 9 SQL, но COUNT всех и непрочитанных и
+  sort страницы отдельно; объём данных влияет при постоянном SQL.
+- SHA: pending 2000 кандидатов через индекс document_id NULL, 0,451 мс;
+  registered SHA 0,011 мс через существующий varchar_pattern_ops.
+  Текущий поиск не требует дополнительного JSON-индекса.
+- Планы history page 25/125 и точечные карточки эффективны, не менять
+  пагинацию S5d/e. План первичного этапа на длинной смешанной Task
+  просматривает 10002 строки по task_id за 0,629 мс, оценка anchor отдельно.
+
+### Инвентаризация индексов
+
+58 индексов, 127336448 B в stress. Уникальные/частичные индексы предметных
+гарантий не трогать. Перекрытие префиксов не является доказательством
+избыточности: FK индекс может быть уже составного и иметь отдельный план.
+sha256 обычный и varchar_pattern_ops по 9456 КиБ; равенство использовало
+второй. Нужна проверка долговременного использования и стоимости записи,
+не удалять на основании одного плана. Полный инвентарь:
+
+| Таблица | Индекс | КиБ | Определение |
+|---|---|---:|---|
+| documents_archivepolicy | documents_archive_folder_ci_uq | 16 | `btree (lower((folder)::text))` |
+| documents_archivepolicy | documents_archivepolicy_direction_id_key | 16 | `btree (direction_id)` |
+| documents_archivepolicy | documents_archivepolicy_pkey | 16 | `btree (id)` |
+| documents_document | documents_doc_path_ci_uq | 8160 | `btree (lower((relative_path)::text))` |
+| documents_document | documents_document_direction_id_24ed691f | 664 | `btree (direction_id)` |
+| documents_document | documents_document_document_type_id_1f88b50c | 656 | `btree (document_type_id)` |
+| documents_document | documents_document_pkey | 2208 | `btree (id)` |
+| documents_document | documents_document_registered_by_id_a8756499 | 656 | `btree (registered_by_id)` |
+| documents_document | documents_document_replaced_by_id_key | 656 | `btree (replaced_by_id)` |
+| documents_document | documents_document_sha256_9c516612 | 9456 | `btree (sha256)` |
+| documents_document | documents_document_sha256_9c516612_like | 9456 | `btree (sha256 varchar_pattern_ops)` |
+| documents_documentevent | documents_documentevent_actor_id_fe00510a | 736 | `btree (actor_id)` |
+| documents_documentevent | documents_documentevent_document_id_10c55d86 | 2336 | `btree (document_id)` |
+| documents_documentevent | documents_documentevent_pkey | 2496 | `btree (id)` |
+| documents_documentevent | documents_event_registration_uq | 2208 | `btree (document_id) WHERE ((kind)::text = 'registered'::text)` |
+| documents_documentmovement | documents_documentmovement_replacement_registration_id_key | 16 | `btree (replacement_registration_id)` |
+| documents_documentmovement | documents_documentreclassification_actor_id_b257e28d | 16 | `btree (actor_id)` |
+| documents_documentmovement | documents_documentreclassification_document_id_223ca9c6 | 16 | `btree (document_id)` |
+| documents_documentmovement | documents_documentreclassification_pkey | 16 | `btree (id)` |
+| documents_documentmovement | documents_reclass_document_uq | 16 | `btree (document_id) WHERE (NOT completed)` |
+| documents_documentmovement | documents_reclass_target_uq | 16 | `btree (lower((target_path)::text)) WHERE (NOT completed)` |
+| documents_documentorganization | documents_doc_org_uq | 3088 | `btree (document_id, organization_id)` |
+| documents_documentorganization | documents_documentorganization_document_id_f33af7e3 | 2208 | `btree (document_id)` |
+| documents_documentorganization | documents_documentorganization_organization_id_55ac0f8c | 656 | `btree (organization_id)` |
+| documents_documentorganization | documents_documentorganization_pkey | 2208 | `btree (id)` |
+| documents_documentregistration | documents_documentregistration_document_id_key | 3936 | `btree (document_id)` |
+| documents_documentregistration | documents_documentregistration_pkey | 4224 | `btree (id)` |
+| documents_documentregistration | documents_pending_path_ci_uq | 152 | `btree (lower((relative_path)::text)) WHERE ((abandoned_at IS NULL) AND (document_id IS NULL))` |
+| documents_documenttype | documents_documenttype_code_5a642277_like | 16 | `btree (code varchar_pattern_ops)` |
+| documents_documenttype | documents_documenttype_code_key | 16 | `btree (code)` |
+| documents_documenttype | documents_documenttype_pkey | 16 | `btree (id)` |
+| tasks_notification | tasks_notification_event_id_7b04b8ae | 2336 | `btree (event_id)` |
+| tasks_notification | tasks_notification_pkey | 2392 | `btree (id)` |
+| tasks_notification | tasks_notification_recipient_id_63654a4a | 728 | `btree (recipient_id)` |
+| tasks_notification | tasks_notification_semantic_uq | 7680 | `btree (recipient_id, event_id, kind)` |
+| tasks_task | tasks_task_additional_direction_id_c9cb26f6 | 680 | `btree (additional_direction_id)` |
+| tasks_task | tasks_task_assignee_id_2c3ca866 | 712 | `btree (assignee_id)` |
+| tasks_task | tasks_task_created_by_id_1345568a | 656 | `btree (created_by_id)` |
+| tasks_task | tasks_task_direction_id_24bcb9bb | 664 | `btree (direction_id)` |
+| tasks_task | tasks_task_pkey | 2208 | `btree (id)` |
+| tasks_task | tasks_task_registration_unique | 5008 | `btree (created_by_id, registration_key)` |
+| tasks_taskdocument | tasks_document_role_uq | 4432 | `btree (task_id, document_id, role)` |
+| tasks_taskdocument | tasks_taskdocument_document_id_7e296197 | 2336 | `btree (document_id)` |
+| tasks_taskdocument | tasks_taskdocument_pkey | 2352 | `btree (id)` |
+| tasks_taskdocument | tasks_taskdocument_task_id_4025a66d | 2344 | `btree (task_id)` |
+| tasks_taskdocumentregistration | tasks_taskdocumentregistration_pkey | 16 | `btree (registration_id)` |
+| tasks_taskdocumentregistration | tasks_taskdocumentregistration_task_id_be168d2e | 16 | `btree (task_id)` |
+| tasks_taskevent | tasks_event_command_unique | 8384 | `btree (task_id, actor_id, command_key)` |
+| tasks_taskevent | tasks_event_registration_unique | 2208 | `btree (task_id) WHERE ((kind)::text = 'registered'::text)` |
+| tasks_taskevent | tasks_taskevent_actor_id_20d7cf66 | 1480 | `btree (actor_id)` |
+| tasks_taskevent | tasks_taskevent_next_assignee_id_740d6265 | 1632 | `btree (next_assignee_id)` |
+| tasks_taskevent | tasks_taskevent_pkey | 5136 | `btree (id)` |
+| tasks_taskevent | tasks_taskevent_previous_assignee_id_19317587 | 1480 | `btree (previous_assignee_id)` |
+| tasks_taskevent | tasks_taskevent_task_id_bfe419b4 | 4960 | `btree (task_id)` |
+| tasks_taskorganization | tasks_task_organization_unique | 3088 | `btree (task_id, organization_id)` |
+| tasks_taskorganization | tasks_taskorganization_organization_id_6819487c | 656 | `btree (organization_id)` |
+| tasks_taskorganization | tasks_taskorganization_pkey | 2208 | `btree (id)` |
+| tasks_taskorganization | tasks_taskorganization_task_id_64daaf72 | 2208 | `btree (task_id)` |
+
+## 6. Временная команда и оболочка
+
+| Профиль/проход | Кандидаты | Created | Existing | SQL | ms | Task/identity/event/notification/savepoint SQL |
+|---|---:|---:|---:|---:|---:|---|
+| small/first | 11 | 58 | 1 | 322 | 138.49 | 13/39/37/117/116 |
+| small/repeat | 11 | 0 | 59 | 148 | 89.115 | 13/39/37/59/0 |
+| small/extra_manager | 11 | 11 | 59 | 192 | 124.094 | 13/39/37/81/22 |
+| small/repeat_extra_manager | 11 | 0 | 70 | 159 | 100.54 | 13/39/37/70/0 |
+| medium/first | 111 | 1094 | 70 | 5335 | 1678.33 | 113/389/387/2258/2188 |
+| medium/repeat | 111 | 0 | 1164 | 2053 | 1410.803 | 113/389/387/1164/0 |
+| stress/first | 511 | 7266 | 1164 | 34319 | 9554.815 | 515/1789/1787/15696/14532 |
+| stress/repeat | 511 | 0 | 8430 | 12521 | 6564.479 | 515/1789/1787/8430/0 |
+
+Повтор stress: 8430 SELECT существующих Notification из 12521 SQL
+(67,3%); 1789 identity/permission, 1787 event, 515 task.
+Добавление одного руководителя в small при 11 кандидатах: 59 → 70
+existing, 148 → 159 SQL на повторе. Это контролируемое изменение
+аудитории; остальные профили меняют несколько факторов одновременно.
+Короткая блокировка Task и повторное чтение anchor/permissions сохраняются.
+Не исключать уже доставленные задачи из списка кандидатов по одному
+признаку версии или времени: смена ответственного, эскалация и promotion
+требуют актуального факта. Групповое чтение ключей одного обязательства —
+кандидат без изменения модели; отсутствующие факты всё равно UNIQUE и
+get_or_create под lock, не bulk_create с потерей ошибок.
+
+| Профиль | SQL context | ms | Unread | Duplicate check SQL/ms |
+|---|---:|---:|---:|---|
+| small | 2 | 3.217 | 323 | 3/1.19 |
+| medium | 2 | 18.163 | 9688 | 3/2.082 |
+| stress | 2 | 45.016 | 32368 | 3/3.043 |
+
+## 7. Локальный файловый контур
+
+3 МиБ на оригинал (замена: старый и новый по 3 МиБ, batch: 2 оригинала).
+Upload passes — полные проходы по уже разобранному UploadedFile,
+каждый хешируется (предварительный digest и staging digest).
+Full hash reads — фактические чтения файла с hashlib.file_digest.
+Staging writes — записи полного нового оригинала; link — метаданные,
+не вторая копия байтов. Сумма SHA = upload passes + full hash reads
+(кроме неподписанных GET; иных хешей не измеряли). fsync — фактические
+вызовы, включая file fsync и синхронизацию каталогов.
+
+| Сценарий | ms | SQL | Upload passes | Full hash reads | Staging writes | fsync | link | Path checks* | Roots | Expected findmnt |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| register | 58.679 | 83 | 2 | 3 | 1 | 7 | 1 | 11/2 | 3 | 12 |
+| register_retry | 17.125 | 16 | 1 | 0 | 0 | 0 | 0 | 1/1 | 2 | 8 |
+| linked_register | 57.518 | 99 | 2 | 3 | 1 | 7 | 1 | 11/2 | 3 | 12 |
+| batch_two | 122.658 | 183 | 4 | 6 | 2 | 18 | 2 | 27/4 | 6 | 24 |
+| replace | 77.415 | 133 | 2 | 7 | 1 | 9 | 2 | 15/6 | 3 | 12 |
+| reclassify | 26.768 | 77 | 0 | 3 | 0 | 6 | 1 | 9/4 | 2 | 8 |
+| deleted | 23.893 | 73 | 0 | 3 | 0 | 2 | 1 | 7/4 | 2 | 8 |
+| restored | 25.722 | 76 | 0 | 3 | 0 | 6 | 1 | 12/4 | 2 | 8 |
+| download | 3.885 | 5 | 0 | 0 | 0 | 0 | 0 | 1/1 | 1 | 4 |
+| interrupted_registration | 56.571 | 86 | 2 | 3 | 1 | 7 | 1 | 9/0 | 3 | 12 |
+| operator_resume | 12.427 | 32 | 0 | 2 | 0 | 1 | 1 | 5/2 | 1 | 4 |
+| operator_repeat | 4.471 | 5 | 0 | 1 | 0 | 0 | 0 | 2/2 | 1 | 4 |
+
+* Path checks — только вызовы _directory/archive_path_if_parent_exists;
+не все syscalls и не включая внутренние проверки подменённого storage_roots.
+Локальный findmnt: медиана 1.239 мс (20 вызовов).
+Скачивание 3 МиБ: открытие 3,885 мс / поток 0,494 мс; нет полного
+SHA-прохода при штатном download, есть проверка пути, regular file,
+fstat size и открытый дескриптор до снятия lock. Не менять принятый
+контракт; preview проверяет формат ограниченным чтением.
+
+### F-09 и необходимые гарантии
+
+Новая самостоятельная/связанная регистрация: 2 локальных чтения входа,
+1 staging write, 3 полных чтения для SHA (_staged_key, staging перед
+link, архив после link). Они проверяют разные границы (подтверждение
+намерения, публикация, доступность по конечному пути). Не удалять.
+Замена: 7 чтений SHA для старого/нового оригинала, проверка после
+COMMIT и перед очисткой; это отдельные факты, а не семь одинаковых
+копирований. Переклассификация/удаление/восстановление: 3 SHA —
+источник, опубликованный путь, подтверждение целевого пути перед
+очисткой. Повтор оператора обязан проверить существующий оригинал.
+Hardlink/unlink и fsync защищают физическую публикацию/устойчивость;
+ошибка после COMMIT не должна терять последний экземпляр.
+
+F-09: 3 storage_roots → 12 ожидаемых findmnt на успешный HTTP оригинал;
+группа из 2 → 24, для 20 аналогичных позиций 240 (экстраполяция по
+коду, не замер 20). Около 0,30 с только локальной процессной стоимости
+по медиане findmnt, не CIFS. Каждый storage_roots проверяет mount/root/
+archive/staging, тип FS, device, доступность. Повторные проверки
+пересекают разные транзакционные фазы; кэш между запросами и слепое
+удаление проверок недопустимы. Сначала реальный DEV/F-09:
+измерить вызовы процесса и метаданные, доказать эквивалентность
+потенциального объединения mount-table проверки внутри одной фазы.
+Сетевые SMB операции не измерялись: hardlink/unlink/stat/fsync,
+чтение/запись могут вызвать запросы к серверу или быть обслужены
+кэшем CIFS. findmnt сам читает mount table, не является SMB RPC.
+
+## 8. Адресные A/B-пробы
+
+[CI №609](https://github.com/lazuale/veqta-platform/actions/runs/49591267321/job/152709011376),
+ревизия `a11633283dd2b631f330d13ba5e18a2b4c2d5158`, SUCCESS,
+234 теста / 49,697 с, 290 полных планов. Все альтернативы только в
+диагностике; DDL в откатываемой транзакции, после каждого опыта
+проверено отсутствие perf_probe_* индексов.
+
+### Notifications, повтор без новых уведомлений
+
+Один и тот же stress, 511 кандидатов, 8430 существующих фактов, 766
+обязательств. Под блокировкой Task сохраняются актуальные получатели,
+anchor, дедупликация. Проба заменяет только индивидуальные чтения
+уже существующих Notification одним SELECT на обязательство.
+Она read-only: проверяет полный набор адресатов и отсутствие promotion,
+не реализует вставку/обновление и не является готовым production-кодом.
+
+| Вариант | SQL | Notification SQL | Wall ms | SQL execute ms |
+|---|---:|---:|---:|---:|
+| Штатный | 12521 | 8430 | 10539,246 | 3330,787 |
+| Batch-read probe | 4857 | 766 | 6060,340 | 1891,991 |
+
+- SQL −61,2%, время −42,5%; counts совпали, новых записей 0.
+- Два одновременных повтора small, 11 кандидатов, 70 existing каждый:
+  160 SQL на worker, 283,322/264,947 мс, общее 285,750 мс, создано 0.
+  Это реальная конкуренция двух соединений, не нагрузочный SLA.
+- №608 и №609: stress repeat 6564/10589 мс при одинаковых 12521 SQL;
+  wall time зависит от runner, не сравнивать разные CI как A/B.
+
+### Anchor — подтверждённая проблема плана
+
+Под lock на конкретной Task два SQL, медиана пяти повторов:
+
+| Профиль | Long events / ms | Сравнительная ранняя задача events / ms |
+|---|---|---|
+| small | 302 / 1,940 | 2 / 1,567 |
+| medium | 3002 / 9,304 | 302 / 9,192 |
+| stress | 10002 / 20,080 | 302 / 25,845 |
+
+На stress source query ORDER BY id DESC LIMIT 1 использует обратный
+скан глобального PK, фильтрует 163919/233197 чужих/неподходящих событий
+(17,225/23,694 мс, 4811/6855 hits). Причина не только длина истории
+задачи: ранняя регистрация и рост глобального журнала делают план
+дорогим. Второй запрос REOPENED использует task_id, 0,899/0,051 мс.
+Нужна отдельная адресная A/B-проба ограниченного индекса (task_id,id DESC)
+или более селективного частичного индекса на события-основания;
+не добавлять его на основании одного плана. Тестировать WAITING/REOPENED
+и старые события, не вводить дубли реквизитов.
+
+### Исторический агрегат
+
+Тот же утверждённый предикат completed_filter (Exists), вынесенный
+в WHERE отдельного count, и отдельный registered_filter count.
+Данные одинаковы: поступило 16108, завершалось 19214.
+
+| Состав | Execution Time (EXPLAIN), ms | hits |
+|---|---:|---:|
+| Старый movement, 1 SQL | 155,778 | 486833 |
+| Раздельный registered, 1 SQL | 11,560 | 4546 |
+| Раздельный completed, 1 SQL | 30,567 | 8500 |
+| Раздельный movement, сумма | 42,127 | 13046 |
+
+Сокращение server time 73,0%, hit blocks 97,3%; 96573 loops исчезают,
+план использует скан Task/Event и join. Полный исходный summary 5 SQL
+231,462 мс; альтернативные только два count 43,677 мс. Это разные
+объёмы работы, не сравнивать эти wall time напрямую. Полная сводка
+станет 6 SQL вместо 5; критерий — одинаковые значения/фильтры и
+измеренный выигрыш полного HTTP. Два запроса движения не гарантируют
+единый statement snapshot в условиях конкурентных изменений,
+это необходимо явно согласовать; не вводить длинную транзакцию без
+необходимости.
+
+### Пробные индексы (без миграций)
+
+| Проба | Warm ms до → после | SQL | Значимый план до → после |
+|---|---|---:|---|
+| unread (recipient_id,event_id) WHERE read_at IS NULL, heavy | 59,603 → 68,990 | 2 | count 58,912 → 71,813 ms; ухудшение |
+| тот же unread, light | 4,525 → 4,083 | 2 | 0,179 → 0,145 ms; новый индекс не выбран |
+| Notification(recipient_id,created_at DESC,id DESC), выборка 25 | 77,052 → 5,441 | 2 | 76,242 → 0,103 ms; 11297 → 137 hits |
+| Document(registered_at DESC,id DESC) WHERE NOT is_deleted, полный HTTP | 122,770 → 83,665 | 12 | select 43,306 → 0,144 ms; 3253 → 29 hits |
+| Document(relative_path varchar_pattern_ops) WHERE NOT is_deleted, leaf HTTP | 106,794 → 78,491 | 9 | leaf select 13,454 → 4,574 ms; folder count 12,329 → 1,549 |
+
+Пробные значения/доступные результаты совпали. Unread partial index
+отклонить (нет доказанного выигрыша). Индекс порядка Notification —
+сильный кандидат, устраняет сортировку и позволяет ранний LIMIT;
+не ускоряет COUNT автоматически. Индекс порядка Document — кандидат
+после проверки эффекта на типичных фильтрах и стоимости записи.
+Префиксный индекс помогает листу, не корню: не заменяет уникальность
+lower(path). Для каждого положительного кандидата отдельно измерить
+write overhead/размер и убедиться в отсутствии ACL/restore drift.
+Ни один индекс не остался в прикладной схеме.
+
+## 9. Классификация и приоритеты
+
+| Приоритет / класс | Источник и воспроизведение | Минимальное решение, риск и критерий |
+|---|---|---|
+| P1 — доказанная неэффективность | notification_times.deliver_time: stress repeat 8430 point reads, 12521 SQL | Один SELECT существующих ключей на обязательство под Task lock; сохранить get_or_create для отсутствующих, promotion/read_at, explicit permissions и UNIQUE. Цель близка к доказанным 4857 SQL без новых записей; полные тесты первого запуска, конкуренции, восстановления. Риск средний. |
+| P2 — дефект масштабирования плана | notification_times.due_anchor: PK reverse scan до 233197 отфильтрованных событий | Измерить candidate index task_id/id или частичный событийный индекс, реальные планы для WAITING и REOPENED; принять только при устранении глобального прохода и снижении buffers/time с неизменным anchor. Риск низкий/средний, DDL и стоимость записи проверять. |
+| P3 — доказанная неэффективность | queries.management_summary: коррелированный Exists 96573 loops | Раздельные count с теми же предикатами; 6 SQL вместо 5, согласовать statement snapshot; доказать равенство исторического движения/дриллдаунов и полный HTTP до/после. Риск средний. |
+| P4 — дефект ресурсной ограниченности | tasks/views.result_choices: 1501 option, 584 KB HTML, 12,74 MB Python peak | Ограничить материализацию выбора оригиналов нативным поиском/пагинацией, не теряя выбор с других страниц и существующие проверки точных ID. Цель размер HTML и память не растут линейно с числом связей. Требует согласования UX/предметного сценария, без G06 редизайна. |
+| P5 — доказанная возможность | Notification order, проба 77,052 → 5,441 мс | Проверить составной индекс recipient/created_at/id, миграция/ACL/restore и запись, первая и глубокая страница. Не обещать ускорение счётчика. |
+| P6 — доказанная возможность | Documents order 122,770 → 83,665; archive leaf 106,794 → 78,491 мс | Отдельно проверить два независимых индекса на представительных фильтрах, прирост размера и write cost; не принимать автоматически пакетом. |
+| DEV — общая оболочка | notification_context: heavy 45–60 мс, light 4,5 мс, 2 SQL на страницу | Измерить реальную кардинальность/прочтение; не добавлять unread index из неудачной пробы, не вводить кэш или отдельный счётчик; оптимизировать лишь при доказанной необходимости. |
+| DEV — F-09 | 12 ожидаемых findmnt на регистрацию, 24 на два файла | Измерить CIFS, разделить subprocess и metadata/network time, доказать эквивалентность локального объединения проверок; не кэшировать между операциями. |
+| Допустимые издержки / UX | OFFSET Tasks и inbox, external merge, exact count; поиск contains, archive root group | Не менять семантику реестра; keyset, FTS/trigram, иной порядок и отказ от точных страниц — только по реальной нагрузке и согласованию. |
+| Необоснованное предположение | Перекрывающиеся индексы, SHA проверки, fsync | Нет доказательства избыточности гарантий или индекса по одному plan. Оставить. |
+
+Функциональных нарушений целостности в проверенных сценариях не выявлено;
+два дефекта именно ресурсного масштабирования (anchor и форма результата).
+Порядок P1–P6 — предложение владельцу, не разрешение на реализацию.
+Сначала P1 и отдельная проба P2, затем измерения полного прохода.
+Не смешивать независимые изменения. Не менять предметные контракты,
+не вводить кеши, брокеры, фоновые подсистемы, FTS/trigram и глобальные
+настройки PG по результату искусственного stress.
+
+## 10. PERF-DEV (отдельное согласование)
+
+1. Сверить фактический SHA и изоляцию DEV, версии PG/Python, CPU/RAM,
+   параметры PostgreSQL (shared_buffers/work_mem), реальный объём и
+   распределения задач, событий, оригиналов, уведомлений и прав.
+   PROD не менять, исходные документы/личные сведения не выгружать.
+2. Согласованный малый синтетический профиль в DEV: реальные GET
+   через HTTPS/proxy/Gunicorn, обычные аналитик/ведущий/руководитель,
+   первая/глубокая страницы, 2–4 параллельных пользователя. Измерять
+   p50/p95 на повторениях, время SQL, RSS worker, размеры ответов,
+   pg_stat_activity и wait events без изменения глобальных настроек.
+3. Отдельно реальный SMB/CIFS: безопасные тестовые оригиналы 1/10/100 МиБ,
+   группа 250 МиБ и 20 позиций, скачивание параллельно с регистрацией,
+   SHA, fsync/link/stat/путь, число и длительность findmnt (F-09),
+   сопоставить с локальным CI. Фактические CIFS метрики — через IT при
+   разрешении, не считать системные вызовы сетевыми запросами.
+4. Повторы и конкурентность: временная команда с двумя процессами
+   без активации постоянного timer до допуска, изменения задачи в
+   пределах штатных команд, rollback/операторское восстановление,
+   целостность оригинала после сбоя. Отказ SMB только с согласованной
+   инфраструктурной процедурой; IT-SMB отдельно.
+5. Зафиксировать реальные профили до/после принятых оптимизаций,
+   проверить backup/restore БД отдельно от оригиналов. Не выставлять
+   SLA до данных, не выдавать DEV за промышленный PASS.
+6. Только затем BACKEND-GATE и G06. PDF D08, лимиты DEV и IT-SMB OPEN.
+
+## 11. Выход
+
+Foundation Freeze сохранён. Код приложения не изменён. Оптимизации,
+индексы и G06 не начинать до решения владельца. Полные планы остаются
+в журналах диагностических CI; этот документ сохраняет измеренные
+сводки, воспроизведение и границы интерпретации.
