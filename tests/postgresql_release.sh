@@ -214,3 +214,103 @@ test "$(psql -XAtw -d veqta_dev_restore -c "SELECT count(*) FROM documents_docum
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.documents_document','DELETE')")" = f
 test "$(psql -XAtw -d veqta_dev_restore -c "SELECT has_table_privilege('svc_platform_dev','public.documents_documentevent','UPDATE, DELETE, TRUNCATE')")" = f
 echo 'Восстановление фундамента и метаданных Documents: PASS'
+
+# S5f: одноразовая диагностика после всех обязательных проверок.
+# Не порог производительности, не дополнительный тестовый контур.
+python manage.py shell <<'PY'
+from datetime import timedelta
+from statistics import median
+from time import perf_counter
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.db import connection, transaction
+from django.utils import timezone
+from directories.models import Direction
+from documents.forms import DocumentFilterForm
+from documents.models import Document, DocumentType
+from documents.queries import registry_documents
+from tasks.models import Task, TaskStatus
+from tasks.queries import registry_tasks, work_order, workspace_counts
+
+with transaction.atomic():
+    now = timezone.now()
+    direction = Direction.objects.get(code="waybills")
+    kind = DocumentType.objects.get(code="report")
+    staff = get_user_model().objects.bulk_create([
+        get_user_model()(username=f"perf-{i}", password="!") for i in range(12)
+    ])
+    actor = staff[0]
+    statuses = [TaskStatus.NEW, TaskStatus.IN_PROGRESS, TaskStatus.WAITING,
+                TaskStatus.CANCELLED, *([TaskStatus.COMPLETED] * 6)]
+    for start in range(0, 30000, 1000):
+        tasks, documents = [], []
+        for i in range(start, start + 1000):
+            status = statuses[(i // 12) % 10]
+            tasks.append(Task(
+                title=f"{'Контроль' if i % 97 == 0 else 'Задача'} {i}", description="Синтетический замер",
+                direction=direction, created_by=actor, registration_key=uuid4(), status=status,
+                assignee=None if status == TaskStatus.NEW and i % 2 == 0 else staff[i % 12],
+                created_at=now - timedelta(minutes=i), priority=1 + (i // 120) % 3,
+                due_at=now + timedelta(days=(i % 31) - 15) if i % 3 else None,
+                wait_until=now + timedelta(days=(i % 7) - 3) if status == TaskStatus.WAITING else None,
+                wait_reason="Ожидание" if status == TaskStatus.WAITING else "",
+                deleted_at=now if i % 47 == 0 else None,
+            ))
+            documents.append(Document(
+                title=f"{'Контроль' if i % 97 == 0 else 'Отчёт'} {i}", document_type=kind,
+                direction=direction, organization_scope="common", registered_by=actor,
+                document_date=now.date() - timedelta(days=i % 365),
+                registered_at=now - timedelta(minutes=i), original_filename=f"perf-{i}.txt",
+                relative_path=f"perf/{i}.txt", sha256=f"{i:064x}", size_bytes=123,
+                is_deleted=i % 47 == 0,
+            ))
+        Task.objects.bulk_create(tasks)
+        Document.objects.bulk_create(documents)
+    with connection.cursor() as cursor:
+        cursor.execute("ANALYZE tasks_task")
+        cursor.execute("ANALYZE documents_document")
+        cursor.execute("SHOW server_version")
+        print("S5f PostgreSQL:", cursor.fetchone()[0])
+    print("S5f rows:", Task.objects.count(), Document.objects.count())
+    print("S5f open status distribution:", list(Task.objects.order_by().values_list("status").distinct()))
+    scopes = ("attention", "check", "overdue", "unassigned")
+
+    def separate():
+        return {scope: registry_tasks({"scope": scope}, actor, now=now).count() for scope in scopes}
+
+    captured = []
+    def capture(execute, sql, params, many, context):
+        captured.append((sql, params))
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(capture):
+        old = separate()
+        new = workspace_counts(actor, now)
+    assert old == new
+    print("S5f counts:", new)
+    for label, (sql, params) in zip((*scopes, "combined"), captured, strict=True):
+        print(f"S5f EXPLAIN {label}")
+        with connection.cursor() as cursor:
+            cursor.execute("EXPLAIN (ANALYZE, BUFFERS) " + sql, params)
+            print("\n".join(row[0] for row in cursor.fetchall()))
+    timings = {"separate": [], "combined": []}
+    for _ in range(5):
+        for label, operation in (("separate", separate), ("combined", lambda: workspace_counts(actor, now))):
+            start = perf_counter()
+            operation()
+            timings[label].append((perf_counter() - start) * 1000)
+    print("S5f warm ORM median ms:", {name: round(median(values), 3) for name, values in timings.items()})
+    for label, queryset in (
+        ("my workspace", work_order(registry_tasks({"scope": "mine_open"}, actor, now=now), now)[:7]),
+        ("flow workspace", work_order(registry_tasks({"scope": "flow"}, actor, now=now), now)[:7]),
+        ("task registry", registry_tasks({}, actor, now=now)[:25]),
+        ("task search", registry_tasks({"q": "Контроль"}, actor, now=now)[:25]),
+        ("document registry", registry_documents(DocumentFilterForm({}))[:25]),
+        ("document search", registry_documents(DocumentFilterForm({"q": "Контроль"}))[:25]),
+    ):
+        print(f"S5f EXPLAIN {label}")
+        print(queryset.explain(analyze=True, buffers=True))
+    transaction.set_rollback(True)
+print("S5f diagnostic metadata rolled back")
+PY
