@@ -79,7 +79,7 @@ class NotificationTimeTests(TestCase):
         self.command(task, TaskEvent.Kind.REOPENED, actor=self.manager, text="Уточнить")
         run(self.now)
         self.assertEqual(self.timed(task).count(), 6)
-        self.assertEqual(self.timed(task).first().event.kind, "reopened")
+        self.assertEqual(self.timed(task).filter(event__kind="reopened", kind="overdue").count(), 1)
 
     def test_wait_cycle_critical_audience_and_transfer(self):
         task = register_task(**registration(

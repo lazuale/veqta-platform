@@ -46,8 +46,12 @@ def wait_anchor(task):
     latest = task.events.filter(starts | Q(kind__in=exits)).first()
     if latest is None or latest.kind in exits or not matches_instant(latest.details.get("wait_until"), task.wait_until):
         return None
-    anchor = task.events.filter(starts).exclude(
-        kind=Kind.WAITING, details__previous_wait_until=F("details__wait_until"),
+    anchor = task.events.filter(
+        Q(kind=Kind.REGISTERED, details__status=TaskStatus.WAITING)
+        | (Q(kind=Kind.WAITING) & (
+            Q(details__previous_wait_until__isnull=True)
+            | ~Q(details__previous_wait_until=F("details__wait_until"))
+        ))
     ).first()
     if anchor is None or not matches_instant(anchor.details.get("wait_until"), task.wait_until):
         return None
