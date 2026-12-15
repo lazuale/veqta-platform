@@ -282,6 +282,36 @@ class TaskTests(TestCase):
                       version=task.version, command_key=uuid4(), text="Уточнение")
         self.assertEqual(task.events.count(), 4)
 
+    def test_comments_from_stale_cards_preserve_state_and_retry(self):
+        task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
+        url = reverse("tasks:command", args=[task.pk, "comment"])
+        first = {"version": 1, "command_key": uuid4(), "text": "Первый комментарий"}
+        second = {"version": 1, "command_key": uuid4(), "text": "Второй комментарий"}
+        apply_command(
+            task_id=task.pk, actor=self.actor, kind=TaskEvent.Kind.EDITED,
+            version=1, command_key=uuid4(), changes={"title": "Изменённая задача"},
+        )
+        self.client.force_login(self.actor)
+        self.assertEqual(self.client.post(url, first).status_code, 302)
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.post(url, second).status_code, 302)
+        self.assertEqual(self.client.post(url, second).status_code, 302)
+        self.assertEqual(self.client.post(url, second | {"text": "Другой текст"}).status_code, 409)
+        task.refresh_from_db()
+        self.assertEqual(task.title, "Изменённая задача")
+        self.assertEqual(task.version, 2)
+        self.assertCountEqual(
+            task.events.filter(kind=TaskEvent.Kind.COMMENT).values_list("text", flat=True),
+            [first["text"], second["text"]],
+        )
+        apply_command(
+            task_id=task.pk, actor=self.actor, kind=TaskEvent.Kind.COMPLETED,
+            version=2, command_key=uuid4(), text="Выполнено",
+        )
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.COMPLETED)
+        self.assertEqual(task.version, 3)
+
     def test_http_permissions_and_post_only(self):
         self.client.force_login(self.actor)
         self.assertEqual(self.client.get(reverse("tasks:index")).status_code, 200)

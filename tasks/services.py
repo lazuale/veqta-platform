@@ -383,7 +383,7 @@ def apply_command(
         raise PermissionDenied
     if kind == TaskEvent.Kind.ASSIGNED and not can_assign(actor, task):
         raise PermissionDenied
-    if task.version != version:
+    if kind != TaskEvent.Kind.COMMENT and task.version != version:
         raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
     if kind in {TaskEvent.Kind.COMPLETED, TaskEvent.Kind.CANCELLED, TaskEvent.Kind.DELETED} and (
         task.document_registrations.filter(
@@ -483,8 +483,9 @@ def apply_command(
             task.status = TaskStatus.COMPLETED if kind == TaskEvent.Kind.COMPLETED else TaskStatus.IN_PROGRESS
             task.wait_until, task.wait_reason = None, ""
 
-    task.version += 1
-    task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason", "deleted_at", *edited_fields])
+    if kind != TaskEvent.Kind.COMMENT:
+        task.version += 1
+        task.save(update_fields=["assignee", "status", "version", "wait_until", "wait_reason", "deleted_at", *edited_fields])
     TaskEvent.objects.create(
         task=task, actor=actor, kind=kind, text=text, command_key=command_key,
         details=details, previous_assignee_id=previous_assignee_id, next_assignee_id=next_assignee_id,

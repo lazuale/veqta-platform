@@ -114,8 +114,8 @@ class TaskDocumentUploadTests(TransactionTestCase):
         ticket = self.ticket()
         self.task.refresh_from_db()
         apply_command(
-            task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMMENT,
-            version=self.task.version, command_key=uuid4(), text="Уточнение",
+            task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.EDITED,
+            version=self.task.version, command_key=uuid4(), changes={"title": "Уточнение"},
         )
         self.assertEqual(self.post(ticket, content=b"changed").status_code, 409)
         self.assertFalse(list(self.staging.iterdir()))
@@ -256,6 +256,13 @@ class TaskDocumentUploadTests(TransactionTestCase):
         self.task.refresh_from_db()
         self.assertEqual(self.task.version, 3)
 
+        apply_command(
+            task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMMENT,
+            version=1, command_key=uuid4(), text="Дополнение к работе",
+        )
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.version, 3)
+
         def retry(**overrides):
             return self.batch_post(ticket, **({
                 "form-1-original": SimpleUploadedFile("second.txt", b"same"),
@@ -350,8 +357,8 @@ class TaskDocumentUploadTests(TransactionTestCase):
         }).status_code, 200)
         self.task.refresh_from_db()
         apply_command(
-            task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.COMMENT,
-            version=self.task.version, command_key=uuid4(), text="Изменился контекст",
+            task_id=self.task.pk, actor=self.actor, kind=TaskEvent.Kind.EDITED,
+            version=self.task.version, command_key=uuid4(), changes={"title": "Изменился контекст"},
         )
         response = self.batch_post(ticket, **{
             "form-1-original": SimpleUploadedFile("second.txt", b"second"),
