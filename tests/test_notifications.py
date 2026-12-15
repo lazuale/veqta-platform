@@ -1,15 +1,18 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import Group, Permission
-from django.test import TestCase
+from django.db import close_old_connections, connections
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from directories.models import Direction
+from directories.models import Department, Direction
 from tasks.models import Notification, TaskEvent, TaskStatus
 from tasks.notifications import management_recipients
-from tasks.services import apply_command, register_task
+from tasks.services import TaskConflict, apply_command, register_task
 from tests.test_tasks import User, registration, worker
 
 
@@ -69,12 +72,33 @@ class EventNotificationTests(TestCase):
         self.lead.groups.add(group)
         self.assertTrue(management_recipients().filter(pk=self.lead.pk).exists())
         task = self.create(status=TaskStatus.IN_PROGRESS)
-        self.command(task, TaskEvent.Kind.ASSIGNED, technical, text="Техническая передача", assignee=self.other)
+        cmd = self.command(task, TaskEvent.Kind.ASSIGNED, technical, text="Техническая передача", assignee=self.other)
         event = task.events.get(kind="assigned")
         self.assertFalse(event.details["assigned_by_management"])
         TaskEvent.objects.filter(pk=event.pk).update(details={"version": 1, "assignee_id": self.other.pk})
+        count = Notification.objects.count()
+        apply_command(**cmd)
+        self.assertEqual(Notification.objects.count(), count)
         self.command(task, TaskEvent.Kind.COMPLETED, self.other, text="Готово")
         self.assertFalse(Notification.objects.filter(kind="commission_completed").exists())
+
+    def test_new_issuer_and_coordination_do_not_broadcast(self):
+        boss = worker("boss")
+        boss.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="change_task"))
+        department = Department.objects.create(code="analysts", name="Аналитики")
+        for employee in (self.owner, self.other, self.lead):
+            employee.department = department
+            employee.save(update_fields=["department"])
+        self.lead.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task"))
+        task = self.create()
+        self.command(task, TaskEvent.Kind.ASSIGNED, self.manager, text="Поручение", assignee=self.owner)
+        self.command(task, TaskEvent.Kind.TAKEN, self.owner)
+        self.command(task, TaskEvent.Kind.ASSIGNED, boss, text="Новое поручение", assignee=self.other)
+        self.assertEqual(self.recipients(task, "assigned"), {self.owner.pk, self.other.pk})
+        self.command(task, TaskEvent.Kind.ASSIGNED, self.lead, text="Координация", assignee=self.owner)
+        self.assertFalse(task.events.filter(kind="assigned").first().details["assigned_by_management"])
+        self.command(task, TaskEvent.Kind.COMPLETED, self.owner, text="Готово")
+        self.assertEqual(self.recipients(task, "completed"), {boss.pk})
 
     def test_edits_waiting_comments_and_rollback(self):
         task = self.create(status=TaskStatus.IN_PROGRESS)
@@ -99,3 +123,32 @@ class EventNotificationTests(TestCase):
         self.assertEqual(Notification.objects.count(), 5)
         self.command(task, TaskEvent.Kind.CANCELLED, self.manager, text="Отмена")
         self.assertEqual(self.recipients(task, "cancelled"), {self.owner.pk})
+
+
+class ConcurrentEventNotificationTests(TransactionTestCase):
+    def test_competing_claims_one_notification(self):
+        owner, first, second = worker("owner"), worker("first"), worker("second")
+        direction = Direction.objects.create(code="fuel", name="ГСМ")
+        task = register_task(**registration(owner, direction, status=TaskStatus.IN_PROGRESS))
+        barrier = Barrier(2)
+
+        def claim(actor_id):
+            close_old_connections()
+            try:
+                actor = User.objects.get(pk=actor_id)
+                barrier.wait(timeout=10)
+                apply_command(task_id=task.pk, actor=actor, kind=TaskEvent.Kind.CLAIMED,
+                              version=1, command_key=uuid4(), text="Передача")
+                return "claimed"
+            except TaskConflict:
+                return "conflict"
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(claim, (first.pk, second.pk)))
+        self.assertCountEqual(outcomes, ["claimed", "conflict"])
+        notice = Notification.objects.get(event__task=task)
+        self.assertEqual(notice.recipient_id, owner.pk)
+        self.assertEqual(notice.event.kind, "claimed")
+        self.assertEqual(task.events.filter(kind="claimed").count(), 1)

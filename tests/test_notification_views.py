@@ -1,9 +1,9 @@
 from uuid import uuid4
 
+from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test import Client, TestCase
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from directories.models import Direction
@@ -48,7 +48,7 @@ class NotificationViewTests(TestCase):
         csrf.force_login(self.owner)
         self.assertEqual(csrf.post(read).status_code, 403)
         csrf.get(self.url)
-        self.assertEqual(csrf.post(read, HTTP_X_CSRFTOKEN=csrf.cookies["csrftoken"].value).status_code, 302)
+        self.assertEqual(csrf.post(read, HTTP_X_CSRFTOKEN=csrf.cookies[settings.CSRF_COOKIE_NAME].value).status_code, 302)
         notices[0].refresh_from_db()
         moment = notices[0].read_at
         self.client.post(read)
@@ -70,17 +70,27 @@ class NotificationViewTests(TestCase):
 
     def test_permissions_and_pagination_constant_queries(self):
         self.comment()
-        with CaptureQueriesContext(connection) as small:
-            response = self.client.get(self.url)
+        def measured():
+            queries = []
+
+            def count(execute, sql, params, many, context):
+                queries.append(sql)
+                return execute(sql, params, many, context)
+
+            with connection.execute_wrapper(count):
+                response = self.client.get(self.url)
+            return response, len(queries)
+
+        response, small = measured()
         self.assertEqual(response.context["page"].paginator.count, 1)
         self.comment(26)
-        with CaptureQueriesContext(connection) as large:
-            response = self.client.get(self.url)
+        response, large = measured()
         self.assertEqual(response.context["page"].paginator.count, 27)
         self.assertEqual(len(response.context["page"]), 25)
         self.assertEqual(len(self.client.get(self.url, {"page": 2}).context["page"]), 2)
-        self.assertEqual(len(small), len(large))
-        print(f"G05-N LIST SQL: one={len(small)}; 25={len(large)}", flush=True)
+        self.assertGreater(small, 0)
+        self.assertEqual(small, large)
+        print(f"G05-N LIST SQL: one={small}; 25={large}", flush=True)
         self.owner.user_permissions.clear()
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(self.client.post(reverse("tasks:notifications_read_all")).status_code, 403)

@@ -115,6 +115,22 @@ class NotificationTimeTests(TestCase):
         self.command(task, TaskEvent.Kind.RESTORED, text="Возврат")
         self.assertEqual(run(self.now)[0]["created"], 0)
 
+    def test_wait_extension_and_lead_not_escalated(self):
+        self.other.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task"))
+        task = register_task(**registration(
+            self.actor, self.direction, status=TaskStatus.WAITING, priority=3,
+            wait_until=self.now, wait_reason="Ответ",
+        ))
+        self.assertEqual(run(self.now)[0]["created"], 2)
+        self.assertFalse(self.timed(task).filter(recipient=self.other).exists())
+        next_control = self.now + timedelta(hours=1)
+        self.command(task, TaskEvent.Kind.WAITING, text="Повторный запрос", wait_until=next_control)
+        self.assertEqual(run(self.now)[0]["created"], 0)
+        self.assertEqual(run(next_control)[0]["created"], 2)
+        self.assertEqual(self.timed(task).filter(event__kind="waiting", kind="wait_due").count(), 2)
+        self.command(task, TaskEvent.Kind.COMPLETED, text="Ответ получен")
+        self.assertEqual(run(next_control)[0]["candidates"], 0)
+
     def test_missing_anchor_and_cost(self):
         for _ in range(20):
             task = self.create(due_at=self.now)
