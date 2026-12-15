@@ -115,9 +115,7 @@ class Document(models.Model):
         return self.title
 
     def pending_movements(self):
-        return DocumentMovement.objects.filter(completed=False).filter(
-            Q(document=self) | Q(replacement_registration__document=self),
-        )
+        return DocumentMovement.pending_for(self.pk)
 
 
 class DocumentOrganization(models.Model):
@@ -208,6 +206,12 @@ class DocumentMovement(models.Model):
     completed = models.BooleanField(default=False)
     abandoned_at = models.DateTimeField(null=True, blank=True)
     abandon_reason = models.TextField(blank=True)
+
+    @classmethod
+    def pending_for(cls, document_id):
+        return cls.objects.filter(completed=False).filter(
+            Q(document_id=document_id) | Q(replacement_registration__document_id=document_id),
+        )
 
     @property
     def source_deleted(self):

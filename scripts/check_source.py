@@ -71,6 +71,7 @@ ALLOWED_NAMES = {".gitignore", ".gitattributes", ".python-version", "pyproject.t
 VENDOR_MANIFEST = Path("docs/vendor-assets.json")
 APPLICATIONS = {"portal", "accounts", "directories", "tasks", "documents", "workwear"}
 TASK_DOCUMENT_IMPORTS = {
+    Path("tasks/services.py"): {"documents.models"},
     Path("tasks/document_operations.py"): {"documents.models", "documents.registration"},
     Path("tasks/document_views.py"): {"documents.forms", "documents.models", "documents.queries", "documents.views"},
 }

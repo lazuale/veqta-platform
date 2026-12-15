@@ -1,4 +1,5 @@
 from datetime import date
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -9,9 +10,9 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from directories.models import Direction
-from documents.models import Document, DocumentType
+from documents.models import Document, DocumentMovement, DocumentType
 from tasks.document_operations import change_task_document
-from tasks.models import DocumentRole, TaskDocument, TaskEvent, TaskStatus
+from tasks.models import DocumentRole, Task, TaskDocument, TaskEvent, TaskStatus
 from tasks.services import TaskConflict, apply_command, register_task
 
 
@@ -168,7 +169,14 @@ class TaskDocumentTests(TestCase):
         self.assertEqual(self.client.post(exclude, data).status_code, 400)
         data["text"] = "Ошибочно прикрепили"
         self.assertRedirects(self.client.post(exclude, data), detail)
+        self.task.refresh_from_db()
+        apply_command(
+            task_id=self.task.pk, actor=self.owner, kind=TaskEvent.Kind.ASSIGNED, version=self.task.version,
+            command_key=uuid4(), text="Передача", assignee=self.other,
+        )
+        self.assertEqual(self.client.get(exclude).status_code, 403)
         self.assertRedirects(self.client.post(exclude, data), detail)
+        self.assertEqual(self.task.events.filter(kind=TaskEvent.Kind.DOCUMENT_DETACHED).count(), 1)
         self.assertFalse(self.task.document_links.exists())
         self.assertContains(self.client.get(detail), "Ошибочно прикрепили")
         self.assertContains(self.client.get(detail), self.document.title)
@@ -304,6 +312,128 @@ class TaskDocumentTests(TestCase):
         self.assertEqual(self.task.events.filter(kind="completed").count(), 2)
         event.refresh_from_db()
         self.assertEqual(event.details["result_documents"][0]["sha256"], self.document.sha256)
+        self.owner.user_permissions.remove(Permission.objects.get(
+            content_type__app_label="documents", codename="view_document",
+        ))
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.assertNotContains(self.client.get(detail), self.document.title)
+
+    def test_register_completed_with_archived_results_and_retry(self):
+        other = Document.objects.create(
+            title="Акт сверки", document_type=self.document.document_type, direction=self.direction,
+            organization_scope="common", document_date=self.document.document_date,
+            registered_by=self.owner, original_filename="act.txt",
+            relative_path="ГСМ/Общие/2026/act.txt", sha256="b" * 64, size_bytes=12,
+        )
+        self.client.force_login(self.owner)
+        url = reverse("tasks:register")
+        self.assertContains(self.client.get(url), "Номера документов результата")
+        for title, text, originals in (
+            ("Выполнено по отчёту", "", [self.document]),
+            ("Выполнено по двум документам", "Готово", [self.document, other]),
+        ):
+            with self.subTest(title=title):
+                data = self.registration_form_data(title)
+                data.update(result=text, result_document_ids=", ".join(str(doc.pk) for doc in reversed(originals)))
+                response = self.client.post(url, data)
+                task = Task.objects.get(registration_key=data["registration_key"])
+                self.assertRedirects(response, reverse("tasks:detail", args=[task.pk]))
+                self.assertEqual((task.status, task.assignee_id, task.version), (TaskStatus.COMPLETED, self.owner.pk, 1))
+                self.assertCountEqual(
+                    task.document_links.values_list("document_id", "role"),
+                    [(doc.pk, DocumentRole.RESULT) for doc in originals],
+                )
+                self.assertEqual(list(task.events.order_by("pk").values_list("kind", flat=True)), ["registered", "completed"])
+                result = task.events.get(kind=TaskEvent.Kind.COMPLETED)
+                self.assertEqual(result.text, text)
+                self.assertEqual(result.details["result_documents"], [
+                    {"document_id": doc.pk, "title": doc.title, "sha256": doc.sha256} for doc in originals
+                ])
+
+        snapshot = result.details
+        Document.objects.filter(pk=self.document.pk).update(
+            is_deleted=True, replaced_by=other, title="Изменённое название",
+        )
+        add_task = Permission.objects.get(content_type__app_label="tasks", codename="add_task")
+        self.owner.user_permissions.remove(add_task)
+        replay = data | {"result_document_ids": f"{self.document.pk}, {other.pk}"}
+        self.assertRedirects(self.client.post(url, replay), response.url)
+        self.assertEqual(self.client.post(url, data | {"registration_key": uuid4()}).status_code, 403)
+        self.assertEqual(self.client.post(url, data | {"result_document_ids": str(other.pk)}).status_code, 409)
+        self.assertEqual(task.document_links.count(), 2)
+        self.assertEqual(task.events.count(), 2)
+        result.refresh_from_db()
+        self.assertEqual(result.details, snapshot)
+        self.assertContains(self.client.get(response.url), f"№ {self.document.pk} — {self.document.title}")
+        view_document = Permission.objects.get(content_type__app_label="documents", codename="view_document")
+        self.owner.user_permissions.remove(view_document)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+
+    def registration_form_data(self, title):
+        return {
+            "registration_key": uuid4(), "status": TaskStatus.COMPLETED, "title": title,
+            "description": "Фактическое основание", "direction": self.direction.pk, "priority": 1,
+        }
+
+    def test_completed_registration_rejects_unavailable_originals(self):
+        url = reverse("tasks:register")
+        data = self.registration_form_data("Завершённая регистрация")
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.assertEqual(self.client.post(url, data | {"result_document_ids": [self.document.pk + 100]}).status_code, 409)
+        data["result_document_ids"] = [self.document.pk]
+        Document.objects.filter(pk=self.document.pk).update(is_deleted=True)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        Document.objects.filter(pk=self.document.pk).update(is_deleted=False)
+        change_task_document(**self.command(role=DocumentRole.RESULT))
+        DocumentMovement.objects.create(
+            id=uuid4(), document=self.document, actor=self.owner,
+            source_path=self.document.relative_path, target_path="ГСМ/Общие/2026/checked.txt", payload={},
+        )
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        card = self.client.get(reverse("tasks:detail", args=[self.task.pk]))
+        self.assertFalse(card.context["complete"]["form"].fields["result_document_ids"].widget.choices)
+        self.denied.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="add_task"))
+        self.client.force_login(self.denied)
+        self.assertNotContains(self.client.get(url), "Номера документов результата")
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.assertFalse(Task.objects.filter(registration_key=data["registration_key"]).exists())
+
+    def test_completed_registration_rolls_back_result_and_history_together(self):
+        fields = {
+            "actor": self.owner, "registration_key": uuid4(), "status": TaskStatus.COMPLETED, "result": "",
+            "title": "Выполнено", "description": "Основание", "direction": self.direction,
+            "organizations": [], "period_start": None, "period_end": None, "due_at": None, "priority": 1,
+            "result_document_ids": [self.document.pk],
+        }
+        insert_links = TaskDocument.objects.bulk_create
+        insert_event = TaskEvent.objects.create
+
+        def invalid_link(links):
+            links[0].role = "invalid"
+            insert_links(links)
+
+        def invalid_completion(**event):
+            if event["kind"] == TaskEvent.Kind.COMPLETED:
+                event["details"] = {}
+            return insert_event(**event)
+
+        for manager, method, failure, constraint in (
+            (TaskDocument.objects, "bulk_create", invalid_link, "tasks_document_role_ck"),
+            (TaskEvent.objects, "create", invalid_completion, "tasks_event_text_present"),
+        ):
+            with self.subTest(constraint=constraint), patch.object(manager, method, side_effect=failure):
+                with self.assertRaises(IntegrityError) as violation:
+                    register_task(**fields)
+                error = violation.exception.__cause__
+                self.assertEqual((error.sqlstate, error.diag.constraint_name), ("23514", constraint))
+                self.assertFalse(Task.objects.filter(registration_key=fields["registration_key"]).exists())
+                self.assertFalse(self.document.task_links.exists())
+                self.assertFalse(TaskEvent.objects.filter(kind=TaskEvent.Kind.COMPLETED).exists())
+        task = register_task(**fields)
+        self.assertEqual(register_task(**fields).pk, task.pk)
+        self.assertEqual(task.document_links.get().document_id, self.document.pk)
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.COMPLETED).count(), 1)
 
     def test_document_completion_rejects_nonresult_deleted_and_empty(self):
         change_task_document(**self.command())

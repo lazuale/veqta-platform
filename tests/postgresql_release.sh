@@ -154,6 +154,7 @@ task = register_task(
 target = User.objects.create_user(username="assignment-probe")
 target.user_permissions.add(
     Permission.objects.get(content_type__app_label="tasks", codename="view_task"),
+    Permission.objects.get(content_type__app_label="tasks", codename="add_task"),
     Permission.objects.get(content_type__app_label="documents", codename="view_document"),
     Permission.objects.get(content_type__app_label="documents", codename="add_document"),
 )
@@ -213,6 +214,24 @@ assert task.events.filter(kind=TaskEvent.Kind.COMPLETED).first().details["result
     {"document_id": document.pk, "title": document.title, "sha256": document.sha256},
 ]
 print("Runtime: штатная регистрация оригинала из задачи и документальный результат: PASS")
+
+registration = {
+    "actor": target, "registration_key": uuid4(), "status": TaskStatus.COMPLETED, "result": "",
+    "organizations": [organization], "title": "Выполненная работа с оригиналом", "description": "Основание",
+    "direction": task.direction, "period_start": None, "period_end": None, "due_at": None,
+    "priority": 1, "result_document_ids": [document.pk],
+}
+completed = register_task(**registration)
+assert register_task(**registration).pk == completed.pk
+assert completed.version == 1 and completed.status == TaskStatus.COMPLETED
+assert completed.document_links.get(role=DocumentRole.RESULT).document_id == document.pk
+assert list(completed.events.order_by("pk").values_list("kind", flat=True)) == ["registered", "completed"]
+event = completed.events.get(kind=TaskEvent.Kind.COMPLETED)
+assert event.text == "" and event.details == {
+    "result_document_ids": [document.pk],
+    "result_documents": [{"document_id": document.pk, "title": document.title, "sha256": document.sha256}],
+}
+print("Runtime: регистрация выполненной работы и повтор с тем же UUID: PASS")
 
 def expect_denial(statement, state, constraint=None):
     try:
@@ -289,15 +308,18 @@ organization = Organization.objects.get(external_id="restore-probe")
 document = Document.objects.get(title="Проверка метаданных")
 task = Task.objects.get(title="Уточнённая работа")
 historical = Task.objects.get(title="Прежняя задача")
+completed = Task.objects.get(title="Выполненная работа с оригиналом")
 link = TaskDocument.objects.get(task=task, document=document)
+result_link = TaskDocument.objects.get(task=completed, document=document)
 intent = TaskDocumentRegistration.objects.select_related("registration").get(task=task)
+task_ids = [task.pk, historical.pk, completed.pk]
 facts = {
     "organization": [organization.pk, organization.name, organization.external_id],
-    "tasks": list(Task.objects.filter(pk__in=[task.pk, historical.pk]).order_by("pk").values(
+    "tasks": list(Task.objects.filter(pk__in=task_ids).order_by("pk").values(
         "id", "title", "description", "created_by_id", "assignee_id", "status", "wait_until",
         "wait_reason", "deleted_at", "priority", "version", "registration_key",
     )),
-    "task_events": list(TaskEvent.objects.filter(task_id__in=[task.pk, historical.pk]).order_by("pk").values(
+    "task_events": list(TaskEvent.objects.filter(task_id__in=task_ids).order_by("pk").values(
         "id", "task_id", "actor_id", "previous_assignee_id", "next_assignee_id",
         "kind", "text", "details", "created_at", "command_key",
     )),
@@ -308,6 +330,8 @@ facts = {
     "document_events": list(document.events.order_by("pk").values("id", "actor_id", "kind", "created_at")),
     "links": [link.pk, link.task_id, link.document_id, link.role,
               task.organizations.get().pk, document.organizations.get().pk],
+    "registered_result": [result_link.pk, result_link.task_id, result_link.document_id, result_link.role,
+                          completed.organizations.get().pk],
     "intent": [intent.pk, intent.task_id, intent.role, intent.task_version,
                intent.registration.document_id, intent.registration.payload],
     "migrations": list(MigrationRecorder(connection).migration_qs.order_by("app", "name").values_list("app", "name")),
@@ -316,11 +340,14 @@ print(json.dumps(facts, default=str, ensure_ascii=False, sort_keys=True))
 PY
 }
 restore_facts > "$lab/source-facts.json"
-PGPASSWORD="$migrator_password" pg_dump -h "$DB_HOST" -U "$DB_USER" -Fc -f "$lab/foundation.dump" veqta_dev
+source scripts/server_backup.sh
+backup_receipt=$(veqta_archive_database "$lab")
+sha256sum --check --strict <<< "$backup_receipt"
+read -r _ backup_path <<< "$backup_receipt"
 # Освобождаем имя только во временном кластере. --create сохраняет ACL базы и владельцев,
 # поэтому восстановление проверяется штатной командой с обычной проверкой имени контура.
 psql -Xw -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE veqta_dev RENAME TO veqta_dev_before_restore'
-pg_restore --create --exit-on-error -d postgres "$lab/foundation.dump"
+pg_restore --create --exit-on-error -d postgres "$backup_path"
 python -m scripts.database_access
 python manage.py migrate --check
 restore_facts > "$lab/restored-facts.json"

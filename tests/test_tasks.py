@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -92,6 +93,15 @@ class TaskTests(TestCase):
         for metric in response.context["metrics"]:
             registry = self.client.get(reverse("tasks:index"), {"scope": metric["scope"]})
             self.assertEqual(registry.context["page"].paginator.count, metric["count"])
+        with patch("tasks.views.timezone") as clock:
+            clock.now.return_value = now
+            self.assertContains(self.client.get(reverse("tasks:index"), {"scope": "check"}), own.title)
+            clock.now.assert_called_once_with()
+            clock.now.reset_mock()
+            card = self.client.get(reverse("tasks:detail", args=[own.pk]))
+            self.assertTrue(card.context["overdue"])
+            self.assertTrue(card.context["wait_due"])
+            clock.now.assert_called_once_with()
         flow = self.client.get(reverse("home"), {"scope": "flow"})
         self.assertContains(flow, "Чужая открытая")
         denied = User.objects.create_user(username="without-tasks")
@@ -331,12 +341,26 @@ class TaskTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         task = Task.objects.get()
-        self.assertEqual(self.client.get(reverse("tasks:detail", args=[task.pk])).status_code, 200)
+        detail = reverse("tasks:detail", args=[task.pk])
         url = reverse("tasks:command", args=[task.pk, "completed"])
+        data = {"version": 1, "command_key": uuid4(), "text": "Результат"}
+        self.client.force_login(self.other)
+        self.assertIsNone(self.client.get(detail).context["complete"])
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.client.force_login(self.actor)
+        self.assertEqual(self.client.get(detail).context["complete"]["url"], url)
         self.assertEqual(self.client.get(url).status_code, 405)
-        self.assertEqual(self.client.post(url, {
-            "version": 1, "command_key": uuid4(), "text": "Результат"
-        }).status_code, 302)
+        self.assertRedirects(self.client.post(url, data), detail)
+        self.assertIsNone(self.client.get(detail).context["complete"])
+        self.assertRedirects(self.client.post(url, data), detail)
+        new = data | {"command_key": uuid4()}
+        self.assertContains(self.client.post(url, new), "Задача изменилась", status_code=409)
+        self.assertContains(
+            self.client.post(url, new | {"version": 2}),
+            "Действие доступно для задачи в работе или ожидании", status_code=409,
+        )
+        self.assertEqual(Task.objects.get(pk=task.pk).version, 2)
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.COMPLETED).count(), 1)
         denied = User.objects.create_user(username="denied")
         self.client.force_login(denied)
         self.assertEqual(self.client.get(reverse("tasks:index")).status_code, 403)
@@ -478,7 +502,8 @@ class TaskTests(TestCase):
         for user in (lead, target, self.actor):
             user.department = department
             user.save()
-        lead.user_permissions.add(Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task"))
+        coordinate = Permission.objects.get(content_type__app_label="tasks", codename="coordinate_task")
+        lead.user_permissions.add(coordinate)
         task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
         self.client.force_login(lead)
         url = reverse("tasks:command", args=[task.pk, "assigned"])
@@ -487,6 +512,13 @@ class TaskTests(TestCase):
         data["assignee"] = target.pk
         self.assertEqual(self.client.post(url, data).status_code, 302)
         self.assertEqual(self.client.post(url, data).status_code, 302)
+        lead.user_permissions.remove(coordinate)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data | {"version": 2, "command_key": uuid4(), "assignee": self.actor.pk}).status_code, 403)
+        view_task = Permission.objects.get(content_type__app_label="tasks", codename="view_task")
+        lead.user_permissions.remove(view_task)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        lead.user_permissions.add(coordinate, view_task)
         task.refresh_from_db()
         self.assertEqual(task.assignee_id, target.pk)
         self.assertEqual(task.events.filter(kind=TaskEvent.Kind.ASSIGNED).count(), 1)
@@ -666,6 +698,20 @@ class TaskTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.due_at, deadline)
         self.assertContains(self.client.get(url), "Срок руководства или его происхождение не подтверждено.")
+        data = {"version": 5, "command_key": uuid4(), "priority": 3,
+                "title": "Уточнение", "description": task.description, "direction": self.direction.pk}
+        self.assertContains(self.client.post(url, data | {"title": ""}),
+                            "Срок руководства или его происхождение не подтверждено.", status_code=400)
+        # Прежняя форма включала защищённый срок в реквизиты команды из initial.
+        apply_command(**cmd, actor=lead, version=5, command_key=data["command_key"], changes={
+            "title": data["title"], "description": task.description, "direction": self.direction,
+            "organizations": [], "period_start": None, "period_end": None, "priority": 3, "due_at": deadline,
+        })
+        updated_deadline = deadline + timedelta(days=1)
+        apply_command(**cmd, actor=manager, version=6, command_key=uuid4(), changes={"due_at": updated_deadline})
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        task.refresh_from_db()
+        self.assertEqual((task.due_at, task.version), (updated_deadline, 7))
 
     def test_edit_http_and_stale_version(self):
         task = register_task(**registration(self.actor, self.direction, status=TaskStatus.IN_PROGRESS))
@@ -684,8 +730,16 @@ class TaskTests(TestCase):
         self.assertContains(response, "Уточнённое основание")
         self.assertContains(response, "Устное поручение")
         self.assertContains(response, "Сведения о задаче изменены")
-        self.client.force_login(self.other)
+        task = apply_command(
+            task_id=task.pk, actor=self.actor, kind=TaskEvent.Kind.ASSIGNED, version=task.version,
+            command_key=uuid4(), text="Продолжение", assignee=self.other,
+        )
         self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data | {"title": "Не тот запрос"}).status_code, 409)
+        task.refresh_from_db()
+        self.assertEqual(task.version, 3)
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.EDITED).count(), 1)
 
 
 class ConcurrentTakeTests(TransactionTestCase):

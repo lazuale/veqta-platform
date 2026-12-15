@@ -8,6 +8,7 @@
 - [Дорожная карта и актуальный порядок работ](docs/backend-roadmap.md#0-актуальная-точка-и-обязательный-порядок-продолжения-d57)
 - [Генеральный проект данных](docs/data-foundation.md)
 - [Целевая архитектура](docs/platform-architecture.md)
+- [Команды Tasks, регистрация результата и повторы](docs/tasks.md#действующий-контракт)
 - [Reference 04 и Foundation](docs/to-be/README.md)
 - [Действующий проверочный контур](docs/testing.md)
 - [Эксплуатация и восстановление DEV](docs/operations.md)

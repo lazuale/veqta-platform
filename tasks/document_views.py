@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 from django import forms
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core import signing
-from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.http import Http404, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
@@ -32,7 +31,12 @@ from documents.views import (
 
 from .document_operations import change_task_document, finish_task_original, register_task_original
 from .models import DocumentRole, Task, TaskDocument, TaskEvent
-from .services import OPEN_STATUSES, TaskConflict, can_complete
+from .services import (
+    TaskConflict,
+    TaskStateConflict,
+    check_command,
+    command_available,
+)
 
 
 class LinkForm(forms.Form):
@@ -68,7 +72,7 @@ def _submit(request, task, form, kind):
 @require_http_methods(["GET", "POST"])
 def pick(request, pk):
     task = get_object_or_404(Task.objects.select_related("direction"), pk=pk)
-    if request.method == "GET" and (task.deleted_at or task.status not in OPEN_STATUSES):
+    if request.method == "GET" and not command_available(request.user, task, TaskEvent.Kind.DOCUMENT_ATTACHED):
         return redirect("tasks:detail", pk=pk)
     initial = {} if task.additional_direction_id else {"direction": task.direction_id}
     if task.period_start:
@@ -102,14 +106,15 @@ def pick(request, pk):
 @require_http_methods(["GET", "POST"])
 def detach(request, pk, document_id, role):
     task = get_object_or_404(Task, pk=pk)
-    if not can_complete(request.user, task):
-        raise PermissionDenied
     if role not in DocumentRole.values:
         raise Http404
-    document = get_object_or_404(Document, pk=document_id)
+    status = 200
     if request.method == "GET":
-        if task.deleted_at or task.status not in OPEN_STATUSES:
+        try:
+            check_command(request.user, task, TaskEvent.Kind.DOCUMENT_DETACHED)
+        except TaskStateConflict:
             return redirect("tasks:detail", pk=pk)
+        document = get_object_or_404(Document, pk=document_id)
         get_object_or_404(TaskDocument, task=task, document=document, role=role)
         form = LinkForm(initial={
             "version": task.version, "document_id": document_id, "role": role,
@@ -120,11 +125,11 @@ def detach(request, pk, document_id, role):
         data.update(document_id=document_id, role=role)
         form = LinkForm(data)
     form.fields["text"].required = True
-    status = 200
     if request.method == "POST":
         status, response = _submit(request, task, form, TaskEvent.Kind.DOCUMENT_DETACHED)
         if response is not None:
             return response
+        document = get_object_or_404(Document, pk=document_id)
     return render(request, "tasks/document_detach.html", {
         "task": task, "document": document, "role_label": DocumentRole(role).label,
         "form": form, "back_url": reverse("tasks:detail", args=[pk]),
@@ -170,7 +175,7 @@ def _task_initial(task):
 def register_original(request, pk):
     task = get_object_or_404(Task.objects.prefetch_related("organizations"), pk=pk)
     if request.method == "GET":
-        if task.deleted_at is not None or task.status not in OPEN_STATUSES:
+        if not command_available(request.user, task, TaskEvent.Kind.DOCUMENT_ATTACHED):
             return redirect("tasks:detail", pk=pk)
         initial = _task_initial(task)
         initial["registration_key"] = signing.dumps(
@@ -216,7 +221,7 @@ def register_original(request, pk):
 def register_originals(request, pk):
     task = get_object_or_404(Task.objects.prefetch_related("organizations"), pk=pk)
     if request.method == "GET":
-        if task.deleted_at is not None or task.status not in OPEN_STATUSES:
+        if not command_available(request.user, task, TaskEvent.Kind.DOCUMENT_ATTACHED):
             return redirect("tasks:detail", pk=pk)
         ticket = signing.dumps(
             {"actor": request.user.pk, "task_id": pk, "version": task.version, "key": uuid4().hex},

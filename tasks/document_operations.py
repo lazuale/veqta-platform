@@ -2,7 +2,6 @@
 
 from uuid import UUID
 
-from django.core.exceptions import PermissionDenied
 from django.db import transaction
 
 from config.auth import active_actor
@@ -16,7 +15,13 @@ from documents.registration import (
 )
 
 from .models import DocumentRole, Task, TaskDocument, TaskDocumentRegistration, TaskEvent
-from .services import OPEN_STATUSES, TaskConflict, can_complete
+from .services import (
+    TaskConflict,
+    TaskStateConflict,
+    available_originals,
+    check_command,
+    command_confirmed,
+)
 
 
 def _record_document_link(*, task, document, actor_id, kind, role, text="", command_key=None, registration_id=None):
@@ -61,23 +66,13 @@ def change_task_document(
     ):
         raise TaskConflict("Недопустимое действие или отсутствует причина исключения.")
     details = {"version": version, "document_id": document_id, "role": role}
-    previous = task.events.filter(actor=actor, command_key=command_key).first()
-    if previous:
-        if previous.kind != kind or previous.text != text or any(
-            previous.details.get(key) != value for key, value in details.items()
-        ):
-            raise TaskConflict("Ключ действия уже использован с другими данными.")
+    if command_confirmed(task, actor, kind, command_key, text, details):
         return task
-    if task.deleted_at is not None or task.status not in OPEN_STATUSES:
-        raise TaskConflict("Изменить связи можно только по открытой неудалённой задаче.")
-    if not attaching and not can_complete(actor, task):
-        raise PermissionDenied
-    if task.version != version:
-        raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
+    check_command(actor, task, kind, version=version)
     # Блокируем тот же Document, что и операции архивного жизненного цикла.
     document = Document.objects.select_for_update().get(pk=document_id)
-    if attaching and (document.is_deleted or document.pending_movements().exists()):
-        raise TaskConflict("Оригинал удалён или его перемещение ещё не завершено.")
+    if attaching and not available_originals(Document.objects.filter(pk=document.pk)).exists():
+        raise TaskStateConflict("Оригинал удалён или его перемещение ещё не завершено.")
     _record_document_link(
         task=task, document=document, actor_id=actor.pk, kind=kind,
         role=role, text=text, command_key=command_key,
@@ -96,8 +91,6 @@ def register_task_original(*, actor, document, staged, context, organization_ids
     with transaction.atomic(durable=True):
         task = Task.objects.select_for_update().get(pk=context["task_id"])
         actor = active_actor(actor, "tasks.view_task")
-        if task.deleted_at is not None or task.status not in OPEN_STATUSES:
-            raise RegistrationConflict("Регистрация доступна только по открытой неудалённой задаче.")
         expected_version = context["version"]
         keys = _batch_keys(context)
         if keys:
@@ -110,8 +103,12 @@ def register_task_original(*, actor, document, staged, context, organization_ids
             ).exists():
                 raise RegistrationConflict("Назначение или контекст группы уже зафиксированы. Откройте новую форму.")
             expected_version += batch_intents.filter(registration__document__isnull=False).count()
-        if task.version != expected_version or context["role"] not in DocumentRole.values:
-            raise RegistrationConflict("Задача изменилась. Откройте актуальную карточку.")
+        if context["role"] not in DocumentRole.values:
+            raise RegistrationConflict("Недопустимое назначение оригинала.")
+        try:
+            check_command(actor, task, TaskEvent.Kind.DOCUMENT_ATTACHED, version=expected_version)
+        except TaskConflict as error:
+            raise RegistrationConflict(str(error)) from error
         registration = accept_original(
             actor=actor, document=document, staged=staged, organization_ids=organization_ids,
             confirmed_duplicate_ids=confirmed_duplicate_ids,

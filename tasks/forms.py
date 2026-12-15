@@ -8,22 +8,32 @@ from django.db.models import Q
 from directories.models import Department, Direction, Organization
 
 from .models import Task, TaskEvent, TaskStatus
+from .services import EDIT_FIELDS
+
+
+class DocumentNumbersInput(forms.TextInput):
+    def value_from_datadict(self, data, files, name):
+        values = data.getlist(name) if hasattr(data, "getlist") else data.get(name)
+        return ", ".join(map(str, values)) if isinstance(values, (list, tuple)) else values
+
+
+class ResultDocumentIDs(forms.Field):
+    """Разбирает ID. Доступность оригинала проверяет предметная команда."""
+
+    def to_python(self, value):
+        if isinstance(value, str):
+            value = value.strip()
+        if not value:
+            return []
+        numbers = value.split(",") if isinstance(value, str) else value
+        number = forms.IntegerField(min_value=1, max_value=2**63 - 1)
+        return [number.clean(item) for item in numbers]
 
 
 class TaskFieldsForm(forms.ModelForm):
     class Meta:
         model = Task
-        fields = (
-            "title",
-            "description",
-            "direction",
-            "additional_direction",
-            "organizations",
-            "period_start",
-            "period_end",
-            "due_at",
-            "priority",
-        )
+        fields = EDIT_FIELDS
         widgets: ClassVar[dict[str, forms.Widget]] = {
             "title": forms.TextInput(attrs={"class": "form-control"}),
             "description": forms.Textarea(attrs={"class": "form-control", "rows": 4}),
@@ -44,9 +54,10 @@ class TaskFieldsForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["direction"].queryset = Direction.objects.filter(is_active=True)
-        self.fields["additional_direction"].queryset = Direction.objects.filter(is_active=True)
-        self.fields["organizations"].queryset = Organization.objects.filter(is_active=True)
+        active = {} if self.is_bound else {"is_active": True}
+        self.fields["direction"].queryset = Direction.objects.filter(**active)
+        self.fields["additional_direction"].queryset = Direction.objects.filter(**active)
+        self.fields["organizations"].queryset = Organization.objects.filter(**active)
 
     def clean(self):
         data = super().clean()
@@ -71,6 +82,11 @@ class TaskRegistrationForm(TaskFieldsForm):
         required=False,
         widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
     )
+    result_document_ids = ResultDocumentIDs(
+        label="Номера документов результата", required=False,
+        help_text="Укажите через запятую номера с карточек документов в архиве.",
+        widget=DocumentNumbersInput(attrs={"class": "form-control"}),
+    )
 
     wait_reason = forms.CharField(
         label="Причина ожидания", required=False,
@@ -81,9 +97,10 @@ class TaskRegistrationForm(TaskFieldsForm):
 
     def clean(self):
         data = super().clean()
-        if data.get("status") == TaskStatus.COMPLETED and not data.get("result"):
-            self.add_error("result", "Укажите фактический результат работы.")
-        elif data.get("status") != TaskStatus.COMPLETED and data.get("result"):
+        has_result = data.get("result") or data.get("result_document_ids")
+        if data.get("status") == TaskStatus.COMPLETED and not has_result and "result_document_ids" in data:
+            self.add_error("result", "Укажите фактический результат текстом или номерами документов.")
+        elif data.get("status") != TaskStatus.COMPLETED and has_result:
             self.add_error("result", "Для сохранения результата выберите регистрацию выполненной работы.")
         if data.get("status") == TaskStatus.WAITING:
             if not data.get("wait_reason"):
@@ -101,32 +118,38 @@ class TaskEditForm(TaskFieldsForm):
     text = forms.CharField(label="Комментарий к изменениям", required=False,
                            widget=forms.Textarea(attrs={"class": "form-control", "rows": 2}))
 
-    def __init__(self, *args, priority_only=False, protect_due=False, **kwargs):
+    def __init__(self, *args, priority_only=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.initial["version"] = self.instance.version
+        if self.is_bound:
+            priority_only = not any(name in self.data for name in self.Meta.fields if name != "priority")
         if priority_only:
             for field in tuple(self.fields):
                 if field not in {"priority", "version", "command_key", "text"}:
                     del self.fields[field]
         else:
-            self.fields["direction"].queryset = Direction.objects.filter(
-                Q(is_active=True) | Q(pk=self.instance.direction_id)
-            )
-            self.fields["additional_direction"].queryset = Direction.objects.filter(
-                Q(is_active=True) | Q(pk=self.instance.additional_direction_id)
-            )
-            if self.is_bound and "additional_direction" not in self.data:
-                self.fields["additional_direction"].disabled = True
-            self.fields["organizations"].queryset = Organization.objects.filter(
-                Q(is_active=True) | Q(pk__in=self.instance.organizations.values("pk"))
-            )
+            if not self.is_bound:
+                self.fields["direction"].queryset = Direction.objects.filter(
+                    Q(is_active=True) | Q(pk=self.instance.direction_id)
+                )
+                self.fields["additional_direction"].queryset = Direction.objects.filter(
+                    Q(is_active=True) | Q(pk=self.instance.additional_direction_id)
+                )
+                self.fields["organizations"].queryset = Organization.objects.filter(
+                    Q(is_active=True) | Q(pk__in=self.instance.organizations.values("pk"))
+                )
+            elif "additional_direction" not in self.data:
+                del self.fields["additional_direction"]
             self.fields["due_at"].widget = forms.DateTimeInput(
                 attrs={"class": "form-control", "type": "datetime-local", "step": "1"},
                 format="%Y-%m-%dT%H:%M:%S",
             )
-            if protect_due:
-                self.fields["due_at"].disabled = True
-                self.fields["due_at"].help_text = "Срок руководства или его происхождение не подтверждено."
+
+    def show_protected_due(self, due_at):
+        self.initial["due_at"] = due_at
+        field = self["due_at"]
+        field.field.disabled = True
+        field.help_text = "Срок руководства или его происхождение не подтверждено."
 
     def command_data(self):
         return {
@@ -134,9 +157,7 @@ class TaskEditForm(TaskFieldsForm):
             "command_key": self.cleaned_data["command_key"],
             "text": self.cleaned_data["text"],
             "changes": {field: self.cleaned_data[field] for field in self.Meta.fields
-                        if field in self.cleaned_data and (
-                            field != "additional_direction" or field in self.data
-                        )},
+                        if field in self.cleaned_data and (field != "due_at" or field in self.data)},
         }
 
 
@@ -177,7 +198,7 @@ class TaskCommandForm(forms.Form):
     version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
 
-    def __init__(self, *, kind, assignees=None, result_choices=(), **kwargs):
+    def __init__(self, *, kind, **kwargs):
         super().__init__(**kwargs)
         self.kind = kind
         if kind not in {TaskEvent.Kind.TAKEN, TaskEvent.Kind.RESUMED}:
@@ -198,9 +219,9 @@ class TaskCommandForm(forms.Form):
             )
 
         if kind == TaskEvent.Kind.COMPLETED:
-            self.fields["result_document_ids"] = forms.TypedMultipleChoiceField(
-                label="Документы результата", choices=result_choices, coerce=int,
-                required=False, widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
+            self.fields["result_document_ids"] = ResultDocumentIDs(
+                label="Документы результата", required=False,
+                widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
             )
         if kind == TaskEvent.Kind.WAITING:
             self.fields["text"].widget = forms.TextInput(attrs={"class": "form-control", "list": "wait-reasons"})
@@ -212,20 +233,18 @@ class TaskCommandForm(forms.Form):
 
         if kind == TaskEvent.Kind.PRIMARY_COMPLETED:
             self.fields["continuation_department"] = forms.ModelChoiceField(
-                label="Отдел продолжения", queryset=Department.objects.filter(is_active=True),
+                label="Отдел продолжения", queryset=Department.objects.all(),
                 widget=forms.Select(attrs={"class": "form-select"}),
             )
         if kind == TaskEvent.Kind.ASSIGNED:
             self.fields["assignee"] = forms.ModelChoiceField(
                 label="Новый ответственный",
-                queryset=assignees if assignees is not None else get_user_model().objects.all(),
+                queryset=get_user_model().objects.all(),
                 widget=forms.Select(attrs={"class": "form-select"}),
             )
-
-
     def clean(self):
         data = super().clean()
-        if self.kind == TaskEvent.Kind.COMPLETED and not (
+        if self.kind == TaskEvent.Kind.COMPLETED and "result_document_ids" in data and not (
             data.get("text") or data.get("result_document_ids")
         ):
             self.add_error("text", "Укажите фактический результат текстом или выберите документ.")

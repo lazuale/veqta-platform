@@ -49,6 +49,10 @@
                 <details class="border-top pt-3" {% if show_result %}open{% endif %}>
                     <summary class="fw-semibold">Работа уже выполнена</summary>
                     <div class="mt-3">{% include "tasks/field.html" with field=form.result %}</div>
+                    {% if show_documents or form.result_document_ids.errors %}
+                        <div class="mt-3">{% include "tasks/field.html" with field=form.result_document_ids %}</div>
+                        {% if show_documents %}<a href="{% url 'documents:index' %}" target="_blank" rel="noopener">Открыть архив документов в новой вкладке</a>{% endif %}
+                    {% endif %}
                     <button class="btn btn-outline-primary mt-3" type="submit" name="status" value="completed">Зарегистрировать выполненную</button>
                 </details>
             </div>

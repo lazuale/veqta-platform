@@ -267,7 +267,7 @@ sudo bash "/opt/veqta-$VEQTA_TARGET/scripts/server_apply.sh" "$VEQTA_TARGET" --m
 sudo bash "/opt/veqta-$VEQTA_TARGET/scripts/server_verify.sh" "$VEQTA_TARGET"
 ```
 
-Apply выполняет `makemigrations --check --dry-run`, `migrate --plan` и `migrate --check` под Migrator. Флаг `--migrate` разрешает применить миграции и привести права журнала Django и его последовательности к утверждённым. Workwear применяет миграции прав после `0001_initial` без переноса данных. До запуска службы apply проверяет ACL PostgreSQL. Возврат к предыдущему SHA допустим после проверки его совместимости со схемой. [Порядок восстановления](operations.md#возврат-рабочей-бд-из-проверенной-копии).
+Apply выполняет `makemigrations --check --dry-run`, `migrate --plan` и `migrate --check` под Migrator. Флаг `--migrate` разрешает применить миграции и привести права журнала Django и его последовательности к утверждённым. Workwear применяет миграции прав после `0001_initial` без переноса данных. До запуска службы apply проверяет ACL PostgreSQL. Возврат к предыдущему SHA допустим после проверки его совместимости со схемой. [Действующие процедуры для DEV-фундамента](operations.md#4-возврат-кода-и-восстановление).
 
 ## Настройки и права процессов
 
