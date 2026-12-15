@@ -320,7 +320,7 @@ def _publish_registration(operation, archive_root, staging_root):
     document = Document(relative_path=operation.relative_path, **fields)
     document.full_clean()
     staged = StagedFile(staged_path, document.size_bytes, document.sha256)
-    publish_staged_file(staged, archive_root, operation.relative_path, resume=True)
+    publish_staged_file(staged, archive_root, operation.relative_path)
     document.save(force_insert=True)
     document.organizations.set(organization_ids)
     DocumentEvent.objects.create(

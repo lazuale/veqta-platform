@@ -118,9 +118,7 @@ def verify_original(path: Path, staged: StagedFile) -> None:
             raise OSError("Нарушена целостность оригинала.")
 
 
-def publish_staged_file(
-    staged: StagedFile, archive_root: Path, relative_path: str, *, resume: bool = False
-) -> Path:
+def publish_staged_file(staged: StagedFile, archive_root: Path, relative_path: str) -> Path:
     """Публикует готовый оригинал без перезаписи; staging остаётся для сверки."""
     validate_archive_path(relative_path)
     root = _directory(archive_root)
@@ -140,8 +138,7 @@ def publish_staged_file(
     except FileExistsError:
         # Только повтор той же физической публикации, а не совпадение хеша.
         if (
-            not resume
-            or destination.is_symlink()
+            destination.is_symlink()
             or not destination.is_file()
             or not destination.samefile(staged.path)
         ):

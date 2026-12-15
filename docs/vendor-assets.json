@@ -66,11 +66,11 @@
         "upstream_sha256": "66ea878e72ed3488bb3b464c39dfdccee8d1f78e560dccea40e5e12da0e87e87",
         "sha256": "e93126a59aad94691131f016a87f80c8c5d6648ad97c7b3756626ea1b6ac642b"
       },
-      "shirt": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/shirt.svg",
+      "file-text": {
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/file-text.svg",
         "license": "ISC",
-        "upstream_sha256": "63ea6aee67ee3536a2f9047666a6841f8ee56c5dea4d9472688ca08637beef95",
-        "sha256": "6ad3d78b09332e7651f76ce30334e602fa049c14c4b4de74d6dcacf449092627"
+        "upstream_sha256": "52ca55846c202335fb870c8aa23e9345630ec10489303756d62e750f7109605c",
+        "sha256": "d06f18576959119994a7403c4c5e70e2a5f5556e17a54a646e4450b7be729942"
       },
       "list-checks": {
         "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/list-checks.svg",
