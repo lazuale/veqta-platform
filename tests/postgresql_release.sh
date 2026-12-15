@@ -114,6 +114,7 @@ echo 'B03: прежний CHECK пропустил результат без SHA
 python manage.py migrate --noinput
 python manage.py shell -c 'from tasks.models import Task; t=Task.objects.get(title="Прежняя задача"); assert t.status == "waiting" and t.wait_until is not None and t.wait_reason == "Исходящий запрос" and t.assignee.username == "historical-assignee" and t.events.count() == 4 and t.events.get(kind="assigned").next_assignee_id == t.assignee_id and t.deleted_at is not None and t.events.get(kind="deleted").text == "Ошибка регистрации"; print("Данные G03a/G03b/G03c/G03d сохранены: PASS")'
 python -m scripts.database_access --protect-migrations
+psql -XAtw -d veqta_dev -c "SELECT 'P2 created: ' || pg_get_indexdef('public.tasks_event_anchor_idx'::regclass)"
 python -m scripts.database_access
 python manage.py migrate --check
 
@@ -413,6 +414,7 @@ read -r _ backup_path <<< "$backup_receipt"
 # поэтому восстановление проверяется штатной командой с обычной проверкой имени контура.
 psql -Xw -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE veqta_dev RENAME TO veqta_dev_before_restore'
 pg_restore --create --exit-on-error -d postgres "$backup_path"
+psql -XAtw -d veqta_dev -c "SELECT 'P2 restored: ' || pg_get_indexdef('public.tasks_event_anchor_idx'::regclass)"
 python -m scripts.database_access
 python manage.py migrate --check
 restore_facts > "$lab/restored-facts.json"
