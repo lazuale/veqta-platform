@@ -76,7 +76,7 @@ def completed_filter(start, end):
 
 
 def management_summary(now, *, period=None):
-    """Пять предметных запросов; в Python объединяются только агрегаты направлений."""
+    """Шесть предметных запросов (четыре без периода); объединяются только агрегаты направлений."""
     opened = Task.objects.filter(OPEN_TASKS)
     current = opened.aggregate(
         opened=Count("pk"),
@@ -90,10 +90,10 @@ def management_summary(now, *, period=None):
     )
     movement = None
     if period is not None:
-        movement = Task.objects.filter(deleted_at__isnull=True).aggregate(
-            registered=Count("pk", filter=registered_filter(*period)),
-            completed=Count("pk", filter=completed_filter(*period)),
-        )
+        movement = {
+            "registered": Task.objects.filter(registered_filter(*period)).count(),
+            "completed": Task.objects.filter(completed_filter(*period)).count(),
+        }
     assignees = list(opened.values("assignee_id", "assignee__username", "assignee__is_active")
                      .annotate(count=Count("pk")).order_by("assignee__username", "assignee_id"))
     directions = {}

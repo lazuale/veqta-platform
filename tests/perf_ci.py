@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import resource
 import statistics
 import subprocess
@@ -47,7 +48,7 @@ from documents.reclassification import (
     prepare_lifecycle_movement,
     prepare_reclassification,
 )
-from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskStatus
+from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskPriority, TaskStatus
 from tasks.notification_times import (
     Kind,
     deliver_time,
@@ -57,7 +58,8 @@ from tasks.notification_times import (
     wait_anchor,
 )
 from tasks.notifications import available_notifications
-from tasks.queries import completed_filter, management_summary, registered_filter
+from tasks.queries import (OPEN_TASKS, completed_filter, management_summary, overdue_filter, registered_filter,
+                           wait_due_filter)
 from tasks.services import register_task
 from tests.test_notification_times import anchor_case_facts, anchor_case_results, build_anchor_cases
 
@@ -68,6 +70,7 @@ TABLES = ("tasks_task", "tasks_taskevent", "tasks_notification", "documents_docu
 NOW = timezone.now()
 P1_ONLY = os.environ.get("VEQTA_PERF_P1") == "1"
 P2_ONLY = os.environ.get("VEQTA_PERF_P2") == "1"
+P3_ONLY = os.environ.get("VEQTA_PERF_P3") == "1"
 
 
 def emit(kind, **data):
@@ -394,6 +397,135 @@ def concurrent_probe():
         results = list(pool.map(lambda _: run(), range(2)))
     assert all(r["counts"]["created"] == 0 for r in results)
     emit("CONCURRENT", workers=results, wall_ms=round((perf_counter() - started) * 1000, 3))
+
+
+
+# Exact pre-P3 implementation at 863cf33d995cfd10e764311d02c3569c783b273c.
+# Only the function name differs; application predicates remain shared.
+def management_summary_before_p3(now, *, period=None):
+    """Пять предметных запросов; в Python объединяются только агрегаты направлений."""
+    opened = Task.objects.filter(OPEN_TASKS)
+    current = opened.aggregate(
+        opened=Count("pk"),
+        new=Count("pk", filter=Q(status=TaskStatus.NEW)),
+        in_progress=Count("pk", filter=Q(status=TaskStatus.IN_PROGRESS)),
+        waiting=Count("pk", filter=Q(status=TaskStatus.WAITING)),
+        overdue=Count("pk", filter=overdue_filter(now)),
+        wait_due=Count("pk", filter=wait_due_filter(now)),
+        critical=Count("pk", filter=Q(priority=TaskPriority.CRITICAL)),
+        unassigned=Count("pk", filter=Q(assignee__isnull=True)),
+    )
+    movement = None
+    if period is not None:
+        movement = Task.objects.filter(deleted_at__isnull=True).aggregate(
+            registered=Count("pk", filter=registered_filter(*period)),
+            completed=Count("pk", filter=completed_filter(*period)),
+        )
+    assignees = list(opened.values("assignee_id", "assignee__username", "assignee__is_active")
+                     .annotate(count=Count("pk")).order_by("assignee__username", "assignee_id"))
+    directions = {}
+    for field in ("direction", "additional_direction"):
+        rows = (opened.exclude(**{f"{field}__isnull": True})
+                .values(f"{field}_id", f"{field}__name", f"{field}__is_active")
+                .annotate(count=Count("pk")).order_by())
+        for row in rows:
+            key = row[f"{field}_id"]
+            item = directions.setdefault(key, {
+                "id": key, "name": row[f"{field}__name"], "active": row[f"{field}__is_active"], "count": 0,
+            })
+            item["count"] += row["count"]
+    return {
+        "current": current, "movement": movement, "assignees": assignees,
+        "directions": sorted(directions.values(), key=lambda item: (item["name"].casefold(), item["id"])),
+    }
+
+
+
+def p3_distribution(hot, owner):
+    # Synthetic historical completions of currently open tasks, with repeats.
+    # Preserve the existing dense completion day and add a sparse older day.
+    ids = list(Task.objects.filter(pk__gte=hot.pk, status=TaskStatus.IN_PROGRESS)
+               .order_by("pk").values_list("pk", flat=True))[::13]
+    older = NOW - timedelta(days=7)
+    TaskEvent.objects.bulk_create([
+        TaskEvent(task_id=pk, actor=owner, kind=TaskEvent.Kind.COMPLETED, created_at=older, text="История")
+        for pk in ids
+        for _ in range(2)
+    ], batch_size=1000)
+    with connection.cursor() as cursor:
+        cursor.execute("ANALYZE tasks_taskevent")
+    emit("P3_DISTRIBUTION", added_unique=len(ids), added_events=2 * len(ids), older=older)
+
+
+def p3_http_facts(response):
+    assert response.status_code == 200
+    # Django masks the same CSRF secret randomly on every render.
+    html = re.sub(rb'(name="csrfmiddlewaretoken" value=")[^"]+(")', rb'\g<1>CSRF\g<2>', response.content)
+    return (html, {key: response.context[key] for key in ("metrics", "movement", "assignees", "directions", "as_of")})
+
+
+def p3_compare(profile, client):
+    today = timezone.localdate(NOW)
+    cases = (
+        ("empty", (today + timedelta(days=1), today + timedelta(days=1))),
+        ("dense", (today, today)),
+        ("sparse", (today - timedelta(days=7), today - timedelta(days=7))),
+        ("wide", (today - timedelta(days=100), today)),
+        ("invalid", None),
+    )
+    variants = {"base": management_summary_before_p3, "candidate": management_summary}
+    url = reverse("tasks:summary")
+    for label, period in cases:
+        query = dict(zip(("date_from", "date_to"), period, strict=True)) if period else {
+            "date_from": "invalid", "date_to": today,
+        }
+        for layer in ("subject", "http"):
+            def run(variant):
+                fn = variants[variant]
+                if layer == "subject":
+                    return fn(NOW, period=period)
+                with patch("tasks.views.management_summary", fn):
+                    return client.get(url, query)
+
+            def facts(result):
+                return result if layer == "subject" else p3_http_facts(result)
+
+            samples = {variant: [] for variant in variants}
+            memory = {variant: [] for variant in variants}
+            expected = facts(run("base"))
+            assert expected == facts(run("candidate")), (profile, label, layer)
+            for repeat in range(5):
+                order = list(variants) if repeat % 2 == 0 else list(reversed(variants))
+                for variant in order:
+                    result, meter, elapsed = measure(lambda: run(variant))
+                    assert facts(result) == expected, (profile, label, layer, variant)
+                    budget = (5 if variant == "base" else 6) if period else 4
+                    if layer == "subject":
+                        assert meter.count == budget, (profile, label, variant, meter.count)
+                    samples[variant].append((elapsed, meter.sql_ms, meter.count))
+                    if repeat == 0:
+                        plans(profile, f"p3_{label}_{layer}_{variant}", meter)
+            for variant in variants:
+                for _ in range(3):
+                    tracemalloc.start()
+                    result = run(variant)
+                    _, peak = tracemalloc.get_traced_memory()
+                    tracemalloc.stop()
+                    assert facts(result) == expected
+                    memory[variant].append(peak)
+                times, sql_times, counts = zip(*samples[variant], strict=True)
+                assert len(set(counts)) == 1
+                emit("P3_AB", profile=profile, period=label, layer=layer, variant=variant,
+                     samples_ms=[round(value, 3) for value in times],
+                     median_ms=round(statistics.median(times), 3),
+                     sql_median_ms=round(statistics.median(sql_times), 3), sql=counts[0],
+                     memory_peaks=memory[variant], memory_median=statistics.median(memory[variant]),
+                     result=expected if layer == "subject" else {
+                         "html_bytes": len(expected[0]), "html_sha256": hashlib.sha256(expected[0]).hexdigest(),
+                     })
+            delta = samples["candidate"][0][2] - samples["base"][0][2]
+            assert delta == (1 if period else 0), (profile, label, layer, delta)
+            emit("P3_EQUAL", profile=profile, period=label, layer=layer, equal=True, sql_delta=delta)
 
 
 def movement_probe(owner):
@@ -747,6 +879,11 @@ def database_profiles():
              hot_events=hot.events.count(), hot_links=hot.document_links.count(),
              hot_doc_events=hot_doc.events.count(), managers_added=managers,
              timestamp=NOW.isoformat())
+        if P3_ONLY:
+            p3_distribution(hot, owner)
+            with patch("tasks.views.timezone.now", return_value=NOW):
+                p3_compare(name, client)
+            continue
         if P2_ONLY:
             p2_compare(name, hot, owner)
         if not P1_ONLY and not P2_ONLY:
@@ -946,6 +1083,7 @@ def file_profiles():
 guard()
 setup_test_environment()
 emit("ENV", postgres=connection.pg_version, python=os.sys.version, rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-file_profiles()
+if not P3_ONLY:
+    file_profiles()
 database_profiles()
 emit("DONE", rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
