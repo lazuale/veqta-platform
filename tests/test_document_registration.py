@@ -12,7 +12,13 @@ from django.core.management.base import CommandError
 from django.test import TransactionTestCase, override_settings
 
 from directories.models import Direction, Organization
-from documents.models import ArchivePolicy, Document, DocumentEvent, DocumentRegistration, DocumentType
+from documents.models import (
+    ArchivePolicy,
+    Document,
+    DocumentEvent,
+    DocumentRegistration,
+    DocumentType,
+)
 from documents.registration import finish_registration, prepare_registration
 from documents.storage import stage_upload
 
