@@ -593,7 +593,7 @@ def p2_insert(profile, variant, owner):
                 times.append(elapsed)
                 sql_times.append(meter.sql_ms)
                 transaction.set_rollback(True)
-        emit("P2_WRITE", profile=profile, variant=variant, kind=kind, rows=len(ids), trials=3,
+        emit("P2_WRITE", profile=profile, variant=variant, event_kind=kind, rows=len(ids), trials=3,
              wall_ms=[round(value, 3) for value in times], median_ms=round(statistics.median(times), 3),
              sql_ms=round(statistics.median(sql_times), 3))
 
