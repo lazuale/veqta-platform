@@ -133,12 +133,13 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import DatabaseError, connection, transaction
 from django.test import override_settings
+from django.utils import timezone
 
 from directories.models import Direction, Organization
 from documents.models import ArchivePolicy, Document, DocumentType, OrganizationScope
 from documents.storage import stage_upload
 from tasks.document_operations import register_task_original
-from tasks.models import DocumentRole, TaskEvent, TaskStatus
+from tasks.models import DocumentRole, Notification, TaskEvent, TaskStatus
 from tasks.services import apply_command, register_task
 
 User = get_user_model()
@@ -233,6 +234,13 @@ assert event.text == "" and event.details == {
 }
 print("Runtime: регистрация выполненной работы и повтор с тем же UUID: PASS")
 
+assignment = task.events.get(kind=TaskEvent.Kind.ASSIGNED)
+notice, _ = Notification.objects.get_or_create(recipient=target, event=assignment, kind=Notification.Kind.EVENT)
+assert Notification.objects.filter(pk=notice.pk).update(read_at=timezone.now()) == 1
+notice.refresh_from_db()
+assert notice.read_at is not None and not notice.management_only
+print("Runtime Notification: INSERT/SELECT/read_at UPDATE: PASS")
+
 def expect_denial(statement, state, constraint=None):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
@@ -254,6 +262,13 @@ for statement in (
     "DELETE FROM documents_document WHERE false",
     "UPDATE documents_documentevent SET text = text",
     "DELETE FROM documents_documentevent",
+    "DELETE FROM tasks_notification",
+    "TRUNCATE tasks_notification",
+    "UPDATE tasks_notification SET recipient_id = recipient_id",
+    "UPDATE tasks_notification SET event_id = event_id",
+    "UPDATE tasks_notification SET kind = kind",
+    "UPDATE tasks_notification SET created_at = created_at",
+    "UPDATE tasks_notification SET id = id",
 ):
     expect_denial(statement, "42501")
 expect_denial(
@@ -264,7 +279,16 @@ expect_denial(
     "UPDATE directories_organization SET external_id = 'other-probe' WHERE external_id = 'restore-probe'",
     "23514", "directories_organization_identity_immutable",
 )
-print("Запреты Runtime: SQLSTATE 42501 и точные ограничения 23514: PASS")
+expect_denial(
+    "UPDATE tasks_notification SET management_only = true WHERE kind = 'event'",
+    "23514", "tasks_notification_kind_ck",
+)
+expect_denial(
+    "INSERT INTO tasks_notification (recipient_id,event_id,kind,management_only,created_at) "
+    "SELECT recipient_id,event_id,kind,management_only,created_at FROM tasks_notification LIMIT 1",
+    "23505", "tasks_notification_semantic_uq",
+)
+print("Запреты Runtime: SQLSTATE 42501 и точные ограничения 23514/23505: PASS")
 PY
 for role in svc_platform_dev svc_platform_dev_migrator svc_platform_prod svc_platform_prod_migrator; do
     case "$role" in
@@ -302,7 +326,7 @@ from django.db.migrations.recorder import MigrationRecorder
 
 from directories.models import Organization
 from documents.models import Document
-from tasks.models import Task, TaskDocument, TaskDocumentRegistration, TaskEvent
+from tasks.models import Notification, Task, TaskDocument, TaskDocumentRegistration, TaskEvent
 
 organization = Organization.objects.get(external_id="restore-probe")
 document = Document.objects.get(title="Проверка метаданных")
@@ -322,6 +346,9 @@ facts = {
     "task_events": list(TaskEvent.objects.filter(task_id__in=task_ids).order_by("pk").values(
         "id", "task_id", "actor_id", "previous_assignee_id", "next_assignee_id",
         "kind", "text", "details", "created_at", "command_key",
+    )),
+    "notifications": list(Notification.objects.order_by("pk").values(
+        "id", "recipient_id", "event_id", "kind", "management_only", "created_at", "read_at",
     )),
     "document": [
         document.pk, document.registered_by_id, document.registered_at, document.document_date,
@@ -358,6 +385,9 @@ echo 'Восстановление Tasks/Documents: факты, связи, ис
 psql -Xw -d veqta_dev -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE svc_platform_dev_migrator;
+ALTER TABLE public.tasks_notification DROP CONSTRAINT tasks_notification_kind_ck;
+GRANT UPDATE (kind) ON public.tasks_notification TO svc_platform_dev;
+REVOKE UPDATE (read_at) ON public.tasks_notification FROM svc_platform_dev;
 ALTER TABLE public.tasks_task DROP CONSTRAINT tasks_task_wait_valid;
 ALTER TABLE public.documents_document DROP CONSTRAINT documents_doc_bytes_ck;
 ALTER TABLE public.documents_document ADD CONSTRAINT documents_doc_bytes_ck CHECK (size_bytes >= 0);
@@ -375,6 +405,9 @@ if drift=$(python -m scripts.database_access 2>&1); then
     exit 1
 fi
 for expected in \
+    'нет CHECK: public.tasks_notification.tasks_notification_kind_ck' \
+    'неверные права столбца: public.tasks_notification.kind' \
+    'неверные права столбца: public.tasks_notification.read_at' \
     'нет CHECK: public.tasks_task.tasks_task_wait_valid' \
     'изменён CHECK: public.documents_document.documents_doc_bytes_ck' \
     'нет или изменён FK: public.tasks_taskdocument.document_id' \

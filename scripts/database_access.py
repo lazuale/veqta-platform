@@ -31,7 +31,7 @@ def verify_database():
                 "runtime": database_role("dev"),
                 "other_runtime": database_role("prod"),
                 "other_database": "veqta_prod",
-                "append_tables": ["tasks_taskevent", "documents_documentevent"],
+                "append_tables": ["tasks_taskevent", "documents_documentevent", "tasks_notification"],
                 "delete_restricted_tables": ["tasks_task", "documents_document"],
             },
         )

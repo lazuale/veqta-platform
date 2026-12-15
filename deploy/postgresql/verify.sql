@@ -83,6 +83,11 @@ WITH target AS (
             AND ((kind)::text = 'completed'::text))
             THEN true
             ELSE false END)$check$]),
+        ('tasks_notification', 'tasks_notification_kind_ck',
+            ARRAY[$check$((((kind)::text = 'event'::text) AND (NOT management_only))
+            OR (((kind)::text = 'due_soon'::text) AND (NOT management_only))
+            OR (((kind)::text = 'commission_completed'::text) AND management_only)
+            OR ((kind)::text = 'overdue'::text) OR ((kind)::text = 'wait_due'::text))$check$]),
         ('documents_document', 'documents_doc_bytes_ck',
             ARRAY[$check$(((sha256)::text ~ '^[0-9a-f]{64}$'::text)
             AND (size_bytes >= 0))$check$]),
@@ -126,6 +131,8 @@ WITH target AS (
             $index$USING btree (document_id) WHERE (NOT completed)$index$),
         ('documents_documentmovement', 'documents_reclass_target_uq',
             $index$USING btree (lower((target_path)::text)) WHERE (NOT completed)$index$),
+        ('tasks_notification', 'tasks_notification_semantic_uq',
+            $index$USING btree (recipient_id, event_id, kind)$index$),
         ('tasks_taskdocument', 'tasks_document_role_uq',
             $index$USING btree (task_id, document_id, role)$index$),
         ('tasks_taskevent', 'tasks_event_command_unique',
@@ -138,6 +145,8 @@ WITH target AS (
             $index$USING btree (registration_id)$index$)
 ), required_fks(table_name, column_name, target_table) AS (
     VALUES
+        ('tasks_notification', 'recipient_id', 'accounts_user'),
+        ('tasks_notification', 'event_id', 'tasks_taskevent'),
         ('tasks_task', 'created_by_id', 'accounts_user'),
         ('tasks_task', 'assignee_id', 'accounts_user'),
         ('tasks_taskevent', 'task_id', 'tasks_task'),
@@ -256,13 +265,20 @@ SELECT 'неверные права столбца: public.' || name || '.' || a
 FROM columns, target
 WHERE EXISTS (
     SELECT FROM aclexplode(attacl)
-    WHERE grantee <> owner AND (name = 'django_migrations' OR name = ANY(%(append_tables)s::text[])
-        OR grantee <> runtime OR is_grantable OR NOT (privilege_type = ANY(allowed)))
+    WHERE grantee <> owner AND (
+        grantee <> runtime OR is_grantable OR
+        CASE WHEN name = 'tasks_notification' THEN
+            grantor <> owner OR privilege_type <> 'UPDATE' OR attname NOT IN ('read_at', 'management_only')
+        ELSE name = 'django_migrations' OR name = ANY(%(append_tables)s::text[])
+            OR NOT (privilege_type = ANY(allowed)) END
+    )
 ) OR EXISTS (
     SELECT FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS privilege(name)
     WHERE (attnum > 0 OR privilege.name = 'SELECT')
         AND has_column_privilege(runtime, columns.oid, attnum, privilege.name)
-        IS DISTINCT FROM (privilege.name = ANY(allowed))
+        IS DISTINCT FROM (privilege.name = ANY(allowed) OR
+            (columns.name = 'tasks_notification' AND attname IN ('read_at', 'management_only')
+             AND privilege.name = 'UPDATE'))
 )
 UNION ALL
 SELECT 'отключён триггер ограничения: public.' || relname || '.' || tgname

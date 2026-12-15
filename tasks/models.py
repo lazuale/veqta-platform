@@ -326,3 +326,33 @@ class TaskEvent(models.Model):
             }
             for field, values in self.details.get("differences", {}).items()
         ]
+
+
+class Notification(models.Model):
+    class Kind(models.TextChoices):
+        EVENT = "event", "Событие"
+        COMMISSION_COMPLETED = "commission_completed", "Поручение завершено"
+        DUE_SOON = "due_soon", "Приближается срок"
+        OVERDUE = "overdue", "Просрочка"
+        WAIT_DUE = "wait_due", "Истёкшее ожидание"
+
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    event = models.ForeignKey(TaskEvent, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=24, choices=Kind)
+    management_only = models.BooleanField(default=False)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    read_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        default_permissions = ()
+        ordering: ClassVar[list[str]] = ["-created_at", "-pk"]
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["recipient", "event", "kind"], name="tasks_notification_semantic_uq"),
+            models.CheckConstraint(
+                condition=Q(kind="event", management_only=False)
+                | Q(kind="due_soon", management_only=False)
+                | Q(kind="commission_completed", management_only=True)
+                | Q(kind="overdue") | Q(kind="wait_due"),
+                name="tasks_notification_kind_ck",
+            ),
+        ]
