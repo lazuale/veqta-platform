@@ -25,7 +25,7 @@ from django.core.files import File
 from django.core.files.uploadedfile import SimpleUploadedFile, UploadedFile
 from django.core.management import call_command
 from django.db import close_old_connections, connection, connections, transaction
-from django.db.models import Count
+from django.db.models import Count, F, Q
 from django.test import Client, RequestFactory, override_settings
 from django.test.utils import setup_test_environment
 from django.urls import reverse
@@ -48,7 +48,14 @@ from documents.reclassification import (
     prepare_reclassification,
 )
 from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskStatus
-from tasks.notification_times import deliver_time, due_anchor, sync_time_notifications, wait_anchor
+from tasks.notification_times import (
+    Kind,
+    deliver_time,
+    due_anchor,
+    matches_instant,
+    sync_time_notifications,
+    wait_anchor,
+)
 from tasks.notifications import available_notifications
 from tasks.queries import completed_filter, management_summary, registered_filter
 from tasks.services import register_task
@@ -461,6 +468,50 @@ P2_RELEVANT_INDEX = "tasks_event_anchor_idx"
 P2_KINDS = ("registered", "edited", "reopened", "waiting", "resumed", "completed", "cancelled", "assigned")
 
 
+# Read-only ORM candidates; no change to the application's functions yet.
+def due_anchor_filtered(task):
+    events = task.events.filter(kind__in=P2_KINDS)
+    source = events.filter(
+        Q(kind=Kind.REGISTERED) | Q(kind=Kind.EDITED, details__differences__has_key="due_at")
+    ).first()
+    if source is None:
+        return None
+    value = (source.details.get("differences", {}).get("due_at", {}).get("after")
+             if source.kind == Kind.EDITED else source.details.get("due_at"))
+    if not matches_instant(value, task.due_at):
+        return None
+    reopened = events.filter(kind=Kind.REOPENED, pk__gt=source.pk).values_list("pk", flat=True).first()
+    return reopened or source.pk
+
+
+def wait_anchor_filtered(task, *, bounded=False):
+    events = task.events.filter(kind__in=P2_KINDS)
+    starts = Q(kind=Kind.REGISTERED, details__status=TaskStatus.WAITING) | Q(kind=Kind.WAITING)
+    exits = (Kind.RESUMED, Kind.COMPLETED, Kind.CANCELLED, Kind.REOPENED)
+    latest = events.filter(starts | Q(kind__in=exits)).first()
+    if latest is None or latest.kind in exits or not matches_instant(latest.details.get("wait_until"), task.wait_until):
+        return None
+    anchor = events.filter(
+        Q(kind=Kind.REGISTERED, details__status=TaskStatus.WAITING)
+        | (Q(kind=Kind.WAITING) & (
+            Q(details__previous_wait_until__isnull=True)
+            | ~Q(details__previous_wait_until=F("details__wait_until"))
+        ))
+    ).first()
+    if anchor is None or not matches_instant(anchor.details.get("wait_until"), task.wait_until):
+        return None
+    later_exit = events.filter(kind__in=exits, pk__gt=anchor.pk)
+    if bounded:
+        later_exit = later_exit.filter(pk__lte=latest.pk)
+    if later_exit.exists():
+        return None
+    return anchor.pk
+
+
+def wait_anchor_bounded(task):
+    return wait_anchor_filtered(task, bounded=True)
+
+
 def p2_index_inventory(profile, variant):
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -482,15 +533,15 @@ def p2_read(profile, variant, label, fn):
     return result
 
 
-def p2_reads(profile, variant, hot):
+def p2_reads(profile, variant, hot, due_fn=due_anchor, wait_fn=wait_anchor):
     old = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.IN_PROGRESS,
                               due_at__lt=NOW).order_by("pk").first()
     old_wait = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.WAITING,
                                    wait_until__lte=NOW).order_by("pk").first()
     results = {}
     for label, task, anchor in (
-        ("due_long", hot, due_anchor), ("due_old", old, due_anchor),
-        ("wait_long", Task.objects.get(pk=hot.pk + 1), wait_anchor), ("wait_old", old_wait, wait_anchor),
+        ("due_long", hot, due_fn), ("due_old", old, due_fn),
+        ("wait_long", Task.objects.get(pk=hot.pk + 1), wait_fn), ("wait_old", old_wait, wait_fn),
     ):
         locked = Task.objects.select_for_update().get(pk=task.pk)
         expected = locked.events.get(kind=TaskEvent.Kind.REGISTERED).pk
@@ -521,25 +572,30 @@ def p2_reads(profile, variant, hot):
 
 
 def p2_insert(profile, variant, owner):
-    # Per-row native ORM INSERT, 400 rows spread over existing tasks, same
-    # payload and transaction depth; rollback excludes commit/fsync overhead.
+    # Both excluded COMMENT and included EDITED: native single-row ORM
+    # INSERT, 400 rows each, same payload/transaction depth. Rollback
+    # excludes commit/fsync overhead; no permanent event modifications.
     ids = list(Task.objects.filter(title__startswith="PERF ").order_by("pk").values_list("pk", flat=True)[:400])
-    times = []
-    sql_times = []
-    for _ in range(3):
-        with transaction.atomic():
-            def insert():
-                for pk in ids:
-                    TaskEvent.objects.create(task_id=pk, actor=owner, kind=TaskEvent.Kind.COMMENT,
-                                             text="P2 write probe", created_at=NOW)
-            _, meter, elapsed = measure(insert)
-            assert meter.count == len(ids)
-            times.append(elapsed)
-            sql_times.append(meter.sql_ms)
-            transaction.set_rollback(True)
-    emit("P2_WRITE", profile=profile, variant=variant, rows=len(ids), trials=3,
-         wall_ms=[round(value, 3) for value in times], median_ms=round(statistics.median(times), 3),
-         sql_ms=round(statistics.median(sql_times), 3))
+    for kind in (TaskEvent.Kind.COMMENT, TaskEvent.Kind.EDITED):
+        times = []
+        sql_times = []
+        details = {"differences": {"due_at": {"before": NOW.isoformat(), "after": (
+            NOW + timedelta(hours=1)
+        ).isoformat()}}} if kind == TaskEvent.Kind.EDITED else {}
+        for _ in range(3):
+            with transaction.atomic():
+                def insert(kind=kind, details=details):
+                    for pk in ids:
+                        TaskEvent.objects.create(task_id=pk, actor=owner, kind=kind, details=details,
+                                                 text="P2 write probe", created_at=NOW)
+                _, meter, elapsed = measure(insert)
+                assert meter.count == len(ids)
+                times.append(elapsed)
+                sql_times.append(meter.sql_ms)
+                transaction.set_rollback(True)
+        emit("P2_WRITE", profile=profile, variant=variant, kind=kind, rows=len(ids), trials=3,
+             wall_ms=[round(value, 3) for value in times], median_ms=round(statistics.median(times), 3),
+             sql_ms=round(statistics.median(sql_times), 3))
 
 
 def p2_command(profile, variant):
@@ -575,12 +631,13 @@ def p2_compare(profile, hot, owner):
     installed = [name for name in (P2_INDEX, P2_RELEVANT_INDEX) if name in initial]
     assert len(installed) <= 1
 
-    def sample(variant):
+    def sample(variant, name=None):
         results = p2_reads(profile, variant, hot)
         p2_insert(profile, variant, owner)
-        if profile == "stress":
-            return results, p2_command(profile, variant)
-        return results
+        command = None
+        if profile == "stress" and installed and (name is None or name in installed):
+            command = p2_command(profile, variant)
+        return results, command
 
     # Drop only the chosen performance index in the baseline probe if present.
     # Both variants at equal transaction depth; all DDL rolled back.
@@ -603,11 +660,18 @@ def p2_compare(profile, hot, owner):
                     size = cursor.fetchone()[0]
                 emit("P2_BUILD", profile=profile, variant=variant, ms=round(elapsed, 3), bytes=size)
             p2_index_inventory(profile, variant)
-            after = sample(variant)
+            after = sample(variant, name)
+            if variant == "relevant" and not installed:
+                for label, wait_fn in (("filtered", wait_anchor_filtered), ("bounded", wait_anchor_bounded)):
+                    readings = p2_reads(profile, label, hot, due_anchor_filtered, wait_fn)
+                    assert readings == before[0]
+                    emit("P2_EQUAL", profile=profile, variant=label, anchor_and_history=True, command=False)
             transaction.set_rollback(True)
-        assert before == after
+        assert before[0] == after[0]
+        if after[1] is not None:
+            assert before[1] == after[1]
         emit("P2_EQUAL", profile=profile, variant=variant, installed=name in installed,
-             anchor_and_history=True, command=profile == "stress")
+             anchor_and_history=True, command=after[1] is not None)
     assert set(p2_index_inventory(profile, "restored")) == set(initial)
 
 
@@ -617,10 +681,22 @@ def p2_semantics(owner, direction):
     now = NOW + timedelta(days=3)
     with transaction.atomic():
         cases = build_anchor_cases(owner, direction, now)
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         initial = p2_index_inventory("contract", "initial")
         installed = [name for name in (P2_INDEX, P2_RELEVANT_INDEX) if name in initial]
         before = None
-        for variant, name in (("base", None), ("composite", P2_INDEX), ("relevant", P2_RELEVANT_INDEX)):
+        variants = [
+            ("base", None, due_anchor, wait_anchor),
+            ("composite", P2_INDEX, due_anchor, wait_anchor),
+            ("relevant", P2_RELEVANT_INDEX, due_anchor, wait_anchor),
+        ]
+        if not installed:
+            variants.extend([
+                ("filtered", P2_RELEVANT_INDEX, due_anchor_filtered, wait_anchor_filtered),
+                ("bounded", P2_RELEVANT_INDEX, due_anchor_filtered, wait_anchor_bounded),
+            ])
+        for variant, name, due_fn, wait_fn in variants:
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     for current in installed:
@@ -628,9 +704,10 @@ def p2_semantics(owner, direction):
                             cursor.execute(f"DROP INDEX public.{current}")
                     if name and name not in installed:
                         cursor.execute(p2_ddl(name))
-                anchors = anchor_case_results(cases)
+                anchors = anchor_case_results(cases, due_fn=due_fn, wait_fn=wait_fn)
                 errors = []
-                counts = sync_time_notifications(now, report=errors.append)
+                with patch.multiple("tasks.notification_times", due_anchor=due_fn, wait_anchor=wait_fn):
+                    counts = sync_time_notifications(now, report=errors.append)
                 facts = anchor_case_facts(cases, owner)
                 assert counts["created"] == 8 and counts["inconsistent"] == len(errors) == 4
                 result = anchors, facts, counts, errors

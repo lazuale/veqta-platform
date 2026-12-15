@@ -38,8 +38,8 @@ def run(now):
 
 def build_anchor_cases(actor, direction, now):
     """Known event IDs from actual commands, plus deliberately inconsistent fixtures."""
-    first_date = now - timedelta(hours=1)
-    second_date = now - timedelta(hours=2)
+    first_date = now - timedelta(hours=2)
+    second_date = now - timedelta(hours=1)
     cases = []
 
     def create(**fields):
@@ -106,11 +106,11 @@ def build_anchor_cases(actor, direction, now):
     return cases
 
 
-def anchor_case_results(cases):
+def anchor_case_results(cases, *, due_fn=due_anchor, wait_fn=wait_anchor):
     results = {}
     for label, pk, kind, expected in cases:
         task = Task.objects.select_for_update().get(pk=pk)
-        actual = due_anchor(task) if kind == Notification.Kind.OVERDUE else wait_anchor(task)
+        actual = due_fn(task) if kind == Notification.Kind.OVERDUE else wait_fn(task)
         assert actual == expected, (label, actual, expected)
         results[label] = actual
     return results
