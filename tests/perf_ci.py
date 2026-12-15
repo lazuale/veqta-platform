@@ -67,7 +67,7 @@ from tasks.notification_times import (
     sync_time_notifications,
     wait_anchor,
 )
-from tasks.notifications import available_notifications
+from tasks.notifications import available_notifications, deliver_event
 from tasks.queries import (
     OPEN_TASKS,
     completed_filter,
@@ -88,6 +88,8 @@ P1_ONLY = os.environ.get("VEQTA_PERF_P1") == "1"
 P2_ONLY = os.environ.get("VEQTA_PERF_P2") == "1"
 P3_ONLY = os.environ.get("VEQTA_PERF_P3") == "1"
 P4_ONLY = os.environ.get("VEQTA_PERF_P4") == "1"
+P5_ONLY = os.environ.get("VEQTA_PERF_P5") == "1"
+P5_INDEX = "tasks_notice_order_idx"
 P4_BASE = "c25b63cda30229ad39ae6a94d443bb659e2a6b1c"
 
 
@@ -884,6 +886,287 @@ def inventory():
             emit("INDEX", table=table, index=index, definition=definition, bytes=size)
 
 
+
+def p5_indexes():
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT indexname, indexdef, pg_relation_size(indexname::regclass)
+            FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'tasks_notification'
+            ORDER BY indexname
+        """)
+        return cursor.fetchall()
+
+
+def p5_ddl(create):
+    started = perf_counter()
+    with connection.cursor() as cursor:
+        if create:
+            cursor.execute(f"CREATE INDEX {P5_INDEX} ON tasks_notification "
+                           "(recipient_id, created_at DESC, id DESC)")
+        else:
+            cursor.execute(f"DROP INDEX public.{P5_INDEX}")
+    return round((perf_counter() - started) * 1000, 3)
+
+
+def p5_read(profile, variant, label, fn, facts):
+    expected = facts(fn())
+    times, sql_times, counts, peaks = [], [], [], []
+    for trial in range(5):
+        result, meter, elapsed = measure(fn)
+        assert facts(result) == expected
+        if trial == 0:
+            plans(profile, f"p5_{variant}_{label}", meter)
+        times.append(round(elapsed, 3))
+        sql_times.append(round(meter.sql_ms, 3))
+        counts.append(meter.count)
+    for _ in range(3):
+        tracemalloc.start()
+        result = fn()
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert facts(result) == expected
+        peaks.append(peak)
+    assert len(set(counts)) == 1
+    emit("P5_READ", profile=profile, variant=variant, route=label, samples_ms=times,
+         median_ms=statistics.median(times), sql_median_ms=statistics.median(sql_times),
+         sql=counts[0], memory_peaks=peaks, memory_median=statistics.median(peaks),
+         result=expected)
+    return expected, counts[0]
+
+
+def p5_visibility(owner, restricted, light, hot, start, end):
+    # Equal created_at across the entire synthetic journal; mixed read states.
+    events = list(TaskEvent.objects.filter(kind=Kind.COMMENT, task__title__startswith="PERF ", text="Проверено")
+                  .order_by("pk").values_list("pk", flat=True)[start:end])
+    assert len(events) == end - start
+    Notification.objects.filter(recipient=owner, event_id__in=events).update(created_at=NOW)
+    Notification.objects.bulk_create([
+        Notification(recipient=restricted, event_id=pk, kind="overdue",
+                     management_only=i % 5 != 0, created_at=NOW, read_at=NOW if i % 3 else None)
+        for i, pk in enumerate(events, start)
+    ], batch_size=1000)
+    # Document audience exclusion, independent of management-only exclusion.
+    attachments = TaskEvent.objects.bulk_create([
+        TaskEvent(task=hot, actor=owner, kind=Kind.DOCUMENT_ATTACHED, created_at=NOW)
+        for _ in range(min(100, end - start))
+    ])
+    Notification.objects.bulk_create([
+        Notification(recipient=restricted, event=event, kind="event", created_at=NOW)
+        for event in attachments
+    ])
+    if start == 0:
+        Notification.objects.bulk_create([
+            Notification(recipient=light, event_id=pk, kind="event", created_at=NOW)
+            for pk in events[:12]
+        ])
+    with connection.cursor() as cursor:
+        cursor.execute("ANALYZE")
+
+
+def p5_reads(profile, variant, users):
+    results = {}
+    for label, user in users:
+        user = User.objects.get(pk=user.pk)
+        user.has_perm("tasks.view_task")
+        client = Client()
+        client.force_login(user)
+        total = available_notifications(user).count()
+        raw = Notification.objects.filter(recipient=user).count()
+        expected = list(available_notifications(user).values_list("pk", flat=True))
+        assert len(expected) == len(set(expected)) == total
+        emit("P5_VISIBILITY", profile=profile, variant=variant, audience=label,
+             raw=raw, visible=total, hidden=raw-total)
+        results[f"{label}_count"] = p5_read(
+            profile, variant, f"{label}_count", lambda user=user: available_notifications(user).count(),
+            lambda result: result)
+        results[f"{label}_unread"] = p5_read(
+            profile, variant, f"{label}_unread",
+            lambda user=user: available_notifications(user).filter(read_at__isnull=True).count(),
+            lambda result: result)
+        offsets = sorted({0, max(0, (total // 50) * 25), max(0, ((total - 1) // 25) * 25)})
+        for offset in offsets:
+            def page(user=user, offset=offset):
+                return list(available_notifications(user).select_related("event__task")[offset:offset+25])
+
+            def page_facts(items):
+                return [(item.pk, item.read_at) for item in items]
+
+            key = f"{label}_{offset}"
+            results[key] = p5_read(profile, variant, key, page, page_facts)
+            assert [pk for pk, _ in results[key][0]] == expected[offset:offset+25]
+
+            def request(client=client, offset=offset):
+                response = client.get(reverse("tasks:notifications"), {"page": offset//25+1})
+                assert response.status_code == 200
+                return response
+
+            def http_facts(response):
+                page = response.context["page"]
+                html = re.sub(rb'(name="csrfmiddlewaretoken" value=")[^"]+(")', rb'\g<1>CSRF\g<2>',
+                              response.content)
+                return (page_facts(page), page.paginator.count,
+                        response.context["unread_notifications"], hashlib.sha256(html).hexdigest())
+
+            results[f"{key}_http"] = p5_read(profile, variant, f"{key}_http", request, http_facts)
+            assert results[f"{key}_http"][0][0] == results[key][0]
+        assert list(available_notifications(user).values_list("pk", flat=True)) == expected
+    return results
+
+
+class P5WriteMeter(Measure):
+    def __init__(self):
+        super().__init__()
+        self.write_ms = Counter()
+        self.write_count = Counter()
+
+    def __call__(self, execute, sql, params, many, context):
+        started = perf_counter()
+        try:
+            return super().__call__(execute, sql, params, many, context)
+        finally:
+            verb = sql.split(None, 1)[0].upper()
+            if verb in ("INSERT", "UPDATE", "DELETE"):
+                self.write_ms[verb] += (perf_counter() - started) * 1000
+                self.write_count[verb] += 1
+
+
+def p5_write(profile, variant, label, fn, cleanup, *, outer=True, trials=3):
+    results, rows = [], []
+    for _ in range(trials):
+        meter = P5WriteMeter()
+        commits = []
+        real_commit = connection.commit
+
+        def commit():
+            started = perf_counter()
+            try:
+                return real_commit()
+            finally:
+                commits.append((perf_counter() - started) * 1000)
+
+        started = perf_counter()
+        with patch.object(connection, "commit", side_effect=commit), connection.execute_wrapper(meter):
+            if outer:
+                with transaction.atomic():
+                    result = fn()
+            else:
+                result = fn()
+        elapsed = (perf_counter() - started) * 1000
+        results.append(result)
+        rows.append({"wall_ms": round(elapsed, 3), "sql": meter.count,
+                     "sql_ms": round(meter.sql_ms, 3), "write_count": meter.write_count,
+                     "write_ms": {key: round(value, 3) for key, value in meter.write_ms.items()},
+                     "commits": len(commits), "commit_ms": round(sum(commits), 3)})
+        cleanup()
+    assert all(result == results[0] for result in results)
+    assert len({row["sql"] for row in rows}) == 1
+    emit("P5_WRITE", profile=profile, variant=variant, route=label, samples=rows,
+         median_ms=statistics.median(row["wall_ms"] for row in rows),
+         median_commit_ms=statistics.median(row["commit_ms"] for row in rows), result=results[0])
+    return results[0], rows[0]["sql"]
+
+
+def p5_writes(profile, variant, owner, hot, light, event):
+    results = {}
+    # Use an event whose actor differs from the recipient, and avoid the seeded owner fact.
+    def single():
+        deliver_event(event)
+        return Notification.objects.filter(event=event, recipient=owner, kind="event").count()
+
+    results["single"] = p5_write(profile, variant, "single", single,
+                                 lambda: Notification.objects.filter(event=event).delete())
+    assert results["single"][0] == 1
+    anchor = hot.events.get(kind=Kind.REGISTERED)
+    notice, _ = Notification.objects.get_or_create(
+        recipient=owner, event=anchor, kind="overdue",
+        defaults={"management_only": True, "created_at": NOW, "read_at": NOW},
+    )
+    def promote():
+        counts = Counter(created=0, existing=0, promoted=0)
+        deliver_time(anchor.pk, Notification.Kind.OVERDUE, owner.pk, [owner.pk], NOW, counts)
+        notice.refresh_from_db()
+        assert not notice.management_only and notice.read_at == NOW
+        return dict(counts)
+
+    results["promotion"] = p5_write(profile, variant, "promotion", promote,
+                                     lambda: Notification.objects.filter(pk=notice.pk).update(management_only=True))
+    notice.delete()
+    assert results["promotion"][0]["promoted"] == 1
+    client = Client()
+    client.force_login(owner)
+    unread = available_notifications(owner).filter(read_at__isnull=True)
+    ids = list(unread.values_list("pk", flat=True))
+    def mark_one():
+        response = client.post(reverse("tasks:notification_read", args=[ids[0]]))
+        assert response.status_code == 302
+        return Notification.objects.filter(pk=ids[0], read_at__isnull=False).count()
+
+    def mark_all():
+        response = client.post(reverse("tasks:notifications_read_all"))
+        assert response.status_code == 302
+        return unread.count()
+
+    results["read_one"] = p5_write(profile, variant, "read_one", mark_one,
+                                    lambda: Notification.objects.filter(pk=ids[0]).update(read_at=None))
+    def restore_read():
+        for offset in range(0, len(ids), 1000):
+            Notification.objects.filter(pk__in=ids[offset:offset+1000]).update(read_at=None)
+
+    results["read_all"] = p5_write(profile, variant, "read_all", mark_all, restore_read)
+    assert results["read_all"][0] == 0
+    assert unread.count() == len(ids)
+    if profile == "stress":
+        temporal_notices = Notification.objects.filter(kind__in=("due_soon", "overdue", "wait_due")).exclude(
+            recipient_id=light.pk)
+        # Restrict cleanup to facts created by this command, not the visibility fixture.
+        before = set(temporal_notices.values_list("pk", flat=True))
+        def sync():
+            errors = []
+            counts = sync_time_notifications(NOW, report=errors.append)
+            assert not errors, errors[:5]
+            return dict(counts)
+
+        def cleanup():
+            created = [pk for pk in temporal_notices.values_list("pk", flat=True) if pk not in before]
+            Notification.objects.filter(pk__in=created).delete()
+
+        results["first"] = p5_write(profile, variant, "first", sync, cleanup, outer=False)
+        sync()
+        results["repeat"] = p5_write(profile, variant, "repeat", sync, lambda: None, outer=False)
+        assert results["repeat"][0]["created"] == results["repeat"][0]["promoted"] == 0
+        concurrent_probe()
+        cleanup()
+    return results
+
+
+def p5_compare(profile, owner, restricted, light, hot):
+    original = p5_indexes()
+    installed = any(row[0] == P5_INDEX for row in original)
+    if installed:
+        p5_ddl(False)
+    try:
+        # Both variants use real commits, not rollback-only timing. No index
+        # forcing. Read fixtures restored between write samples.
+        users = (("heavy", owner), ("restricted", restricted), ("light", light))
+        event = TaskEvent.objects.create(task=hot, actor=light, kind=Kind.COMMENT, text="P5 delivery")
+        before = p5_reads(profile, "base", users)
+        before_write = p5_writes(profile, "base", owner, hot, light, event)
+        elapsed = p5_ddl(True)
+        indexes = p5_indexes()
+        emit("P5_BUILD", profile=profile, ms=elapsed, indexes=indexes)
+        after = p5_reads(profile, "candidate", users)
+        after_write = p5_writes(profile, "candidate", owner, hot, light, event)
+        assert before == after, (profile, "read mismatch")
+        assert before_write == after_write, (profile, "write mismatch")
+        emit("P5_EQUAL", profile=profile, reads=len(before), writes=before_write, equal=True)
+    finally:
+        if any(row[0] == P5_INDEX for row in p5_indexes()):
+            p5_ddl(False)
+        if installed:
+            p5_ddl(True)
+    assert [(row[0], row[1]) for row in p5_indexes()] == [(row[0], row[1]) for row in original]
+
+
 def database_profiles():
     owner = actor("perf-manager-0", True)
     employees = [actor(f"perf-worker-{i}") for i in range(12)]
@@ -892,6 +1175,11 @@ def database_profiles():
     kind = DocumentType.objects.create(code="perf_meta", name="PERF метаданные")
     client = Client()
     client.force_login(owner)
+    if P5_ONLY:
+        restricted = actor("perf-p5-restricted")
+        restricted.user_permissions.remove(Permission.objects.get(
+            content_type__app_label="documents", codename="view_document"))
+        light = actor("perf-p5-light")
     old_n = 0
     managers = 1
     p3_budgets = None
@@ -904,6 +1192,11 @@ def database_profiles():
             actor(f"perf-manager-{i}", True)
         managers = target_managers
         hot, hot_doc = seed(old_n, n, candidates, history, owner, employees, dirs, org, kind)
+        if P5_ONLY:
+            p5_visibility(owner, restricted, light, hot, old_n, n)
+            p5_compare(name, owner, restricted, light, hot)
+            old_n = n
+            continue
         old_n = n
         emit("DATA", profile=name, tasks=Task.objects.count(), documents=Document.objects.count(),
              task_events=TaskEvent.objects.count(), document_events=DocumentEvent.objects.count(),
@@ -1282,7 +1575,7 @@ emit("ENV", postgres=connection.pg_version, python=os.sys.version, rss_kib=resou
 if P4_ONLY:
     p4_profiles()
 else:
-    if not P3_ONLY:
+    if not P3_ONLY and not P5_ONLY:
         file_profiles()
     database_profiles()
 emit("DONE", rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
