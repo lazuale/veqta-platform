@@ -1327,6 +1327,10 @@ def p6_registry_reads(profile, variant, client, hot, dirs, kind, org, special_ty
         page = Paginator(queryset(), 25).get_page(filters.get("page"))
         offset = (page.number - 1) * 25
         assert page.paginator.count == len(ids)
+        if label == "picker_special":
+            pending = Document.objects.get(relative_path="П6 каталог/малый/ожидание.txt")
+            replaced = Document.objects.get(relative_path="П6 каталог/малый/заменён.txt")
+            assert pending.pk not in ids and replaced.pk in ids
         results[label+"_order"] = hashlib.sha256(json.dumps(ids).encode()).hexdigest()
         results[label+"_count"] = p6_read(profile, variant, label+"_count",
                                           lambda queryset=queryset: queryset().count(), lambda x: x)
@@ -1379,7 +1383,7 @@ def p6_archive_reads(profile, variant, client):
     for label, path, folder_number, doc_number in routes:
         label = "archive_"+label
         folders, originals = archive_entries(path)
-        all_folders = list(folders)
+        all_folders = list(folders.all())
         all_originals = list(originals.values_list("pk", flat=True))
         assert len(set(all_folders)) == len(all_folders)
         assert len(set(all_originals)) == len(all_originals)
@@ -1390,10 +1394,10 @@ def p6_archive_reads(profile, variant, client):
         fo, do = (folder_page.number-1)*25, (doc_page.number-1)*25
         results[label+"_all"] = hashlib.sha256(json.dumps([all_folders, all_originals]).encode()).hexdigest()
         for suffix, fn, facts in (
-            ("folder_count", folders.count, lambda x: x),
-            ("original_count", originals.count, lambda x: x),
-            ("folders", lambda folders=folders, fo=fo: list(folders[fo:fo+25]), lambda x: x),
-            ("originals", lambda originals=originals, do=do: list(originals[do:do+25]), p6_archive_facts),
+            ("folder_count", lambda folders=folders: folders.all().count(), lambda x: x),
+            ("original_count", lambda originals=originals: originals.all().count(), lambda x: x),
+            ("folders", lambda folders=folders, fo=fo: list(folders.all()[fo:fo+25]), lambda x: x),
+            ("originals", lambda originals=originals, do=do: list(originals.all()[do:do+25]), p6_archive_facts),
         ):
             results[label+"_"+suffix] = p6_read(profile, variant, label+"_"+suffix, fn, facts)
         assert results[label+"_folders"][0] == all_folders[fo:fo+25]
