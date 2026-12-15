@@ -92,7 +92,13 @@ class TaskDocumentUploadTests(TransactionTestCase):
         self.assertEqual(self.post(ticket).status_code, 302)
         self.assertEqual(self.post(ticket, role="result").status_code, 409)
         self.assertEqual(Document.objects.count(), 1)
-        self.assertEqual(self.task.events.filter(kind="document_attached").count(), 1)
+        event = self.task.events.get(kind="document_attached")
+        self.assertEqual(event.actor_id, document.registered_by_id)
+        self.assertEqual(event.details, {
+            "version": 1, "document_id": document.pk, "role": "basis",
+            "document_title": document.title, "document_sha256": document.sha256,
+            "registration_id": str(TaskDocumentRegistration.objects.get().pk),
+        })
         self.assertFalse(list(self.staging.iterdir()))
         self.task.refresh_from_db()
         self.assertEqual(self.task.version, 2)

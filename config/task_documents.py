@@ -41,7 +41,7 @@ from documents.views import (
     _submit_original,
 )
 from tasks.models import DocumentRole, Task, TaskDocument, TaskDocumentRegistration, TaskEvent
-from tasks.services import OPEN_STATUSES, TaskConflict, active_actor, can_complete
+from tasks.services import OPEN_STATUSES, TaskConflict, active_actor, can_complete, record_document_link
 
 
 @transaction.atomic
@@ -75,25 +75,11 @@ def change_task_document(
         raise TaskConflict("Задача изменилась. Проверьте её актуальное состояние.")
     # Блокируем тот же Document, что и операции архивного жизненного цикла.
     document = Document.objects.select_for_update().get(pk=document_id)
-    link = TaskDocument.objects.filter(task=task, document=document, role=role)
-    if attaching:
-        if document.is_deleted or pending_movements(document).exists():
-            raise TaskConflict("Оригинал удалён или его перемещение ещё не завершено.")
-        if link.exists():
-            raise TaskConflict("Документ уже прикреплён с этим назначением.")
-        TaskDocument.objects.create(task=task, document=document, role=role)
-    else:
-        if not link.exists():
-            raise TaskConflict("Связь уже отсутствует.")
-        link.delete()
-    task.version += 1
-    task.save(update_fields=["version"])
-    TaskEvent.objects.create(
-        task=task, actor=actor, kind=kind, text=text, command_key=command_key,
-        details=details | {
-            "document_title": document.title,
-            "document_sha256": document.sha256,
-        },
+    if attaching and (document.is_deleted or pending_movements(document).exists()):
+        raise TaskConflict("Оригинал удалён или его перемещение ещё не завершено.")
+    record_document_link(
+        task=task, document=document, actor_id=actor.pk, kind=kind,
+        role=role, text=text, command_key=command_key,
     )
     return task
 
@@ -288,18 +274,10 @@ def finish_task_original(key, context=None, *, require_cleanup=False):
             if task.deleted_at is not None or task.status not in OPEN_STATUSES:
                 raise ValidationError("Нарушен контекст незавершённой регистрации задачи.")
             document = _publish_registration(registration, archive, staging)
-            TaskDocument.objects.create(task=task, document=document, role=intent.role)
-            TaskEvent.objects.create(
-                task=task, actor_id=document.registered_by_id,
-                kind=TaskEvent.Kind.DOCUMENT_ATTACHED,
-                details={
-                    "version": task.version, "document_id": document.pk, "role": intent.role,
-                    "document_title": document.title, "document_sha256": document.sha256,
-                    "registration_id": str(key),
-                },
+            record_document_link(
+                task=task, document=document, actor_id=document.registered_by_id,
+                kind=TaskEvent.Kind.DOCUMENT_ATTACHED, role=intent.role, registration_id=key,
             )
-            task.version += 1
-            task.save(update_fields=["version"])
     _cleanup_registration(
         document, staging / f"{key.hex}.part", archive, already_registered=already_registered,
         require_cleanup=require_cleanup,
