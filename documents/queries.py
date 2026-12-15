@@ -1,8 +1,9 @@
 """Фильтрация реестра архивных оригиналов и контекстного подбора."""
 
-from django.db.models import Q
+from django.db.models import CharField, Exists, Func, OuterRef, Q, Value
+from django.db.models.functions import Substr
 
-from .models import Document
+from .models import Document, DocumentMovement
 
 
 def registry_documents(form, *, deleted=False):
@@ -33,3 +34,31 @@ def registry_documents(form, *, deleted=False):
     else:
         documents = documents.none()
     return documents
+
+
+# Служебные корни находятся вне рабочего archive; не допускаем их и как
+# пользовательские корневые компоненты навигации.
+PRIVATE_ROOTS = ("staging", "trash")
+
+
+def archive_entries(path):
+    """Два набора непосредственных потомков сохранённого каталога."""
+    prefix = f"{path}/" if path else ""
+    documents = Document.objects.filter(is_deleted=False)
+    for name in PRIVATE_ROOTS:
+        documents = documents.exclude(relative_path__istartswith=f"{name}/")
+    if prefix:
+        documents = documents.filter(relative_path__startswith=prefix)
+    entries = documents.annotate(entry_name=Substr("relative_path", len(prefix) + 1))
+    folders = (
+        entries.filter(entry_name__contains="/")
+        .annotate(folder_name=Func("entry_name", Value("/"), Value(1),
+                                   function="SPLIT_PART", output_field=CharField()))
+        .order_by("folder_name").values_list("folder_name", flat=True).distinct()
+    )
+    originals = (
+        entries.exclude(entry_name__contains="/")
+        .annotate(movement_pending=Exists(DocumentMovement.pending_for(OuterRef("pk"))))
+        .order_by("entry_name", "pk")
+    )
+    return folders, originals

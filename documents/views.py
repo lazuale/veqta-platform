@@ -3,6 +3,7 @@ import logging
 import os
 import stat
 import subprocess
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from django.contrib.auth.decorators import login_required, permission_required
@@ -11,8 +12,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
 from django.forms.models import model_to_dict
-from django.http import FileResponse, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
@@ -28,7 +30,7 @@ from .forms import (
     DocumentReplacementForm,
 )
 from .models import Document, DocumentMovement, DocumentRegistration
-from .queries import registry_documents
+from .queries import PRIVATE_ROOTS, archive_entries, registry_documents
 from .reclassification import (
     ReclassificationConflict,
     classification_snapshot,
@@ -47,6 +49,7 @@ from .registration import (
     registration_payload,
 )
 from .storage import StagedFile, archive_original_path, stage_upload, storage_roots, trash_root
+from .validators import validate_archive_component
 
 
 @never_cache
@@ -60,6 +63,42 @@ def index(request, *, deleted=False):
     return render(request, "documents/index.html", {
         "form": form, "page": page, "deleted": deleted,
         "registry_url": "documents:trash" if deleted else "documents:index",
+    })
+
+
+@never_cache
+@login_required
+@permission_required("documents.view_document", raise_exception=True)
+@require_safe
+def archive(request):
+    path = request.GET.get("path", "")
+    parts = path.split("/") if path else []
+    try:
+        if len(path) > 512 or (parts and parts[0].casefold() in PRIVATE_ROOTS):
+            raise ValidationError("Недопустимый каталог.")
+        for part in parts:
+            validate_archive_component(part)
+    except ValidationError as error:
+        raise Http404("Недопустимый каталог архива.") from error
+
+    folders, originals = archive_entries(path)
+    folder_page = Paginator(folders, 25).get_page(request.GET.get("folders"))
+    page = Paginator(originals, 25).get_page(request.GET.get("page"))
+    if path and not (folder_page.paginator.count or page.paginator.count):
+        raise Http404("Каталог зарегистрированных оригиналов не найден.")
+
+    root_url = reverse("documents:archive")
+
+    def folder_url(components):
+        return root_url + "?" + urlencode({"path": "/".join(components)}) if components else root_url
+
+    return render(request, "documents/archive.html", {
+        "path": path,
+        "breadcrumbs": [(part, folder_url(parts[:index + 1])) for index, part in enumerate(parts)],
+        "parent_url": folder_url(parts[:-1]) if parts else "",
+        "folder_page": folder_page,
+        "folder_links": [(name, folder_url([*parts, name])) for name in folder_page],
+        "page": page,
     })
 
 

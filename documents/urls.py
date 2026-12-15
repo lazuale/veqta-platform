@@ -6,6 +6,7 @@ app_name = "documents"
 
 urlpatterns = [
     path("", views.index, name="index"),
+    path("archive/", views.archive, name="archive"),
     path("trash/", views.index, {"deleted": True}, name="trash"),
     path("register/", views.register, name="register"),
     path("register/batch/", views.register_batch, name="register_batch"),

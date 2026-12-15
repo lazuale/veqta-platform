@@ -14,10 +14,7 @@
             </div>
         {% endif %}
     </header>
-    <nav class="nav nav-tabs mb-3" aria-label="Раздел архива">
-        <a class="nav-link{% if not deleted %} active{% endif %}" {% if not deleted %}aria-current="page"{% endif %} href="{% url 'documents:index' %}">Рабочий архив</a>
-        <a class="nav-link{% if deleted %} active{% endif %}" {% if deleted %}aria-current="page"{% endif %} href="{% url 'documents:trash' %}">Корзина</a>
-    </nav>
+    {% include "documents/archive_nav.html" %}
     <form class="row g-2 align-items-start mb-3"
           method="get" action="{% url registry_url %}"
           hx-get="{% url registry_url %}" hx-target="#document-registry"

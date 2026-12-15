@@ -175,6 +175,54 @@ class DocumentMovementTests(TransactionTestCase):
         self.assertEqual(result.events.count(), 2)
         self.assertTrue(DocumentMovement.objects.get(pk=operation.pk).completed)
 
+    def test_archive_follows_committed_lifecycle_and_marks_pending(self):
+        self.client.force_login(self.actor)
+        url = reverse("documents:archive")
+        old_folder = self.document.relative_path.rsplit("/", 1)[0]
+        self.assertEqual(list(self.client.get(url, {"path": old_folder}).context["page"]), [self.document])
+        metadata = self.metadata("Годовой контекст")
+        metadata.document_date = date(2027, 1, 14)
+        operation = prepare_reclassification(
+            actor=self.actor, document_id=self.document.pk, metadata=metadata,
+        )
+        new_folder = operation.target_path.rsplit("/", 1)[0]
+        pending = self.client.get(url, {"path": old_folder})
+        self.assertTrue(pending.context["page"][0].movement_pending)
+        self.assertContains(pending, "Перемещение не завершено")
+        self.assertEqual(self.client.get(url, {"path": new_folder}).status_code, 404)
+        with (
+            patch("documents.reclassification.remove_previous_archive_link", side_effect=OSError("interrupted")),
+            self.assertRaises(OSError),
+        ):
+            finish_reclassification(operation.pk)
+        self.assertEqual(self.client.get(url, {"path": old_folder}).status_code, 404)
+        applied = self.client.get(url, {"path": new_folder})
+        self.assertTrue(applied.context["page"][0].movement_pending)
+        self.document = finish_reclassification(operation.pk)
+        self.assertFalse(self.client.get(url, {"path": new_folder}).context["page"][0].movement_pending)
+        old = finish_reclassification(self.replacement().pk)
+        new = old.replaced_by
+        old_folder = old.relative_path.rsplit("/", 1)[0]
+        new_folder = new.relative_path.rsplit("/", 1)[0]
+        page = self.client.get(url, {"path": old_folder})
+        self.assertContains(page, "Заменён")
+        self.assertContains(page, old.relative_path.rsplit("/", 1)[1])
+        self.assertContains(page, reverse("documents:detail", args=[old.pk]))
+        self.assertIn(new, self.client.get(url, {"path": new_folder}).context["page"])
+        deleted = finish_reclassification(self.lifecycle(DocumentMovement.Kind.DELETED).pk)
+        self.assertEqual(deleted.pk, old.pk)
+        response = self.client.get(url, {"path": old_folder})
+        if old_folder == new_folder:
+            self.assertEqual(list(response.context["page"]), [new])
+        else:
+            self.assertEqual(response.status_code, 404)
+        self.assertIn(deleted, self.client.get(reverse("documents:trash")).context["page"])
+        restored = finish_reclassification(self.lifecycle(DocumentMovement.Kind.RESTORED).pk)
+        restored_folder = restored.relative_path.rsplit("/", 1)[0]
+        self.assertIn(restored, self.client.get(url, {"path": restored_folder}).context["page"])
+        self.assertEqual(restored.pk, old.pk)
+        self.assertFalse(restored.is_deleted)
+
     def test_permission_and_pending_exclusion(self):
         with self.assertRaises(PermissionDenied):
             prepare_reclassification(
