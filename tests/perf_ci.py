@@ -8,10 +8,12 @@ import statistics
 import subprocess
 import tracemalloc
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
@@ -22,7 +24,7 @@ from django.contrib.auth.models import Permission
 from django.core.files import File
 from django.core.files.uploadedfile import SimpleUploadedFile, UploadedFile
 from django.core.management import call_command
-from django.db import connection, transaction
+from django.db import close_old_connections, connection, connections, transaction
 from django.db.models import Count
 from django.test import Client, RequestFactory, override_settings
 from django.test.utils import setup_test_environment
@@ -46,7 +48,9 @@ from documents.reclassification import (
     prepare_reclassification,
 )
 from tasks.models import Notification, Task, TaskDocument, TaskEvent, TaskOrganization, TaskStatus
-from tasks.notification_times import sync_time_notifications
+from tasks.notification_times import due_anchor, sync_time_notifications
+from tasks.notifications import available_notifications
+from tasks.queries import completed_filter, management_summary, registered_filter
 from tasks.services import register_task
 
 User = get_user_model()
@@ -269,6 +273,124 @@ def temporal(profile, label):
     return counts
 
 
+def repeat_batch_probe(profile):
+    # Read-only A/B: только уже доставленные факты. Не заменяет прикладную реализацию.
+    def existing_batch(anchor_id, kind, personal_id, managers, now, counts):
+        recipients = set(managers)
+        if personal_id is not None:
+            recipients.add(personal_id)
+        rows = dict(Notification.objects.filter(
+            event_id=anchor_id, kind=kind, recipient_id__in=recipients,
+        ).values_list("recipient_id", "management_only"))
+        assert set(rows) == recipients
+        assert personal_id is None or not rows[personal_id]
+        counts["existing"] += len(rows)
+
+    original = temporal(profile, "ab_original")
+    with patch("tasks.notification_times.deliver_time", new=existing_batch):
+        alternate = temporal(profile, "ab_batch_read_only")
+    assert alternate == original and original["created"] == 0
+
+
+def anchor_probe(profile, task, label):
+    with transaction.atomic():
+        locked = Task.objects.select_for_update().get(pk=task.pk)
+        result, meter, elapsed = measure(lambda: due_anchor(locked))
+        assert result is not None
+        samples = [measure(lambda: due_anchor(locked))[2] for _ in range(5)]
+        emit("ANCHOR", profile=profile, route=label, events=locked.events.count(), sql=meter.count,
+             first_ms=round(elapsed, 3), warm_ms=round(statistics.median(samples), 3))
+        plans(profile, label, meter)
+
+
+def concurrent_probe():
+    barrier = Barrier(2)
+
+    def run():
+        close_old_connections()
+        try:
+            barrier.wait(timeout=15)
+            errors = []
+            counts, meter, elapsed = measure(lambda: sync_time_notifications(NOW, report=errors.append))
+            assert not errors
+            return {"counts": counts, "sql": meter.count, "ms": round(elapsed, 3)}
+        finally:
+            connections.close_all()
+
+    started = perf_counter()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: run(), range(2)))
+    assert all(r["counts"]["created"] == 0 for r in results)
+    emit("CONCURRENT", workers=results, wall_ms=round((perf_counter() - started) * 1000, 3))
+
+
+def movement_probe(owner):
+    period = (NOW.date().replace(day=1), NOW.date())
+    result, meter, elapsed = measure(lambda: management_summary(NOW, period=period))
+    emit("AB_MOVEMENT", variant="current_summary", sql=meter.count, ms=round(elapsed, 3),
+         counts=result["movement"])
+    plans("stress", "ab_summary", meter)
+
+    def alternative():
+        return {
+            "registered": Task.objects.filter(registered_filter(*period)).count(),
+            "completed": Task.objects.filter(completed_filter(*period)).count(),
+        }
+
+    movement, meter, elapsed = measure(alternative)
+    assert movement == result["movement"]
+    emit("AB_MOVEMENT", variant="separate_exists_where", sql=meter.count, ms=round(elapsed, 3), counts=movement)
+    plans("stress", "ab_movement_where", meter)
+    assert owner.is_active
+
+
+def index_probe(owner, reader, client):
+    # Все DDL только в откатываемой транзакции. Никаких постоянных индексов.
+    def sample(label, fn):
+        result, meter, elapsed = measure(fn)
+        samples = [measure(fn)[2] for _ in range(3)]
+        emit("AB_INDEX", variant=label, sql=meter.count, first_ms=round(elapsed, 3),
+             warm_ms=round(statistics.median(samples), 3))
+        plans("stress", label, meter)
+        return result
+
+    def unread(user):
+        return available_notifications(user).filter(read_at__isnull=True).count()
+
+    def inbox():
+        return list(available_notifications(owner).select_related("event__task")[:25])
+
+    def document_page():
+        response = client.get(reverse("documents:index"))
+        assert response.status_code == 200
+        return len(response.content)
+
+    def folder_page():
+        response = client.get(reverse("documents:archive"), {"path": "PERF/01/2026/02"})
+        assert response.status_code == 200
+        return len(response.content)
+
+    for user in (owner, reader):
+        user.has_perm("tasks.view_task")
+    for label, ddl, fn in (
+        ("unread_heavy", "CREATE INDEX perf_probe_unread ON tasks_notification (recipient_id, event_id) WHERE read_at IS NULL", lambda: unread(owner)),
+        ("unread_light", "CREATE INDEX perf_probe_unread ON tasks_notification (recipient_id, event_id) WHERE read_at IS NULL", lambda: unread(reader)),
+        ("inbox_order", "CREATE INDEX perf_probe_order ON tasks_notification (recipient_id, created_at DESC, id DESC)", inbox),
+        ("document_order", "CREATE INDEX perf_probe_doc_order ON documents_document (registered_at DESC, id DESC) WHERE NOT is_deleted", document_page),
+        ("archive_prefix", "CREATE INDEX perf_probe_prefix ON documents_document (relative_path varchar_pattern_ops) WHERE NOT is_deleted", folder_page),
+    ):
+        before = sample(label + "_before", fn)
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(ddl)
+            after = sample(label + "_probe", fn)
+            assert before == after
+            transaction.set_rollback(True)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'perf_probe_%%'")
+            assert cursor.fetchone()[0] == 0
+
+
 def inventory():
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -340,6 +462,9 @@ def database_profiles():
             _, meter, elapsed = measure(lambda: registration._check_duplicates("f" * 64, ()))
             emit("DUPLICATE", profile=name, sql=meter.count, elapsed_ms=round(elapsed, 3))
             plans(name, "duplicate", meter)
+        short = Task.objects.filter(title__startswith="PERF ", status=TaskStatus.IN_PROGRESS, due_at__lt=NOW).exclude(pk=hot.pk).order_by("pk").first()
+        anchor_probe(name, hot, "anchor_long")
+        anchor_probe(name, short, "anchor_short")
         temporal(name, "first")
         repeat = temporal(name, "repeat")
         assert repeat["created"] == 0 and repeat["promoted"] == 0
@@ -348,6 +473,11 @@ def database_profiles():
             temporal(name, "extra_manager")
             repeat = temporal(name, "repeat_extra_manager")
             assert repeat["created"] == 0
+            concurrent_probe()
+        if name == "stress":
+            repeat_batch_probe(name)
+            movement_probe(owner)
+            index_probe(owner, employees[0], client)
     inventory()
 
 
