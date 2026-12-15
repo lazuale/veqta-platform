@@ -1,8 +1,11 @@
 import hashlib
+import struct
+import zlib
+from base64 import b64decode
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -11,6 +14,19 @@ from django.urls import reverse
 
 from directories.models import Direction, Organization
 from documents.models import Document, DocumentEvent, DocumentType
+
+
+# Реальные 1x1 растровые оригиналы; библиотеки декодирования для тестов не нужны.
+PNG = b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+)
+JPEG = b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/"
+    "2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/"
+    "8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/"
+    "8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/"
+    "9oADAMBAAIRAxEAPwDi6KKK+ZP3E//Z"
+)
 
 
 class DocumentViewsTests(TestCase):
@@ -206,3 +222,171 @@ class DocumentViewsTests(TestCase):
                 original.unlink()
                 self.assertEqual(self.client.get(self.download_url).status_code, 503)
         self.assertEqual(self.client.get(self.download_url).status_code, 503)
+
+
+    def preview_original(self, archive, filename, payload, **metadata):
+        path = archive / filename
+        path.write_bytes(payload)
+        document = Document.objects.create(
+            title="Оригинал", document_type=self.kind, direction=self.direction,
+            organization_scope="common", document_date=date(2026, 12, 14),
+            registered_by=self.actor, original_filename=filename,
+            relative_path=filename, size_bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest(),
+            **metadata,
+        )
+        return document, path
+
+    def test_preview_raster_headers_and_download_preserve_original_bytes(self):
+        self.client.force_login(self.reader)
+        with TemporaryDirectory() as temporary:
+            archive = Path(temporary).resolve()
+            with patch("documents.views.storage_roots", return_value=(archive, archive / "staging")):
+                for name, payload, content_type in (
+                    ("image.PNG", PNG, "image/png"),
+                    ("image.jpg", JPEG, "image/jpeg"),
+                    ("image.jpeg", JPEG, "image/jpeg"),
+                ):
+                    with self.subTest(name=name):
+                        document, path = self.preview_original(archive, name, payload)
+                        url = reverse("documents:download", args=[document.pk])
+                        detail = self.client.get(reverse("documents:detail", args=[document.pk]))
+                        self.assertContains(detail, f"{url}?preview=1")
+                        self.assertContains(detail, "Скачать оригинал")
+                        response = self.client.get(url, {"preview": "1"})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertTrue(response.streaming)
+                        self.assertEqual(response["Content-Type"], content_type)
+                        self.assertTrue(response["Content-Disposition"].startswith("inline;"))
+                        self.assertEqual(int(response["Content-Length"]), len(payload))
+                        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+                        self.assertEqual(response["X-Frame-Options"], "DENY")
+                        self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-origin")
+                        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+                        self.assertEqual(
+                            response["Content-Security-Policy"],
+                            "sandbox; default-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+                        )
+                        self.assertIn("no-store", response["Cache-Control"])
+                        self.assertEqual(b"".join(response.streaming_content), payload)
+                        download = self.client.get(url)
+                        self.assertEqual(download["Content-Type"], "application/octet-stream")
+                        self.assertTrue(download["Content-Disposition"].startswith("attachment;"))
+                        self.assertEqual(b"".join(download.streaming_content), payload)
+                        self.assertEqual(path.read_bytes(), payload)
+                        document.refresh_from_db()
+                        self.assertEqual(document.sha256, hashlib.sha256(payload).hexdigest())
+                        self.assertEqual(document.relative_path, name)
+                        self.assertFalse(document.events.exists())
+
+    def test_preview_rejects_pdf_active_mismatched_and_truncated_formats(self):
+        self.client.force_login(self.reader)
+        with TemporaryDirectory() as temporary:
+            archive = Path(temporary).resolve()
+            with patch("documents.views.storage_roots", return_value=(archive, archive / "staging")):
+                for name, payload in (
+                    ("document.pdf", b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"),
+                    ("active.html", b"<html><script>alert(1)</script></html>"),
+                    ("active.svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>'),
+                    ("active.js", b"alert(1)"),
+                    ("office.xlsx", b"PK\x03\x04"),
+                    ("fake.png", b"<html><script>alert(1)</script></html>"),
+                    ("wrong.jpg", PNG),
+                    ("wrong.png", JPEG),
+                    ("truncated.png", PNG[:-12]),
+                    ("truncated.jpg", JPEG[:-2]),
+                    ("image.bin", PNG),
+                ):
+                    with self.subTest(name=name):
+                        document, _ = self.preview_original(archive, name, payload)
+                        url = reverse("documents:download", args=[document.pk])
+                        response = self.client.get(url, {"preview": "1"}, HTTP_ACCEPT="image/png")
+                        self.assertEqual(response.status_code, 415)
+                        self.assertFalse(response.streaming)
+                        self.assertTrue(response["Content-Type"].startswith("text/plain"))
+                        self.assertNotIn("Content-Disposition", response)
+                        download = self.client.get(url)
+                        self.assertTrue(download["Content-Disposition"].startswith("attachment;"))
+                        self.assertEqual(download["Content-Type"], "application/octet-stream")
+                        self.assertEqual(b"".join(download.streaming_content), payload)
+                        if name.endswith((".pdf", ".html", ".svg", ".js", ".xlsx", ".bin")):
+                            self.assertNotContains(
+                                self.client.get(reverse("documents:detail", args=[document.pk])), "?preview=1",
+                            )
+
+    def test_preview_permissions_exact_replaced_and_historical_id(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            archive, trash = root / "archive", root / "trash"
+            archive.mkdir()
+            trash.mkdir()
+            new, _ = self.preview_original(archive, "new.jpg", JPEG)
+            old, _ = self.preview_original(archive, "old.png", PNG, replaced_by=new)
+            deleted, _ = self.preview_original(trash, "deleted.png", PNG, is_deleted=True)
+            old_url = reverse("documents:download", args=[old.pk])
+            deleted_url = reverse("documents:download", args=[deleted.pk])
+            self.assertEqual(self.client.get(old_url, {"preview": "1"}).status_code, 302)
+            self.client.force_login(self.actor)
+            self.assertEqual(self.client.get(old_url, {"preview": "1"}).status_code, 403)
+            self.assertEqual(self.client.get(deleted_url, {"preview": "1", "historical": "1"}).status_code, 403)
+            self.client.force_login(self.reader)
+            with patch("documents.views.storage_roots", return_value=(archive, root / "staging")):
+                response = self.client.get(old_url, {"preview": "1"})
+                self.assertEqual(b"".join(response.streaming_content), PNG)
+                self.assertEqual(self.client.get(deleted_url, {"preview": "1"}).status_code, 404)
+                response = self.client.get(deleted_url, {"preview": "1", "historical": "1"})
+                self.assertEqual(response["Content-Type"], "image/png")
+                self.assertEqual(b"".join(response.streaming_content), PNG)
+                self.assertContains(
+                    self.client.get(reverse("documents:detail", args=[deleted.pk])),
+                    "?preview=1&amp;historical=1",
+                )
+
+    def test_preview_unavailable_size_and_unsafe_path_fail_closed(self):
+        self.client.force_login(self.reader)
+        with TemporaryDirectory() as temporary:
+            archive = Path(temporary).resolve()
+            document, path = self.preview_original(archive, "image.png", PNG)
+            url = reverse("documents:download", args=[document.pk])
+            with patch("documents.views.storage_roots", return_value=(archive, archive / "staging")):
+                path.write_bytes(PNG[:-1])
+                self.assertEqual(self.client.get(url, {"preview": "1"}).status_code, 503)
+                path.unlink()
+                self.assertEqual(self.client.get(url, {"preview": "1"}).status_code, 503)
+                other = archive / "other.png"
+                other.write_bytes(PNG)
+                path.symlink_to(other)
+                self.assertEqual(self.client.get(url, {"preview": "1"}).status_code, 503)
+                path.unlink()
+                path.mkdir()
+                self.assertEqual(self.client.get(url, {"preview": "1"}).status_code, 503)
+            with patch("documents.views.storage_roots", side_effect=OSError("SMB unavailable")):
+                self.assertEqual(self.client.get(url, {"preview": "1"}).status_code, 503)
+
+    def test_preview_reads_bounded_signature_and_closes_descriptor(self):
+        # Валидный PNG с большим tEXt-компонентом перед IEND.
+        text = b"Comment\x00" + b"x" * (1024 * 1024)
+        chunk = b"tEXt" + text
+        payload = PNG[:-12] + struct.pack(">I", len(text)) + chunk + struct.pack(">I", zlib.crc32(chunk)) + PNG[-12:]
+        self.client.force_login(self.reader)
+        with TemporaryDirectory() as temporary:
+            archive = Path(temporary).resolve()
+            document, path = self.preview_original(archive, "large.png", payload)
+            url = reverse("documents:download", args=[document.pk])
+            with path.open("rb") as handle:
+                tracked = Mock(spec=handle, wraps=handle)
+                tracked.name = handle.name
+                with (
+                    patch("documents.views.storage_roots", return_value=(archive, archive / "staging")),
+                    patch.object(Path, "open", return_value=tracked),
+                ):
+                    response = self.client.get(url, {"preview": "1"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual([call.args for call in tracked.read.call_args_list], [(16,), (12,)])
+                self.assertFalse(handle.closed)
+                chunks = iter(response.streaming_content)
+                first = next(chunks)
+                self.assertLess(len(first), len(payload))
+                self.assertEqual(first + b"".join(chunks), payload)
+                self.assertTrue(all(0 < call.args[0] <= response.block_size for call in tracked.read.call_args_list))
+                response.close()
+                self.assertTrue(handle.closed)

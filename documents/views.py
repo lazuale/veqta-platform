@@ -3,6 +3,7 @@ import logging
 import os
 import stat
 import subprocess
+from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
@@ -123,7 +124,36 @@ def detail(request, pk):
     return render(request, "documents/detail.html", {
         "document": document, "pending": pending, "related_tasks": related_tasks,
         "history": history,
+        "can_preview": bool(preview_type(document.original_filename)),
     })
+
+
+PREVIEW_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+ORIGINAL_CSP = "sandbox; default-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+
+
+def preview_type(filename):
+    return PREVIEW_TYPES.get(Path(filename).suffix.casefold())
+
+
+def verified_preview_type(file, document, path):
+    """Ограниченная проверка формата, не антивирус и не декодирование."""
+    content_type = preview_type(document.original_filename)
+    if not content_type or content_type != preview_type(path.name):
+        return None
+    header = file.read(16)
+    if content_type == "image/png":
+        if document.size_bytes < 45 or header != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+            return None
+        trailer = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+    else:
+        if document.size_bytes < 5 or not header.startswith(b"\xff\xd8\xff"):
+            return None
+        trailer = b"\xff\xd9"
+    file.seek(-len(trailer), os.SEEK_END)
+    matches = file.read(len(trailer)) == trailer
+    file.seek(0)
+    return content_type if matches else None
 
 
 @never_cache
@@ -149,10 +179,25 @@ def download(request, pk):
                 info = os.fstat(file.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size != document.size_bytes:
                     raise ValueError("Invalid original size or type")
+                preview = request.GET.get("preview") == "1"
+                content_type = "application/octet-stream"
+                if preview:
+                    content_type = verified_preview_type(file, document, path)
+                    if content_type is None:
+                        file.close()
+                        return HttpResponse(
+                            "Просмотр этого оригинала недоступен. Используйте скачивание.",
+                            status=415, content_type="text/plain; charset=utf-8",
+                        )
                 return FileResponse(
-                    file, as_attachment=True,
+                    file, as_attachment=not preview,
                     filename=document.original_filename if document.is_deleted else path.name,
-                    content_type="application/octet-stream",
+                    content_type=content_type,
+                    headers={
+                        "Content-Security-Policy": ORIGINAL_CSP,
+                        "Cross-Origin-Resource-Policy": "same-origin",
+                        "Referrer-Policy": "no-referrer",
+                    },
                 )
             except BaseException:
                 file.close()
