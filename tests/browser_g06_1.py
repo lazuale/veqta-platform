@@ -446,7 +446,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         expect(form).to_have_count(1)
         details = form.locator("xpath=ancestor::details[1]")
         if details.count() and not details.evaluate("(el) => el.open"):
-            details.locator("summary").click()
+            details.locator(":scope > summary").click()
         return form
 
     def assert_task_state(self, page, state):
@@ -509,7 +509,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
                         el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1
                     )"""))
                     expect(actions.get_by_role("link", name="Изменить сведения")).to_be_visible()
-                    expect(actions.get_by_role("link", name="Завершение")).to_be_visible()
+                    expect(page.locator("#completion > summary")).to_be_visible()
                 self.no_overflow(page)
                 expect(page.get_by_role("heading", name=title)).to_be_visible()
                 self.screenshot(page, f"g062-05-card-{width}x{height}")
@@ -1297,3 +1297,78 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         self.assertEqual((archive / original.relative_path).read_bytes(), b"Original source and result")
         self.assertFalse(list(staging.iterdir()))
         self.assertFalse(Notification.objects.filter(recipient=other, read_at__isnull=True).exists())
+
+    def test_fe02_workflow_evidence(self):
+        """Isolated evidence: desktop geometry and batch sizes 1, 5 and 20."""
+        from playwright.sync_api import expect
+
+        actor, _other, password, direction, kind, archive, staging = self.document_fixture()
+        task = register_task(**registration(
+            actor, direction, status=TaskStatus.IN_PROGRESS,
+            title="Сверка путевых листов участка Северный",
+            description="Проверить оригиналы путевых листов и устранить расхождения по рейсам.",
+            due_at=timezone.now()+timedelta(days=1),
+        ))
+        original = self.seed_original(actor, direction, kind, staging, "Акт сверки рейсов", "act.txt", b"act")
+        change_task_document(
+            task_id=task.pk, actor=actor, kind=TaskEvent.Kind.DOCUMENT_ATTACHED, version=task.version,
+            command_key=uuid4(), document_id=original.pk, role=DocumentRole.BASIS,
+        )
+        sizes = ((1024, 768), (1366, 768), (1440, 900), (1920, 1080))
+        with self.browser_page("fe02-workflow") as page:
+            self.login(page, actor, password)
+            for route, args, label in (
+                ("tasks:detail", [task.pk], "task"),
+                ("documents:detail", [original.pk], "original"),
+                ("documents:register", None, "register"),
+                ("documents:register_batch", None, "batch"),
+            ):
+                self.goto(page, route, args)
+                for width, height in sizes:
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.evaluate("window.scrollTo(0,0)")
+                    self.no_overflow(page)
+                    page.screenshot(path=self.output / f"fe02-{label}-{width}x{height}.png",
+                                    full_page=False, animations="disabled")
+                    report = page.evaluate("""() => {
+                        const box = e => {
+                            if (!e) return null;
+                            const r = e.getBoundingClientRect();
+                            return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom};
+                        };
+                        return {viewport:[innerWidth,innerHeight],height:document.documentElement.scrollHeight,
+                            header:box(document.querySelector('main header')),
+                            main:box(document.querySelector('main')),
+                            description:box([...document.querySelectorAll('main h2')]
+                                .find(e=>e.textContent.includes('Содержание и основание'))),
+                            completion:box(document.querySelector('#completion')),
+                            batchRows:[...document.querySelectorAll('fieldset')]
+                                .filter(e=>e.querySelector('input[type=file]')).map(box),
+                            submit:box(document.querySelector('button[type=submit].btn-primary')),
+                            closedDetails:document.querySelectorAll('main details:not([open])').length};
+                    }""")
+                    (self.output / f"fe02-{label}-{width}x{height}.json").write_text(
+                        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8",
+                    )
+            page.set_viewport_size({"width": 1366, "height": 768})
+            self.goto(page, "tasks:detail", [task.pk])
+            self.open_command(page, task.pk, "completed")
+            page.locator("#completion").scroll_into_view_if_needed()
+            self.screenshot(page, "fe02-command-completion")
+            for count in (1, 5, 20):
+                self.goto(page, "documents:register_batch")
+                self.fill_document(page, direction, kind, f"Проверка комплекта {count}")
+                expect(page.locator('input[type="file"]')).to_have_count(20)
+                for index in range(count):
+                    self.upload_bytes(
+                        page, f"#id_form-{index}-original", f"batch-{count}-{index}.txt",
+                        f"fe02 synthetic original {count}/{index}".encode(),
+                    )
+                self.screenshot(page, f"fe02-batch-{count}-before")
+                page.get_by_role("button", name="Зарегистрировать выбранные оригиналы").click()
+                expect(page.get_by_role("link", name=re.compile("^документ №"))).to_have_count(count)
+                self.screenshot(page, f"fe02-batch-{count}-result")
+                self.no_overflow(page)
+        self.assertEqual(Document.objects.count(), 27)
+        self.assertFalse(list(staging.iterdir()))
+        self.assertEqual(len([p for p in archive.rglob("*") if p.is_file()]), 27)

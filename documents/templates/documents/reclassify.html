@@ -1,6 +1,7 @@
 {% extends "portal/app_shell.html" %}
 {% block title %}Изменить классификацию — VEQTA{% endblock %}
 {% block content %}
+<div class="vq-form-standard">
 <header class="mb-3">
     <a class="small link-secondary" href="{% url 'documents:detail' document.pk %}">Документ № {{ document.pk }}</a>
     <h1 class="vq-page-title mt-2">Изменить классификацию</h1>
@@ -8,7 +9,7 @@
     <p class="small text-body-secondary">Имя и путь пересчитываются автоматически. Оригинал, идентификатор и история сохраняются.</p>
 </header>
 <form method="post" class="card" hx-history="false">
-    <div class="card-body">
+    <div class="card-body p-3">
         {% csrf_token %}
         {{ form.version }}
         {% if form.version.errors or form.non_field_errors %}
@@ -16,7 +17,7 @@
         {% endif %}
         <div class="row g-3">
             {% for field in form.visible_fields %}
-                <div class="{% if field.name == 'title' or field.name == 'organizations' %}col-12{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
+                <div class="{% if field.name == 'title' %}col-12{% elif field.name == 'document_date' or field.name == 'period_start' or field.name == 'period_end' %}col-12 col-md-4{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
             {% endfor %}
         </div>
         <p class="small text-body-secondary mt-3 mb-0">* Обязательные поля. Укажите дату документа или обе границы отчётного периода.</p>
@@ -26,4 +27,5 @@
         <button class="btn btn-primary" type="submit">Сохранить изменения</button>
     </div>
 </form>
+</div>
 {% endblock %}

@@ -1,0 +1,8 @@
+<details class="vq-command border rounded px-3 py-2" {% if action.form.is_bound %}open{% endif %}>
+                                <summary class="fw-semibold {% if action.form.kind == 'cancelled' or action.form.kind == 'deleted' %}text-danger{% endif %}">{{ label }}</summary>
+                                <p class="small text-body-secondary mt-2">{{ explanation }}</p>
+                                <form method="post" action="{{ action.url }}">
+                                    {% include "tasks/command_fields.html" %}
+                                    <button class="btn {% if action.form.kind == 'cancelled' or action.form.kind == 'deleted' %}btn-outline-danger{% else %}btn-outline-secondary{% endif %} mt-3" type="submit">{{ label }}</button>
+                                </form>
+                            </details>

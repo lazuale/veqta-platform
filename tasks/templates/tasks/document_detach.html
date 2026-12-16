@@ -1,6 +1,7 @@
 {% extends "portal/app_shell.html" %}
 {% block title %}Исключить связь — VEQTA{% endblock %}
 {% block content %}
+<div class="vq-form-short">
 <a class="small link-secondary" href="{{ back_url }}">З-{{ task.pk }} — {{ task.title }}</a>
 <h1 class="vq-page-title mt-2">Исключить связь</h1>
 <p class="text-break">{{ role_label }}: № {{ document.pk }} — {{ document.title }}</p>
@@ -17,4 +18,5 @@
         <button class="btn btn-outline-danger" type="submit">Исключить связь</button>
     </div>
 </form>
+</div>
 {% endblock %}

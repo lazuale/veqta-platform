@@ -1,8 +1,8 @@
 {% extends "portal/app_shell.html" %}
 {% block title %}{{ document.title }} — VEQTA{% endblock %}
 {% block content %}
-<a class="d-inline-flex align-items-center gap-2 small mb-3 link-offset-2" href="{% if request.GET.origin == 'archive' %}{% url 'documents:archive' %}{% querystring origin=None tasks=None history=None %}{% elif request.GET.origin == 'trash' or document.is_deleted %}{% url 'documents:trash' %}{% querystring origin=None tasks=None history=None %}{% else %}{% url 'documents:index' %}{% querystring origin=None tasks=None history=None %}{% endif %}"><span data-vq-icon="back" aria-hidden="true"></span> {% if request.GET.origin == 'archive' %}К каталогу{% elif request.GET.origin == 'trash' or document.is_deleted %}К корзине{% else %}К документам{% endif %}</a>
-<header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+<a class="d-inline-flex align-items-center gap-2 small mb-2 link-offset-2" href="{% if request.GET.origin == 'archive' %}{% url 'documents:archive' %}{% querystring origin=None tasks=None history=None %}{% elif request.GET.origin == 'trash' or document.is_deleted %}{% url 'documents:trash' %}{% querystring origin=None tasks=None history=None %}{% else %}{% url 'documents:index' %}{% querystring origin=None tasks=None history=None %}{% endif %}"><span data-vq-icon="back" aria-hidden="true"></span> {% if request.GET.origin == 'archive' %}К каталогу{% elif request.GET.origin == 'trash' or document.is_deleted %}К корзине{% else %}К документам{% endif %}</a>
+<header class="d-flex flex-wrap justify-content-between align-items-start gap-3 vq-page-heading">
     <div class="flex-grow-1 vq-workspace-heading text-break">
         <p class="small text-body-secondary mb-2">Документ № {{ document.pk }} · {{ document.document_type }}
             {% if document.is_deleted %}<span class="badge text-bg-secondary">Удалён</span>{% elif document.replaced_by_id %}<span class="badge text-bg-secondary">Заменён</span>{% else %}<span class="badge text-success-emphasis bg-success-subtle">Актуален</span>{% endif %}
@@ -39,46 +39,15 @@
         Операция {{ pending.pk }}. Обратитесь к администратору.
     </div>
 {% endif %}
-<div class="row g-3">
-    <aside class="col-lg-4 order-lg-2">
-        <section class="card" aria-labelledby="document-metadata">
-            <div class="card-body p-3 p-md-4">
-                <h2 class="h6 mb-3" id="document-metadata">Реквизиты</h2>
-                <dl class="mb-0">
-            <dt class="small text-body-secondary">Направление</dt><dd class="mb-3 text-break">{{ document.direction }}</dd>
-            <dt class="small text-body-secondary">Организации</dt><dd class="mb-3 text-break">{% if document.organization_scope == 'common' %}Общие{% else %}{{ document.organizations.all|join:", " }}{% endif %}</dd>
-            <dt class="small text-body-secondary">Дата документа</dt><dd class="mb-3 text-break">{{ document.document_date|date:"d.m.Y"|default:"—" }}</dd>
-            {% if document.period_start %}
-                <dt class="small text-body-secondary">Отчётный период</dt><dd class="mb-3 text-break">{{ document.period_start|date:"d.m.Y" }} – {{ document.period_end|date:"d.m.Y" }}</dd>
-            {% endif %}
-            <dt class="small text-body-secondary">Зарегистрировал</dt><dd class="mb-3 text-break">{{ document.registered_by.get_full_name|default:document.registered_by.username }}</dd>
-            <dt class="small text-body-secondary">Дата регистрации</dt><dd class="mb-3 text-break">{{ document.registered_at|date:"d.m.Y H:i" }}</dd>
-                </dl>
-                <div class="d-grid gap-2">
-        {% if perms.tasks.view_task and perms.tasks.add_task and not pending and not document.is_deleted %}
-            <a class="btn btn-outline-primary" href="{% url 'document_task_register' document.pk %}">Создать задачу</a>
-        {% endif %}
-        {% if perms.documents.change_document and not pending %}
-            {% if document.is_deleted %}
-                <a class="btn btn-primary" href="{% url 'documents:restore' document.pk %}">Восстановить</a>
-            {% else %}
-                <a class="btn btn-outline-secondary" href="{% url 'documents:reclassify' document.pk %}">Изменить классификацию</a>
-                {% if perms.documents.add_document and not document.replaced_by_id %}<a class="btn btn-outline-secondary" href="{% url 'documents:replace' document.pk %}">Заменить оригинал</a>{% endif %}
-                <a class="btn btn-outline-danger" href="{% url 'documents:delete' document.pk %}">Удалить</a>
-            {% endif %}
-        {% endif %}
-                </div>
-            </div>
-        </section>
-    </aside>
-    <div class="col-lg-8 order-lg-1">
+<div class="vq-detail-layout">
+    <div class="vq-detail-main">
         <section class="card mb-3" aria-labelledby="document-original">
             <div class="card-body p-3 p-md-4">
-                <h2 class="h6 mb-3" id="document-original">Архивный оригинал</h2>
+                <h2 class="h6 fw-semibold mb-3" id="document-original">Архивный оригинал</h2>
                 <dl class="mb-0 text-break">
-                    <dt class="small text-body-secondary">Исходное имя</dt><dd>{{ document.original_filename }}</dd>
-                    <dt class="small text-body-secondary">Путь в архиве</dt><dd>{{ document.relative_path }}</dd>
-                    <dt class="small text-body-secondary">Размер</dt><dd class="mb-0">{{ document.size_bytes|filesizeformat }} · {{ document.size_bytes }} байт</dd>
+                    <dt class="small fw-normal text-body-secondary">Исходное имя</dt><dd>{{ document.original_filename }}</dd>
+                    <dt class="small fw-normal text-body-secondary">Путь в архиве</dt><dd>{{ document.relative_path }}</dd>
+                    <dt class="small fw-normal text-body-secondary">Размер</dt><dd class="mb-0">{{ document.size_bytes|filesizeformat }} · {{ document.size_bytes }} байт</dd>
                 </dl>
                 <details class="border-top pt-3 mt-3">
                     <summary class="fw-semibold small">Контроль целостности · SHA-256</summary>
@@ -88,11 +57,11 @@
         </section>
 {% if perms.tasks.view_task %}
 <section class="card mb-3" aria-labelledby="document-tasks">
-    <div class="card-header bg-body"><h2 class="h6 mb-0" id="document-tasks">Связанные задачи</h2></div>
+    <div class="card-header bg-body"><h2 class="h6 fw-semibold mb-0" id="document-tasks">Связанные задачи</h2></div>
     <ul class="list-group list-group-flush">
         {% for link in related_tasks %}
             <li class="list-group-item text-break">
-                <a href="{% url 'tasks:detail' link.task_id %}">З-{{ link.task_id }} — {{ link.task.title }}</a>
+                <a class="vq-record-link" href="{% url 'tasks:detail' link.task_id %}">З-{{ link.task_id }} — {{ link.task.title }}</a>
                 <div class="small text-body-secondary">{{ link.get_role_display }} · {% if link.task.deleted_at %}Удалена{% else %}{{ link.task.get_status_display }}{% endif %}</div>
             </li>
         {% empty %}<li class="list-group-item text-body-secondary">Нет связанных задач.</li>{% endfor %}
@@ -107,7 +76,7 @@
 </section>
 {% endif %}
 <section class="card" aria-labelledby="document-history">
-    <div class="card-header bg-body"><h2 class="h6 mb-0" id="document-history">История</h2></div>
+    <div class="card-header bg-body"><h2 class="h6 fw-semibold mb-0" id="document-history">История</h2></div>
     <ul class="list-group list-group-flush">
         {% for event in history %}
             <li class="list-group-item text-break">
@@ -134,5 +103,36 @@
     {% endif %}
 </section>
     </div>
+    <aside class="vq-detail-context">
+        <section class="card" aria-labelledby="document-metadata">
+            <div class="card-body p-3">
+                <h2 class="h6 fw-semibold mb-3" id="document-metadata">Реквизиты</h2>
+                <dl class="mb-0">
+            <dt class="small fw-normal text-body-secondary">Направление</dt><dd class="mb-2 text-break">{{ document.direction }}</dd>
+            <dt class="small fw-normal text-body-secondary">Организации</dt><dd class="mb-2 text-break">{% if document.organization_scope == 'common' %}Общие{% else %}{{ document.organizations.all|join:", " }}{% endif %}</dd>
+            <dt class="small fw-normal text-body-secondary">Дата документа</dt><dd class="mb-2 text-break">{{ document.document_date|date:"d.m.Y"|default:"—" }}</dd>
+            {% if document.period_start %}
+                <dt class="small fw-normal text-body-secondary">Отчётный период</dt><dd class="mb-2 text-break">{{ document.period_start|date:"d.m.Y" }} – {{ document.period_end|date:"d.m.Y" }}</dd>
+            {% endif %}
+            <dt class="small fw-normal text-body-secondary">Зарегистрировал</dt><dd class="mb-2 text-break">{{ document.registered_by.get_full_name|default:document.registered_by.username }}</dd>
+            <dt class="small fw-normal text-body-secondary">Дата регистрации</dt><dd class="mb-2 text-break">{{ document.registered_at|date:"d.m.Y H:i" }}</dd>
+                </dl>
+                <div class="d-grid gap-2 border-top pt-3 mt-3">
+        {% if perms.tasks.view_task and perms.tasks.add_task and not pending and not document.is_deleted %}
+            <a class="btn btn-outline-primary" href="{% url 'document_task_register' document.pk %}">Создать задачу</a>
+        {% endif %}
+        {% if perms.documents.change_document and not pending %}
+            {% if document.is_deleted %}
+                <a class="btn btn-primary" href="{% url 'documents:restore' document.pk %}">Восстановить</a>
+            {% else %}
+                <a class="btn btn-outline-secondary" href="{% url 'documents:reclassify' document.pk %}">Изменить классификацию</a>
+                {% if perms.documents.add_document and not document.replaced_by_id %}<a class="btn btn-outline-secondary" href="{% url 'documents:replace' document.pk %}">Заменить оригинал</a>{% endif %}
+                <a class="btn btn-outline-danger" href="{% url 'documents:delete' document.pk %}">Удалить</a>
+            {% endif %}
+        {% endif %}
+                </div>
+            </div>
+        </section>
+    </aside>
 </div>
 {% endblock %}

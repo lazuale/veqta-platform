@@ -18,24 +18,29 @@
     {% if common.non_field_errors or originals.non_form_errors %}
         <div class="alert alert-danger" role="alert">{{ common.non_field_errors }}{{ originals.non_form_errors }}</div>
     {% endif %}
-    <fieldset class="card mb-3">
+    <fieldset class="card mb-3 vq-form-standard">
         <legend class="card-header h6 mb-0">Общие реквизиты</legend>
-        <div class="card-body row g-3 mx-0">
-            {% for field in common %}
-                <div class="{% if field.name == 'title' or field.name == 'organizations' %}col-12{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
-            {% endfor %}
+        <div class="card-body row g-2 mx-0">
+            <div class="{% if common.role %}col-md-8{% else %}col-12{% endif %}">{% include "documents/field.html" with field=common.title %}</div>
+            {% if common.role %}<div class="col-md-4">{% include "documents/field.html" with field=common.role %}</div>{% endif %}
+            <div class="col-md-6">{% include "documents/field.html" with field=common.document_type %}</div>
+            <div class="col-md-6">{% include "documents/field.html" with field=common.direction %}</div>
+            <div class="col-md-6">{% include "documents/field.html" with field=common.organization_scope %}</div>
+            <div class="col-md-6">{% include "documents/field.html" with field=common.organizations %}</div>
+            <div class="col-md-4">{% include "documents/field.html" with field=common.document_date %}</div>
+            <div class="col-md-4">{% include "documents/field.html" with field=common.period_start %}</div>
+            <div class="col-md-4">{% include "documents/field.html" with field=common.period_end %}</div>
             <p class="col-12 small text-body-secondary mb-0">* Обязательные поля. Дата документа или обе границы периода. При повторной отправке выбирайте только необходимые файлы.</p>
         </div>
     </fieldset>
     <h2 class="h6 mb-3">Оригиналы комплекта</h2>
-    <div class="row g-3 mb-3">
+    <div class="card mb-3 vq-batch-list">
     {% for row in originals %}
-        <div class="col-12 col-xl-6">
-        <fieldset class="card h-100">
-            <legend class="card-header h6 mb-0">Оригинал {{ forloop.counter }}{% if row.result.status == 302 %} <span class="badge bg-success-subtle text-success-emphasis">Зарегистрирован</span>{% endif %}</legend>
-            <div class="card-body">
+        <fieldset class="vq-batch-row px-3 py-2 {% if not forloop.last %}border-bottom{% endif %}">
+            <legend class="visually-hidden">Оригинал {{ forloop.counter }}</legend>
+            <div>
                 {% if row.result.status == 302 %}
-                    <p class="text-success mb-2">Зарегистрирован: <a href="{% url 'documents:detail' row.result.document_id %}">документ № {{ row.result.document_id }}</a>. Повторно выбирать файл не нужно.</p>
+                    <p class="text-success small mb-2"><span class="badge bg-success-subtle text-success-emphasis">Оригинал {{ forloop.counter }}</span> Зарегистрирован: <a href="{% url 'documents:detail' row.result.document_id %}">документ № {{ row.result.document_id }}</a>. Повторно выбирать файл не нужно.</p>
                 {% endif %}
                 {% if row.non_field_errors %}
                     <div class="alert alert-danger" role="alert">{{ row.non_field_errors }}</div>
@@ -54,9 +59,10 @@
                 {% else %}
                     {{ row.confirmation }}
                 {% endif %}
-                {% include "documents/field.html" with field=row.original %}
-                <details class="mt-3" {% if row.errors or row.separate_context.value %}open{% endif %}>
-                    <summary class="text-primary">Индивидуальные реквизиты</summary>
+                <div class="vq-batch-inputs">
+                <div class="vq-batch-file"><label for="{{ row.original.id_for_label }}" class="small fw-semibold">Оригинал {{ forloop.counter }}</label><div>{{ row.original }}{% if row.original.help_text %}<div class="form-text" id="{{ row.original.auto_id }}_helptext">{{ row.original.help_text }}</div>{% endif %}{% if row.original.errors %}<div class="small text-danger mt-1" id="{{ row.original.auto_id }}_error">{{ row.original.errors }}</div>{% endif %}</div></div>
+                <details {% if row.errors or row.separate_context.value %}open{% endif %}>
+                    <summary class="text-primary small">Индивидуальные реквизиты</summary>
                     <div class="row g-3 mt-1">
                         {% for field in row.visible_fields %}
                             {% if field.name == 'title' or field.name == 'document_type' %}
@@ -79,12 +85,12 @@
                         {% endfor %}
                     </div>
                 </details>
+                </div>
             </div>
         </fieldset>
-        </div>
     {% endfor %}
     </div>
-    <div class="d-flex flex-wrap justify-content-end gap-2">
+    <div class="vq-batch-submit border rounded bg-body p-2 d-flex flex-wrap justify-content-end gap-2">
         {% if task %}<a class="btn btn-outline-secondary" href="{% url 'tasks:detail' task.pk %}">К задаче</a>{% else %}<a class="btn btn-outline-secondary" href="{% url 'documents:index' %}">К реестру</a>{% endif %}
         <button class="btn btn-primary" type="submit">Зарегистрировать выбранные оригиналы</button>
     </div>
