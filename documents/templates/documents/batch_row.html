@@ -1,0 +1,28 @@
+<div class="border rounded p-3 mb-2" data-original-row>
+  {% for field in row.hidden_fields %}{% include "portal/components/field.html" with field=field %}{% endfor %}
+  {% include "portal/components/form_errors.html" with form=row %}
+  <div class="d-flex justify-content-between align-items-start gap-2">
+    <div class="text-break me-2" data-file-name aria-live="polite"></div>
+    <button class="btn btn-outline-secondary" type="button" data-remove-file hidden>Исключить файл</button>
+  </div>
+  <div class="row g-2">
+    <div class="col-md-5">{% include "portal/components/field.html" with field=row.original %}</div>
+    <div class="col-md-4">{% include "portal/components/field.html" with field=row.document_type %}</div>
+    <div class="col-md-3">{% include "portal/components/field.html" with field=row.role %}</div>
+  </div>
+  <details {% if row.errors %}open{% endif %}>
+    <summary class="mb-2">Уточнить архивные реквизиты</summary>
+    <div class="row g-2">
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.number %}</div>
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.document_date %}</div>
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.direction %}</div>
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.own_subject %}{% include "portal/components/field.html" with field=row.subject %}</div>
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.own_organizations %}{% include "portal/components/field.html" with field=row.organizations %}</div>
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.own_sites %}{% include "portal/components/field.html" with field=row.sites %}</div>
+      <div class="col-12">{% include "portal/components/field.html" with field=row.own_period %}</div>
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.period_start %}</div>
+      <div class="col-md-6">{% include "portal/components/field.html" with field=row.period_end %}</div>
+      <div class="col-12">{% include "portal/components/field.html" with field=row.identifiers %}</div>
+    </div>
+  </details>
+</div>

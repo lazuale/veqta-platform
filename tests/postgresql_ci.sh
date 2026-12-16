@@ -57,6 +57,8 @@ GRANT INSERT ON documents_document, documents_documentidentifier, documents_docu
     TO veqta_clean_runtime;
 GRANT UPDATE (state, document_id, finished_at, reason, payload) ON documents_archiveoperation
     TO veqta_clean_runtime;
+GRANT INSERT ON documents_archivebatch, documents_attachmentreceipt TO veqta_clean_runtime;
+GRANT UPDATE (active, payload) ON documents_archivebatch TO veqta_clean_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO veqta_clean_runtime;
 SQL
 
@@ -92,6 +94,10 @@ for statement in (
     "UPDATE work_workdocument SET role = role WHERE false",
     "DELETE FROM work_workdocument WHERE false",
     "DELETE FROM work_workeventdocument WHERE false",
+    "DELETE FROM documents_archivebatch WHERE false",
+    "UPDATE documents_archivebatch SET work_id = work_id WHERE false",
+    "UPDATE documents_attachmentreceipt SET role = role WHERE false",
+    "DELETE FROM documents_attachmentreceipt WHERE false",
 ):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
@@ -148,4 +154,32 @@ response = client.get(f"/archive/{document.pk}/download/")
 assert response.status_code == 200 and b"".join(response.streaming_content) == b"archive runtime check"
 response.close()
 print("Runtime archive publication, reuse and download: PASS")
+
+from django.urls import reverse
+from documents.models import ArchiveBatch
+from work.models import WorkStatus
+
+batch_key = uuid4()
+batch_form = {
+    "command_key": batch_key, "direction": work.direction_id,
+    "operation": work.operation_id, "priority": 1, "assignee": user.pk,
+    "already_completed": "on", "result": "Групповая регистрация",
+    "originals-TOTAL_FORMS": 2, "originals-INITIAL_FORMS": 0,
+}
+for index in range(2):
+    batch_form.update({
+        f"originals-{index}-command_key": uuid4(),
+        f"originals-{index}-original": SimpleUploadedFile(f"batch-{index}.pdf", f"batch {index}".encode()),
+        f"originals-{index}-document_type": DocumentType.objects.get(code="act").pk,
+        f"originals-{index}-role": "result",
+    })
+response = client.post("/work/register/", batch_form)
+assert response.status_code == 302, response.content[:4000]
+assert response.url == reverse("documents:batch", args=[batch_key])
+registration = ArchiveBatch.objects.get(pk=batch_key)
+assert not registration.active and registration.work.status == WorkStatus.COMPLETED
+assert registration.work.document_links.count() == 2
+assert ArchiveOperation.objects.filter(work=registration.work, state="done").count() == 2
+assert client.get(response.url).status_code == 200
+print("Runtime batch registration and deferred completion: PASS")
 PY

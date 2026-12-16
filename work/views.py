@@ -6,6 +6,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from documents import batch
+from documents.forms import batch_formset, selected_originals
+
 from . import services
 from .forms import (
     ActionForm,
@@ -54,18 +57,23 @@ def index(request):
 @require_http_methods(["GET", "POST"])
 def register(request):
     form = RegistrationForm(request.POST if request.method == "POST" else None, actor=request.user)
-    if request.method == "POST" and form.is_valid():
-        try:
-            work = services.register(
-                request.user, form.cleaned_data["command_key"], form.payload(),
-                result=form.cleaned_data["result"],
-                completed_on=form.cleaned_data.get("completed_on"),
-            )
-        except ValidationError as exc:
-            form.add_error(None, exc)
-        else:
-            return redirect("work:detail", pk=work.pk)
-    return render(request, "work/form.html", {"form": form, "register": True})
+    originals = batch_formset(request)
+    if request.method == "POST":
+        form_valid, originals_valid = form.is_valid(), originals.is_valid()
+        if form_valid and originals_valid:
+            try:
+                registration, work = batch.submit(
+                    request.user, form.cleaned_data["command_key"], selected_originals(originals),
+                    work_data=form.payload(), result=form.cleaned_data["result"],
+                    completed_on=form.cleaned_data.get("completed_on"),
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc)
+            else:
+                if registration:
+                    return redirect("documents:batch", key=registration.pk)
+                return redirect("work:detail", pk=work.pk)
+    return render(request, "work/form.html", {"form": form, "register": True, "originals": originals})
 
 
 @login_required
@@ -75,6 +83,8 @@ def detail(request, pk):
     events = work.events.select_related("actor").prefetch_related("document_links").order_by("-recorded_at", "-pk")
     return render(request, "work/detail.html", {
         "work": work, "manageable": manageable,
+        "archive_batch": work.archive_batches.filter(active=True).first(),
+        "last_archive_batch": work.archive_batches.filter(actor=request.user).order_by("-created_at").first(),
         "document_links": work.document_links.select_related(
             "document", "document__document_type",
         ).order_by("-document__registered_at", "document_id", "role"),

@@ -1,0 +1,62 @@
+{% extends "portal/shell.html" %}
+{% block title %}Результат регистрации — VEQTA{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'work:detail' registration.work_id %}">Работа №{{ registration.work_id }}</a></p>
+<h1 class="mb-3">Результат регистрации документов</h1>
+{% include "portal/components/form_errors.html" %}
+{% if registration.active and registration.payload.completed_on %}
+<p>Работа будет завершена после обработки всех выбранных файлов. Явное исключение подтверждает, что оригинал больше не требуется.</p>
+{% endif %}
+<div class="veqta-panel">
+  {% for item in items %}
+  <section class="p-3 {% if not forloop.last %}border-bottom{% endif %}">
+    <h2 class="h6 text-break mb-1">{{ item.name }} <span class="text-body-secondary fw-normal">· {{ item.size|filesizeformat }}</span></h2>
+    {% if item.state == "registered" %}
+    <a href="{% url 'documents:detail' item.document_id %}">Зарегистрирован · №{{ item.document_id }}</a>
+    {% elif item.state == "reused" %}
+    <a href="{% url 'documents:detail' item.document_id %}">Использован существующий оригинал · №{{ item.document_id }}</a>
+    {% elif item.state == "discarded" %}
+    <span class="text-body-secondary">Исключён из регистрации</span>
+    {% else %}
+    <p class="mb-2">Ожидает регистрации{% if item.error %}. {{ item.error }}{% endif %}</p>
+    {% if actor_owns_batch and registration.active %}
+    <form method="post" enctype="multipart/form-data" class="d-flex gap-2 align-items-end flex-wrap">
+      {% csrf_token %}<input type="hidden" name="item" value="{{ item.key }}">
+      {% if not item.durable %}
+      <div><label class="form-label" for="original-{{ forloop.counter }}">Выберите исходный файл повторно</label>
+        <input class="form-control" type="file" name="original" id="original-{{ forloop.counter }}">
+      </div>
+      {% endif %}
+      {% if item.matches %}
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="confirm" id="confirm-{{ forloop.counter }}">
+        <label class="form-check-label" for="confirm-{{ forloop.counter }}">Зарегистрировать отдельный оригинал</label>
+      </div>
+      {% endif %}
+      <button class="btn btn-outline-secondary" type="submit" name="action" value="retry">Повторить</button>
+      <button class="btn btn-outline-secondary" type="submit" name="action" value="discard">Исключить из регистрации</button>
+    </form>
+    {% if item.matches %}
+    <form method="post" class="mt-2 d-flex gap-2 align-items-end flex-wrap">
+      {% csrf_token %}<input type="hidden" name="item" value="{{ item.key }}">
+      <div>
+        <label class="form-label" for="reuse-{{ forloop.counter }}">Оригинал с тем же содержимым</label>
+        <select class="form-select" name="reuse" id="reuse-{{ forloop.counter }}">
+          {% for match in item.matches %}<option value="{{ match.pk }}">№{{ match.pk }} · {{ match.title }} · {{ match.original_filename }}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="btn btn-outline-secondary" type="submit" name="action" value="reuse">Использовать существующий</button>
+    </form>
+    {% endif %}
+    {% endif %}
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% if actor_owns_batch and registration.active %}
+<form method="post" class="mt-3">
+  {% csrf_token %}
+  <button class="btn btn-outline-secondary" type="submit">Сверить результат регистрации</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -3,11 +3,18 @@
     <h2 id="documents-title" class="mb-0">Документы</h2>
     {% if work.status == "open" %}
     <div class="d-flex gap-2 flex-wrap">
-      <a class="btn btn-outline-secondary" href="{% url 'documents:register' work.pk %}">Добавить оригинал</a>
+      {% if archive_batch %}
+      <a class="btn btn-outline-secondary" href="{% url 'documents:batch' archive_batch.pk %}">Продолжить регистрацию</a>
+      {% else %}
+      <a class="btn btn-outline-secondary" href="{% url 'documents:register_batch' work.pk %}">Добавить оригиналы</a>
+      {% endif %}
       <a class="btn btn-outline-secondary" href="{% url 'documents:choose' work.pk %}">Использовать существующий документ</a>
     </div>
     {% endif %}
   </div>
+  {% if last_archive_batch and not archive_batch %}
+  <p class="px-3 mb-2"><a href="{% url 'documents:batch' last_archive_batch.pk %}">Результат последней регистрации</a></p>
+  {% endif %}
   <div class="table-responsive">
     <table class="table mb-0">
       <thead><tr><th scope="col">Документ</th><th scope="col">Назначение</th><th scope="col">Оригинал</th></tr></thead>

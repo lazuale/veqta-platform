@@ -3,7 +3,7 @@
 {% block content %}
 <p class="mb-3"><a href="{% if register %}{% url 'work:index' %}{% else %}{% url 'work:detail' work.pk %}{% endif %}">{% if register %}Работы{% else %}Работа №{{ work.pk }}{% endif %}</a></p>
 <h1 class="mb-4">{% if register %}Регистрация работы{% else %}Изменение работы{% endif %}</h1>
-<form method="post" class="veqta-panel p-4">
+<form method="post" class="veqta-panel p-4"{% if register %} enctype="multipart/form-data"{% endif %}>
   {% csrf_token %}
   {% include "portal/components/form_errors.html" %}
   {% for field in form.hidden_fields %}{% include "portal/components/field.html" with field=field %}{% endfor %}
@@ -27,6 +27,7 @@
     {% include "portal/components/field.html" with field=form.identifiers %}
   </details>
   {% if register %}
+  {% include "documents/batch_fields.html" %}
   <details class="border-top pt-3 mb-3" {% if form.already_completed.value or form.already_completed.errors or form.result.errors or form.completed_on.errors %}open{% endif %}>
     <summary class="fw-semibold mb-3">Регистрация выполненной работы</summary>
     {% include "portal/components/field.html" with field=form.already_completed %}

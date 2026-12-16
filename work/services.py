@@ -116,6 +116,8 @@ def event(work, actor, kind, *, key=None, digest=None, text="", occurred_on=None
 
 
 def finish(work, actor, result, completed_on, *, key=None, digest=None):
+    if work.archive_batches.filter(active=True).exists():
+        raise ValidationError("Сначала завершите регистрацию документов или исключите оставшиеся файлы.")
     if not result.strip() or completed_on is None or completed_on > timezone.localdate():
         raise ValidationError("Укажите результат и действительную дату выполнения.")
     work.status = WorkStatus.COMPLETED
@@ -217,6 +219,8 @@ def act(actor, work_id, key, revision, kind, *, text="", completed_on=None, canc
         return work
     details = {}
     if kind == EventKind.CANCELLED:
+        if work.archive_batches.filter(active=True).exists():
+            raise ValidationError("Сначала завершите регистрацию документов или исключите оставшиеся файлы.")
         if cancellation_kind not in CancellationKind.values:
             raise ValidationError("Укажите тип причины отмены.")
         work.status = WorkStatus.CANCELLED

@@ -17,7 +17,7 @@ from work import services as work_services
 from work.models import DocumentRole, EventKind, Work, WorkDocument, WorkEventDocument, WorkStatus
 
 from . import storage
-from .models import ArchiveOperation, ArchiveState, Document, DocumentIdentifier
+from .models import ArchiveOperation, ArchiveState, AttachmentReceipt, Document, DocumentIdentifier
 
 logger = logging.getLogger(__name__)
 
@@ -186,10 +186,10 @@ def finish_operation(operation, archive, staging):
     return operation.document
 
 
-def register(actor, work_id, key, data, upload):
+def register(actor, work_id, key, data, upload, *, inspected=None):
     if not actor.is_active:
         raise PermissionDenied
-    size, sha256 = storage.inspect_upload(upload)
+    size, sha256 = inspected if inspected else storage.inspect_upload(upload)
     data = {**data, "original_filename": upload.name}
     digest = work_services.fingerprint({"data": data, "size": size, "sha256": sha256})
     with operation_lock(key):
@@ -244,20 +244,61 @@ def recover(key):
             return ArchiveState.DONE
 
 
+def attachment_replay(actor, work_id, document_id, key, role):
+    receipt = AttachmentReceipt.objects.filter(pk=key).first()
+    if receipt is not None:
+        if (receipt.actor_id, receipt.work_id, receipt.document_id, receipt.role) != (
+            actor.pk, work_id, document_id, role,
+        ):
+            raise ArchiveConflict("Ключ прикрепления уже использован для другого запроса.")
+        return True
+    digest = work_services.fingerprint({"document": document_id, "role": role})
+    return work_services.replay(actor, key, EventKind.DOCUMENT_ATTACHED, digest, work_id)
+
+
 def attach(actor, work_id, document_id, key, role):
     check_role(role)
-    kind = EventKind.DOCUMENT_ATTACHED
-    digest = work_services.fingerprint({"document": document_id, "role": role})
     try:
         with transaction.atomic():
             work = Work.objects.select_for_update().get(pk=work_id)
             actor = work_services.locked_actor(actor)
-            if work_services.replay(actor, key, kind, digest, work_id):
+            if attachment_replay(actor, work_id, document_id, key, role):
                 return
             check_work(work)
             document = Document.objects.select_related("document_type").get(pk=document_id)
+            AttachmentReceipt.objects.create(
+                id=key, actor=actor, work=work, document=document, role=role,
+            )
             if not WorkDocument.objects.filter(work=work, document=document, role=role).exists():
-                record_link(work, document, actor, role, key=key, digest=digest)
+                record_link(work, document, actor, role)
     except IntegrityError:
-        if not work_services.replay(actor, key, kind, digest, work_id):
+        if not attachment_replay(actor, work_id, document_id, key, role):
             raise
+
+
+def abandon_publication(actor, work_id, key):
+    """Release an unpublished batch item without touching an archive entry."""
+    with operation_lock(key):
+        operation = ArchiveOperation.objects.filter(pk=key).first()
+        if operation is None:
+            return
+        if operation.actor_id != actor.pk or operation.work_id != work_id:
+            raise ArchiveConflict("Ключ регистрации уже используется другой операцией.")
+        if operation.state == ArchiveState.ABORTED:
+            return
+        if operation.state != ArchiveState.PENDING:
+            raise ArchiveConflict("Оригинал уже зарегистрирован.")
+        with storage.storage_roots() as (archive, staging):
+            if storage.archive_file_exists(archive, operation.target_path):
+                raise ArchiveConflict(
+                    "По архивному пути уже есть файл. Сначала выполните сверку публикации."
+                )
+            try:
+                storage.discard_staged(staging, key.hex, operation.size_bytes, operation.sha256)
+            except FileNotFoundError:
+                pass
+            ArchiveOperation.objects.filter(pk=key, state=ArchiveState.PENDING).update(
+                state=ArchiveState.ABORTED, finished_at=timezone.now(),
+                reason="Пользователь подтвердил отказ от неопубликованного оригинала.",
+                payload={"fingerprint": operation.payload["fingerprint"]},
+            )

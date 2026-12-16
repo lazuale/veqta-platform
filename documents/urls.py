@@ -9,6 +9,8 @@ urlpatterns = [
     path("<int:pk>/", views.detail, name="detail"),
     path("<int:pk>/download/", views.download, name="download"),
     path("work/<int:work_pk>/register/", views.register, name="register"),
+    path("work/<int:work_pk>/batch/", views.register_batch, name="register_batch"),
+    path("batch/<uuid:key>/", views.batch_result, name="batch"),
     path("work/<int:work_pk>/choose/", views.index, name="choose"),
     path("work/<int:work_pk>/attach/<int:pk>/", views.attach, name="attach"),
 ]

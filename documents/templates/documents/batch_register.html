@@ -1,0 +1,12 @@
+{% extends "portal/shell.html" %}
+{% block title %}Регистрация оригиналов — VEQTA{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'work:detail' work.pk %}">Работа №{{ work.pk }}</a></p>
+<h1 class="mb-3">Регистрация оригиналов</h1>
+<form class="veqta-panel p-3" method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  {% include "portal/components/form_fields.html" %}
+  {% include "documents/batch_fields.html" %}
+  <button class="btn btn-primary" type="submit">Зарегистрировать оригиналы</button>
+</form>
+{% endblock %}

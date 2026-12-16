@@ -120,3 +120,39 @@ class ArchiveOperation(models.Model):
         indexes: ClassVar = [
             models.Index(fields=["state", "created_at"], name="archive_operation_state_idx"),
         ]
+
+
+class ArchiveBatch(models.Model):
+    """Durable input and decisions for an interrupted multi-file registration."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    work = models.ForeignKey("work.work", on_delete=models.PROTECT, related_name="archive_batches")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    payload = models.JSONField()
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["work"], condition=Q(active=True), name="archive_batch_active_uq"),
+        ]
+
+
+class AttachmentReceipt(models.Model):
+    """Consume an attachment command key even when the requested link already exists."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    work = models.ForeignKey("work.work", on_delete=models.PROTECT)
+    document = models.ForeignKey(Document, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    role = models.CharField(max_length=16)
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.CheckConstraint(
+                condition=Q(role__in=["basis", "material", "result"]),
+                name="archive_attachment_role_ck",
+            ),
+        ]
