@@ -112,7 +112,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         # One-time A/B on identical synthetic data. Historical files are read from Git,
         # never copied into the maintained application. ORM and rendering precede Playwright.
         baseline = "e7d43b91a28e793c15f9b1cf3b331c29563163e8"
-        if subprocess.run(["git", "cat-file", "-e", baseline], capture_output=True).returncode:
+        if subprocess.run(["git", "cat-file", "-e", baseline], check=False, capture_output=True).returncode:
             return {}
         paths = (
             "portal/templates/portal/components/header.html",
