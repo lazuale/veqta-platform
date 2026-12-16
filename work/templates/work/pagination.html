@@ -1,0 +1,7 @@
+{% if page.has_other_pages %}
+<nav class="d-flex align-items-center justify-content-between p-3 border-top" aria-label="Страницы">
+  {% if page.has_previous %}<a href="?{% if params %}{{ params }}&amp;{% endif %}page={{ page.previous_page_number }}">Назад</a>{% else %}<span></span>{% endif %}
+  <span class="text-body-secondary">Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="?{% if params %}{{ params }}&amp;{% endif %}page={{ page.next_page_number }}">Далее</a>{% else %}<span></span>{% endif %}
+</nav>
+{% endif %}

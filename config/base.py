@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "accounts.apps.AccountsConfig",
     "directories.apps.DirectoriesConfig",
     "portal.apps.PortalConfig",
+    "work.apps.WorkConfig",
 ]
 AUTH_USER_MODEL = "accounts.User"
 MIDDLEWARE = [
@@ -76,7 +77,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "home"
+LOGIN_REDIRECT_URL = "work:index"
 LOGOUT_REDIRECT_URL = "login"
 SESSION_COOKIE_NAME = "veqta_clean_ci_session"
 CSRF_COOKIE_NAME = "veqta_clean_ci_csrf"

@@ -1,0 +1,42 @@
+{% extends "portal/shell.html" %}
+{% block title %}{% if register %}Регистрация{% else %}Изменение работы{% endif %} — VEQTA{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% if register %}{% url 'work:index' %}{% else %}{% url 'work:detail' work.pk %}{% endif %}">{% if register %}Работы{% else %}Работа №{{ work.pk }}{% endif %}</a></p>
+<h1 class="mb-4">{% if register %}Регистрация работы{% else %}Изменение работы{% endif %}</h1>
+<form method="post" class="veqta-panel p-4">
+  {% csrf_token %}
+  {% include "portal/components/form_errors.html" %}
+  {% for field in form.hidden_fields %}{% include "portal/components/field.html" with field=field %}{% endfor %}
+  <div class="row g-3">
+    <div class="col-md-6">{% include "portal/components/field.html" with field=form.direction %}</div>
+    <div class="col-md-6">{% include "portal/components/field.html" with field=form.operation %}</div>
+  </div>
+  {% include "portal/components/field.html" with field=form.subject %}
+  <div class="row g-3">
+    <div class="col-md-6">{% include "portal/components/field.html" with field=form.organizations %}</div>
+    <div class="col-md-6">{% include "portal/components/field.html" with field=form.sites %}</div>
+  </div>
+  <div class="row g-3">
+    <div class="col-md-6">{% include "portal/components/field.html" with field=form.period_start %}</div>
+    <div class="col-md-6">{% include "portal/components/field.html" with field=form.period_end %}</div>
+  </div>
+  {% include "portal/components/field.html" with field=form.description %}
+  <details class="border-top pt-3 mb-3" {% if form.identifiers.value or form.identifiers.errors or form.assignee.errors or form.due_on.errors or form.priority.errors or work.pk %}open{% endif %}>
+    <summary class="fw-semibold mb-3">Ответственность, сроки и идентификаторы</summary>
+    {% if form.assignee %}<div class="row g-3"><div class="col-md-6">{% include "portal/components/field.html" with field=form.assignee %}</div><div class="col-md-3">{% include "portal/components/field.html" with field=form.priority %}</div><div class="col-md-3">{% include "portal/components/field.html" with field=form.due_on %}</div></div>{% endif %}
+    {% include "portal/components/field.html" with field=form.identifiers %}
+  </details>
+  {% if register %}
+  <details class="border-top pt-3 mb-3" {% if form.already_completed.value or form.already_completed.errors or form.result.errors or form.completed_on.errors %}open{% endif %}>
+    <summary class="fw-semibold mb-3">Регистрация выполненной работы</summary>
+    {% include "portal/components/field.html" with field=form.already_completed %}
+    {% include "portal/components/field.html" with field=form.completed_on %}
+    {% include "portal/components/field.html" with field=form.result %}
+  </details>
+  {% endif %}
+  <div class="border-top pt-3 d-flex gap-2 flex-wrap">
+    <button class="btn btn-primary" type="submit">{% if register %}Зарегистрировать{% else %}Сохранить{% endif %}</button>
+    <a class="btn btn-outline-secondary" href="{% if register %}{% url 'work:index' %}{% else %}{% url 'work:detail' work.pk %}{% endif %}">Отмена</a>
+  </div>
+</form>
+{% endblock %}

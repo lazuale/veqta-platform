@@ -46,6 +46,9 @@ GRANT INSERT, UPDATE, DELETE ON django_session, accounts_user_groups,
     accounts_user_user_permissions, auth_group_permissions TO veqta_clean_runtime;
 GRANT DELETE ON auth_group TO veqta_clean_runtime;
 GRANT INSERT ON django_admin_log TO veqta_clean_runtime;
+GRANT INSERT, UPDATE ON work_work TO veqta_clean_runtime;
+GRANT INSERT ON work_workevent TO veqta_clean_runtime;
+GRANT INSERT, DELETE ON work_work_organizations, work_work_sites, work_workidentifier TO veqta_clean_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO veqta_clean_runtime;
 SQL
 
@@ -69,6 +72,9 @@ for statement in (
     "DELETE FROM directories_direction WHERE false",
     "DELETE FROM accounts_user WHERE false",
     "UPDATE django_migrations SET name = name WHERE false",
+    "DELETE FROM work_work WHERE false",
+    "UPDATE work_workevent SET text = text WHERE false",
+    "DELETE FROM work_workevent WHERE false",
 ):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
@@ -84,5 +90,20 @@ client = Client()
 assert client.login(username=user.username, password="test-password-42")
 assert client.get("/").status_code == 200
 assert client.post("/logout/").status_code == 302
-print("Runtime isolation and authenticated request: PASS")
+from uuid import uuid4
+from directories.models import Operation
+from work.models import Work, WorkEvent
+
+response = client.post("/login/", {"username": user.username, "password": "test-password-42"})
+assert response.status_code == 302
+response = client.post("/work/register/", {
+    "command_key": str(uuid4()), "direction": Direction.objects.get(code="waybills").pk,
+    "operation": Operation.objects.get(code="correction").pk,
+    "assignee": user.pk, "priority": 1, "identifiers": "0001\n0002",
+})
+assert response.status_code == 302, response.content[:3000]
+work = Work.objects.get()
+assert WorkEvent.objects.filter(work=work, kind="registered").count() == 1
+assert work.identifiers.count() == 2
+print("Runtime isolation and authenticated work registration: PASS")
 PY

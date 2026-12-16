@@ -3,6 +3,7 @@
 <header class="veqta-header border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2 px-3 py-2">
   <a class="veqta-brand text-decoration-none" href="{% url 'home' %}">VEQTA</a>
   <div class="d-flex align-items-center gap-3 flex-wrap">
+    <a class="btn btn-primary" href="{% url 'work:register' %}">+ Регистрация</a>
     <span class="veqta-account-name text-body-secondary">{{ user.get_full_name|default:user.username }}</span>
     <form method="post" action="{% url 'logout' %}">
       {% csrf_token %}
@@ -13,6 +14,7 @@
 <div class="veqta-shell">
   <aside class="veqta-sidebar p-3">
     <nav class="nav flex-column gap-1" aria-label="Основная навигация">
+      <a href="{% url 'work:index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.namespace == 'work' %} active{% endif %}"{% if request.resolver_match.namespace == 'work' %} aria-current="page"{% endif %}>Работы</a>
       <a href="{% url 'home' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.url_name == 'home' %} active{% endif %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>
         {% include "portal/icons/user.html" %}Учётная запись
       </a>

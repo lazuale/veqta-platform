@@ -1,0 +1,127 @@
+from typing import ClassVar
+
+from django.conf import settings
+from django.db import models
+from django.db.models import F, Q
+from django.utils import timezone
+
+
+class Priority(models.IntegerChoices):
+    NORMAL = 1, "Обычный"
+    HIGH = 2, "Высокий"
+    CRITICAL = 3, "Критический"
+
+
+class WorkStatus(models.TextChoices):
+    OPEN = "open", "Открыта"
+    COMPLETED = "completed", "Завершена"
+    CANCELLED = "cancelled", "Отменена"
+
+
+class CancellationKind(models.TextChoices):
+    UNNECESSARY = "unnecessary", "Необходимость отпала"
+    ERRONEOUS = "erroneous", "Ошибочная регистрация"
+
+
+class EventKind(models.TextChoices):
+    REGISTERED = "registered", "Работа зарегистрирована"
+    EDITED = "edited", "Реквизиты изменены"
+    ASSIGNED = "assigned", "Ответственный изменён"
+    COMPLETED = "completed", "Работа завершена"
+    CANCELLED = "cancelled", "Работа отменена"
+    REOPENED = "reopened", "Работа возобновлена"
+    COMMENT = "comment", "Комментарий"
+
+
+class ContextFields(models.Model):
+    direction = models.ForeignKey("directories.direction", on_delete=models.PROTECT, verbose_name="Направление", related_name="%(app_label)s_%(class)s_records")
+    organizations = models.ManyToManyField("directories.organization", blank=True, verbose_name="Организации", related_name="%(app_label)s_%(class)s_records")
+    sites = models.ManyToManyField("directories.site", blank=True, verbose_name="Участки", related_name="%(app_label)s_%(class)s_records")
+    period_start = models.DateField("Начало периода", null=True, blank=True)
+    period_end = models.DateField("Конец периода", null=True, blank=True)
+
+    class Meta:
+        abstract = True
+        constraints: ClassVar = [
+            models.CheckConstraint(condition=(Q(period_start__isnull=True, period_end__isnull=True) | Q(period_start__isnull=False, period_end__isnull=False, period_start__lte=F("period_end"))), name="%(app_label)s_%(class)s_period_ck"),
+        ]
+
+
+class Work(ContextFields):
+    operation = models.ForeignKey("directories.operation", on_delete=models.PROTECT, verbose_name="Операция")
+    subject = models.CharField("Уточнение предмета", max_length=255, blank=True, default="")
+    description = models.TextField("Содержание и основание", blank=True, default="")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_works")
+    created_at = models.DateTimeField(default=timezone.now)
+    assignee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="assigned_works", null=True, blank=True, verbose_name="Ответственный")
+    priority = models.PositiveSmallIntegerField("Приоритет", choices=Priority.choices, default=1)
+    status = models.CharField(max_length=16, choices=WorkStatus.choices, default="open")
+    due_on = models.DateField("Срок исполнения", null=True, blank=True)
+    completed_on = models.DateField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="closed_works", null=True, blank=True)
+    cancellation_kind = models.CharField(max_length=16, choices=CancellationKind.choices, blank=True, default="")
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta(ContextFields.Meta):
+        default_permissions = ()
+        permissions = (("manage_work", "Управление работами департамента"),)
+        constraints: ClassVar = [
+            *ContextFields.Meta.constraints,
+            models.CheckConstraint(condition=Q(priority__in=[1, 2, 3]), name="work_priority_ck"),
+            models.CheckConstraint(condition=Q(revision__gte=1), name="work_revision_ck"),
+            models.CheckConstraint(condition=(Q(status="open", completed_on__isnull=True, closed_at__isnull=True, closed_by__isnull=True, cancellation_kind="") | Q(status="completed", completed_on__isnull=False, closed_at__isnull=False, closed_by__isnull=False, cancellation_kind="") | Q(status="cancelled", completed_on__isnull=True, closed_at__isnull=False, closed_by__isnull=False, cancellation_kind__in=["unnecessary", "erroneous"])), name="work_closure_ck"),
+        ]
+        indexes: ClassVar = [
+            models.Index(fields=["status", "due_on"], name="work_status_due_idx"),
+            models.Index(fields=["assignee", "status"], name="work_assignee_status_idx"),
+            models.Index(fields=["-created_at", "-id"], name="work_created_order_idx"),
+        ]
+
+    @property
+    def title(self):
+        parts = [self.operation.name, self.direction.name, self.subject]
+        parts.extend(str(item) for item in self.organizations.all())
+        parts.extend(str(item) for item in self.sites.all())
+        if self.period_start:
+            parts.append(f"{self.period_start:%d.%m.%Y}–{self.period_end:%d.%m.%Y}")
+        return " · ".join(part for part in parts if part)
+
+    def __str__(self):
+        return self.title
+
+
+class WorkIdentifier(models.Model):
+    work = models.ForeignKey("work.work", on_delete=models.PROTECT, related_name="identifiers")
+    value = models.CharField(max_length=255)
+    normalized = models.CharField(max_length=512, db_index=True)
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["work", "value"], name="work_identifier_value_uq"),
+            models.CheckConstraint(condition=Q(value__regex=r"\S", normalized__regex=r"\S"), name="work_identifier_text_ck"),
+        ]
+
+
+class WorkEvent(models.Model):
+    work = models.ForeignKey("work.work", on_delete=models.PROTECT, related_name="events")
+    kind = models.CharField(max_length=32, choices=EventKind.choices)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="work_events")
+    recorded_at = models.DateTimeField(default=timezone.now)
+    occurred_on = models.DateField(null=True, blank=True)
+    text = models.TextField(blank=True, default="")
+    details = models.JSONField(default=dict)
+    command_key = models.UUIDField(null=True, blank=True, unique=True)
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.CheckConstraint(condition=Q(kind__in=["registered", "edited", "assigned", "completed", "cancelled", "reopened", "comment"]), name="work_event_kind_ck"),
+            models.CheckConstraint(condition=(Q(kind="completed", occurred_on__isnull=False) | (~Q(kind="completed") & Q(occurred_on__isnull=True))), name="work_event_date_ck"),
+            models.CheckConstraint(condition=(~Q(kind__in=["completed", "cancelled", "reopened", "comment"]) | Q(text__regex=r"\S")), name="work_event_text_ck"),
+            models.UniqueConstraint(fields=["work"], condition=Q(kind="registered"), name="work_registered_once_uq"),
+        ]
+        indexes: ClassVar = [
+            models.Index(fields=["work", "recorded_at", "id"], name="work_event_order_idx"),
+        ]

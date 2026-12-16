@@ -1,6 +1,6 @@
 # C04 — VEQTA Operational Desktop / design system
 
-C03 accepted on 74c71863bf1e5cd9e53eeba904a4d0d22581421f: CI #673 SUCCESS, 8 tests, fresh migrations, runtime isolation PASS. C04 implementation candidate. Owner reaffirmed chat mockups as the visual direction.
+C03 accepted on 74c71863bf1e5cd9e53eeba904a4d0d22581421f: CI #673 SUCCESS, 8 tests, fresh migrations, runtime isolation PASS. C04 CI #674 SUCCESS (revision c260a12a6efed72ed41653893028e29b05679dfc); visual acceptance OPEN. Owner reaffirmed chat mockups as the visual direction.
 
 ## Visual contract
 

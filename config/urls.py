@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
-from django.urls import path, reverse_lazy
+from django.urls import include, path, reverse_lazy
 
 from portal.forms import AccountPasswordForm, LoginForm
 from portal.views import home
@@ -27,5 +27,6 @@ urlpatterns = [
         auth_views.PasswordChangeDoneView.as_view(template_name="portal/password_done.html"),
         name="password_done",
     ),
+    path("work/", include("work.urls")),
     path("admin/", admin.site.urls),
 ]
