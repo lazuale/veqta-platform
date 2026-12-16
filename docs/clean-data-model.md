@@ -1,0 +1,236 @@
+# VEQTA — C02 / Clean Physical Data Model v1.0
+
+16.12.2026. **C01 ACCEPTED (владелец: «Все верно, продолжаем»). C02 — физический проект к приёмке.** Источники: [Clean Foundation / семантика](clean-foundation.md), [Product Canon](target-canon.md). Исходная ревизия принятой семантики: 9cfe94f7d9400c74e0f9721574f7ab70095087cb. Не переносим старую схему, PK, приложения или миграции. Исторический N02 не нормативен. Реализация C03 HOLD до приёмки этого проекта. Старые DEV/PROD не изменять.
+
+## 1. Физические соглашения и владельцы
+
+Django/PostgreSQL; accounts.User на AbstractUser без предметных полей; штатные Auth/Groups/Permissions. directories: Direction, Operation, Organization, Site, DocumentType. work: Work, связи, Request, RequestEntry, Reminder, WorkEvent, идентификаторы. documents: Document, DocumentEvent, ArchiveOperation, идентификаторы. portal: read-only композиция/представления, без предметных таблиц. config: настройки. Общий Python-модуль только при фактическом переиспользовании; не создавать отдельные Django-приложения для запросов/напоминаний/истории.
+
+Обозначения: PK — BigAutoField (все предметные таблицы, кроме UUID ArchiveOperation); FK по умолчанию NOT NULL, on_delete=PROTECT; optional FK — null=True/blank=True; строки необязательные — blank=True/default="", не NULL; даты необязательные — NULL; timestamp — DateTimeField timezone-aware; date — DateField. USE_TZ=True, Europe/Moscow. Не хранить вычисляемые названия, overdue, counters, search-result cache. Для TextChoices/IntegerChoices — DB CHECK допустимых значений. Для обязательного текста — strip в форме/сервисе, CHECK непустого значения после учёта whitespace. Для необязательных строк — нормализация по семантике, не менять исходные обозначения. DB CHECK с nullable полями формулировать явно (обе NULL или обе NOT NULL), не полагаться на UNKNOWN.
+
+Физические типы ниже — Django-поля, не ручной SQL DDL. PROTECT — поведение ORM при удалении, FK — гарантия ссылочной целостности БД; не объявлять PROTECT отдельным PostgreSQL ON DELETE-механизмом. Runtime без DDL, миграции отдельной ролью. Не разрешать прямой CRUD предметных таблиц в Admin; обычные изменения через единые команды. Не считать full_clean автоматически вызываемым save. Constraints + forms + предметная транзакция, не собственный фреймворк.
+
+## 2. Справочники и общий контекст
+
+| Модель | Поля сверх PK | Ограничение/семантика |
+|---|---|---|
+| Direction | code Char(64), name Char(120), is_active Boolean=True | unique code, стабильный; 12 принятых направлений |
+| Operation | code Char(64), name Char(120), is_active Boolean=True | unique code; «other» требует уточнение |
+| Organization | code Char(64), name Char(255), short_name Char(120) optional, is_active Boolean=True | unique code; short_name для отображения, fallback name |
+| Site | code Char(64), name Char(255), is_active Boolean=True | unique code; независимый объект |
+| DocumentType | code Char(64), name Char(120), is_active Boolean=True | unique code; вид, не назначение |
+
+Коды — ASCII lower snake_case, неизменяемы после использования; имя не ключ. Не требовать 1С GUID/внешних ID без принятой интеграции. Не вводить Department/Employee/Equipment/Recipient или ArchivePolicy на старте: подтверждённой потребности нет. Не выдумывать перечень реальных организаций и участков. Direction seeds: waybills, fuel, transport, vehicle_operation, incidents, equipment, workwear, personnel, meals, production, administration, reference (соответствуют порядку канона). Operation seeds: receipt, provision, check, reconciliation, correction, agreement, preparation, accounting, movement, inventory, investigation, execution, other. DocumentType seeds: service_note, act, register, report, timesheet, waybill, order, application, letter, protocol, photo, invoice, upd, other. Согласованные русские названия из канона, не новая терминология. Справочники через Admin; код/имя nonblank; используемые значения не удалять, деактивировать. Seed migration только для стабильных классификаторов, без реальных сотрудников/организаций/участков.
+
+Abstract ContextFields: direction FK, organizations M:N Organization, sites M:N Site, period_start/date NULL, period_end/date NULL. Использовать abstract model с уникальными related_name и именами constraints через app/class placeholders. Автоматические M:N through Work.organizations, Work.sites, Document.organizations, Document.sites: PK, FK родителя, FK справочника, unique pair, индексы FK; стандартные auto-created through допустимы (нет пользовательского удаления родителей; не добавлять явные through только для PROTECT, если нет доп. семантики). Пустой список = не указано; нет scope, фиктивной «Общей» организации и отношения Organization↔Site. CHECK периода: (start IS NULL AND end IS NULL) OR (start IS NOT NULL AND end IS NOT NULL AND start <= end). Независимое хранение контекста Work/Document; M:N устанавливаются только в предметной транзакции. Новые значения должны быть активны; сохранение уже использованного неактивного значения разрешено, если не меняется классификация.
+
+## 3. Work
+
+| Поле | Django тип / правило |
+|---|---|
+| id | BigAutoField PK |
+| direction, organizations, sites, period_start/end | ContextFields |
+| operation | FK Operation |
+| subject | Char(255), optional; обязательно при operation.code=other (сервис) |
+| description | TextField, optional |
+| created_by | FK User |
+| created_at | DateTimeField, default timezone.now, immutable |
+| assignee | FK User optional; default создатель при регистрации, явно можно не назначать |
+| priority | PositiveSmallIntegerField, choices 1 normal / 2 high / 3 critical, default 1 |
+| status | Char(16), open/completed/cancelled, default open |
+| due_on | DateField optional |
+| completed_on | DateField optional; текущая фактическая дата завершения |
+| closed_at | DateTimeField optional; текущее время фиксации закрытия |
+| closed_by | FK User optional |
+| cancellation_kind | Char(16), "" / unnecessary / erroneous; только cancelled |
+| revision | PositiveIntegerField, default 1, >=1 |
+
+Нет title, wait_until, additional_direction, deleted_at, updated_at без потребности, current_result text как второй источник. Автонаименование из operation/direction/subject/org/site/period; форматирование детерминированное, не уникальное. Текущий итог читается из последнего события completed при status=completed; исторические итоги из всех событий. Даты/автор текущего закрытия — осознанная проекция для простого CHECK и фильтра; событие — исторический факт, изменение проекции и события атомарно. При reopen очищать completed_on/closed_at/closed_by/cancellation_kind; старый итог не становится текущим. Причина отмены хранится в событии, cancellation_kind — различение для статистики, не новый статус.
+
+CHECK:
+- open: completed_on, closed_at, closed_by NULL; cancellation_kind="";
+- completed: completed_on, closed_at, closed_by NOT NULL; cancellation_kind="";
+- cancelled: completed_on NULL; closed_at, closed_by NOT NULL; cancellation_kind in unnecessary/erroneous;
+- status, priority, revision допустимы, период валиден.
+Сервис: фактическая дата не в будущем; завершение требует явного текста/выбранных оригиналов результата, нет waiting-запросов; ошибочная отмена не засчитывается как выполненная/реально отменённая работа. Отмену/возобновление сопровождать причиной. Не требовать основание, если объективно его нет; известное основание сохранять. Срок необязателен, open без срока видим.
+
+## 4. Document и связи
+
+| Поле | Django тип / правило |
+|---|---|
+| id | BigAutoField PK |
+| direction, organizations, sites, period_start/end | ContextFields, независимый снимок |
+| document_type | FK DocumentType |
+| subject | Char(255), optional; предзаполнение из предмета Work, можно уточнить |
+| number | Char(120), optional, исходное значение |
+| document_date | DateField optional |
+| registered_by | FK User |
+| registered_at | DateTimeField default now |
+| original_filename | Char(255), nonblank, без каталога, immutable |
+| size_bytes | PositiveBigIntegerField, >0 (пустой файл не архивировать) |
+| sha256 | Char(64), lowercase hex, db_index=True, НЕ unique |
+| relative_path | Char(512), nonblank, серверный безопасный путь |
+| revision | PositiveIntegerField default 1, >=1 |
+
+Нет title, extension (выводится из original_filename), is_deleted, replaced_by, lifecycle. Документальная дата и период могут оба отсутствовать. Имя для интерфейса вычисляем; сохранённый путь — фактическое размещение, не property от текущего справочника. UniqueConstraint(Lower(relative_path)); NFC, ограничения компонента и полное UNC ограничение; действительный no-overwrite на SMB обязателен, SQL lower не доказательство файловой эквивалентности. SHA+size проверяются при публикации и recovery; совпадение SHA предлагает reuse, не блокирует отдельную подтверждённую архивную идентичность.
+
+WorkDocument: id, work FK, document FK, role Char(16) basis/material/result; unique(work,document,role), CHECK enum. Текущая связь, не факт истории. При прикреплении/смене/исправлении роли WorkEvent сохраняет документ и роль. Публикация Document и первой WorkDocument атомарна в БД после подтверждения файла. Нельзя оставить оригинал без Work, нельзя удалить связь, если исчезнет действующая принадлежность документа к работе с реальным историческим использованием (RequestEntry/завершение). Ложную связь исправить атомарно; если нет правильной работы/файл ошибочен, не выдумывать основание, отдельный административный инцидент. Исторические FK не исчезают при изменении текущего назначения.
+
+WorkIdentifier: id, work FK, value Char(255), normalized Char(512). DocumentIdentifier аналогично document FK. UNIQUE(parent,value), CHECK непустого value/normalized, индекс normalized. value = исходное написание с обрезкой внешних пробелов/NFC (ведущие нули, регистр сохраняются); normalized = общий алгоритм casefold/NFC с ограничением длины, не уникально. Массовая вставка строк/столбца; не дробить на работы. Варианты написания с пробелами/визуально сходными буквами — только дополнительный поисковый ключ/сопоставление в C08, не identity. Не заводить FTS/триггеры до измерения. Номер документа — строка, поиск по нему без подмены исходного реквизита.
+
+## 5. Request и контакты
+
+| Request поле | Тип / смысл |
+|---|---|
+| id | PK |
+| work | FK Work |
+| subject | Char(255), nonblank |
+| recipient | Char(255), nonblank |
+| initial_due_on | DateField NOT NULL, неизменяемый первоначальный срок |
+| due_on | DateField NOT NULL, текущий срок |
+| created_by | FK User |
+| created_at | DateTimeField default now |
+| status | Char(16), waiting/fulfilled/cancelled |
+| closed_at | DateTimeField optional |
+| closed_by | FK User optional |
+| cancellation_kind | Char(16), "" / unnecessary / erroneous |
+
+initial_due_on и due_on — разные факты, не независимые копии одного атрибута: первый сохраняет исходное обязательство, второй изменяется только с WorkEvent. Если запроса ещё не было, не создавать фиктивную sent. Request и первая sent-запись создаются в одной транзакции; факт отправки читается из неё. Нет дублированных контекста/assignee/ответа/даты отправки. CHECK статуса и закрытия аналогичен Work без completed_on: waiting → closed_at/by NULL, cancellation_kind=""; fulfilled → закрытие NOT NULL, cancellation_kind=""; cancelled → закрытие NOT NULL, причина типизирована. Содержательная причина — WorkEvent. Возобновление ошибочно закрытого запроса только при open Work, с причиной и сохранением фактов.
+
+| RequestEntry поле | Тип / смысл |
+|---|---|
+| id | PK |
+| request | FK Request |
+| kind | Char(16), sent/repeated/response |
+| response_kind | Char(16), ""/partial/sufficient/late |
+| occurred_on | DateField NOT NULL, фактический день контакта |
+| recorded_at | DateTimeField default now, immutable |
+| actor | FK User |
+| text | TextField optional (ответ требует текст или документ) |
+| command_key | UUIDField unique, immutable |
+| documents | M:N Document через RequestEntryDocument |
+
+RequestEntryDocument: id, entry FK, document FK, unique pair; FK PROTECT. Хранит конкретный оригинал контакта, не ссылку на изменяемый WorkDocument. CHECK: response требует response_kind из partial/sufficient/late; sent/repeated — пустой response_kind. Conditional unique(request, kind=sent) обеспечивает не более одной sent; создание Request+sent обеспечивает не менее одной. Точное время контакта не обязательно известно, календарная дата не выдумывает час; recorded_at — точный системный момент. sent может быть зарегистрирован задним числом; дата повторения/ответа не раньше исходного обращения (исправление ошибки отдельным действием), не в будущем. Реальный факт ответа после закрытия — late, статус не меняет. sufficient переводит waiting → fulfilled только после авторизации и проверки документов/текста. partial не закрывает. Повтор не меняет срок. subject/recipient исходного обращения не переписывать; если исправление ошибочного ввода действительно нужно — WorkEvent старое/новое, исходный смысл сохраняется. Новый предмет/независимый адресат — новый Request. Не создавать RequestEntry для переноса срока/отмены, это WorkEvent.
+
+## 6. Reminder
+
+| Поле | Тип |
+|---|---|
+| id | PK |
+| work | FK Work |
+| request | FK Request optional |
+| text | Char(255), optional (выводится из контекста, если пуст) |
+| remind_at | DateTimeField |
+| created_by | FK User |
+| created_at | DateTimeField default now |
+| resolved_at | DateTimeField optional |
+| resolved_by | FK User optional |
+| resolution | Char(16), ""/done/cancelled |
+
+CHECK: либо resolution="" и resolved_at/by NULL, либо resolution in done/cancelled и обе NOT NULL. request.work == work — сервис под lock Work. work FK нужен для напоминаний без запроса и общего потока; это стабильная принадлежность, не копия изменяемого контекста. Создание только для open Work и waiting Request при наличии связи. При закрытии запроса/работы отменить оставшиеся активные напоминания, не считать выполненными. Актёр — закрывающий сотрудник. Перенос и обработка фиксируются WorkEvent. Нет периодического расписания, получателей и отдельного status. resolved_at NULL — активное напоминание; remind_at <= now — требует внимания. Сроки Work/Request — date, просрочка due_on < localdate при открытом состоянии.
+
+## 7. История: защита фактов без event sourcing
+
+| WorkEvent поле | Тип |
+|---|---|
+| id | PK |
+| work | FK Work |
+| request | FK Request optional |
+| reminder | FK Reminder optional |
+| kind | Char(32), закрытый enum |
+| actor | FK User |
+| recorded_at | DateTimeField default now |
+| occurred_on | DateField optional, обязательно для completed |
+| text | TextField optional |
+| details | JSONField default dict, фиксированная схема для kind |
+| command_key | UUIDField optional, unique для непустого, только anchor команды |
+| documents | M:N Document через WorkEventDocument |
+
+WorkEventDocument: id, event FK, document FK, unique pair; PROTECT. Это исторические ссылки, не WorkDocument. Для completed — конкретные выбранные result-оригиналы. Для attached/detached — конкретный оригинал и роль в details. Для повторного получения уже связанного файла — document_received (реальный факт, не дубликат attach). История сохраняется при исправлении связей. FK сохраняются независимо от имени/пути. Снимок имени и нужных архивных реквизитов при факте — details, не второй редактируемый Document.
+
+Kinds: registered, edited, assigned, completed, cancelled, reopened, comment, document_attached, document_detached, document_received, request_due_changed, request_cancelled, request_corrected, request_reopened, reminder_created, reminder_changed, reminder_resolved. Запросы/ответы sent/repeated/response читаются непосредственно из RequestEntry, не копируются в WorkEvent. Регистрация оригинала читается из Document и первичной связи без дублирования строки хронологии. CHECK: kind допустим; request_* требуют request FK и reminder NULL; reminder_* требуют reminder FK, request NULL (получаем через Reminder); остальные оба NULL. completed требует occurred_on; для остальных occurred_on только при документальном факте, если известна дата. Уникальная registered на Work (conditional unique); регистрация Work+registered атомарна. completed текст или WorkEventDocument, cancelled/reopened/comment и коррекция требуют содержательный текст; cross-table проверка сервисом. details: registration snapshot (контекст/имя/исходные сроки), changes (old/new ID, display, значения), close reason/type, role, document snapshot; только известная схема для каждого kind, без динамического конструктора полей. Запрещено использовать JSON вместо FK, current status или due.
+
+DocumentEvent: id, document FK, actor FK, recorded_at, kind Char(16) metadata_changed/path_changed, details JSONField(default=dict), text optional, command_key UUID optional unique. Изменение реквизитов/пути и событие одной транзакцией. Не дублировать факт в каждую связанную Work. Текущие проекции Work/Request и события изменяются атомарно. Удаление зарегистрированных предметных объектов через UI/API/Admin отсутствует; отмена erroneous отличима от unnecessary. Техническое устранение ошибочно опубликованного чувствительного файла — нерешённый эксплуатационный контракт, не статус Document.
+
+Хронология: по recorded_at, стабильный tie-breaker (тип источника, PK), фактическая дата отдельно. Исторический результат читается из события завершения и его документов; текущий результат только если Work completed. Ни одно открытие страницы, поиск, скачивание не порождает предметное событие.
+
+## 8. Файловый контур: минимальное долговечное намерение
+
+ArchiveOperation — техническая, не пользовательская сущность. Один operation — одна публикация оригинала или безопасная коррекция физического размещения; ключ UUID создаётся сервером до операции, повтор использует тот же ключ.
+
+| Поле | Тип / смысл |
+|---|---|
+| id | UUIDField PK |
+| kind | Char(16), publish/move |
+| state | Char(16), pending/committed/done/aborted |
+| actor | FK User |
+| work | FK Work optional, обязательно при publish |
+| document | FK Document optional, обязательно при move и после committed publish |
+| source_path | Char(512), optional, move only |
+| target_path | Char(512), nonblank |
+| size_bytes | PositiveBigIntegerField >0 |
+| sha256 | Char(64), lowercase hex |
+| payload | JSONField, фиксированный неизменяемый снимок входных реквизитов; только непубликованное намерение |
+| created_at | DateTimeField default now |
+| finished_at | DateTimeField optional |
+| reason | TextField optional, обязательно для aborted |
+
+staging path вычисляется из UUID в служебной области, не передаётся пользователем. publish: work NOT NULL, source_path пусто, document NULL до commit; после commit document NOT NULL. move: work NULL, document NOT NULL, source_path nonblank и отличается от target_path по принятой канонизации, payload содержит ожидаемую revision, новые метаданные; регистрируем только смену размещения. CHECK enum, digest, size, поля по kind/state, terminal state ↔ finished_at, aborted reason. Aborted означает подтверждённое отсутствие неопубликованного принадлежащего операции файла/безопасный отказ; не помечать aborted, пока есть неопределённый файл. UniqueConstraint(Lower(target_path), condition=state in pending/committed); одна активная операция move на Document; один publish-intent на опубликованный Document (conditional unique document при kind=publish, не NULL). Cross-table path reservations и old-path cleanup проверять под единым коротким lock резервирования, не полагаться на CHECK между таблицами. Document path уникален. Реальная эксклюзивная запись архива и no-overwrite обязательны. SHA совпадение при параллельных загрузках проверяется под короткой сериализацией резервирования; если совпал ожидающий intent, дождаться подтверждённого исхода/повторить, не создать молчаливый дубликат.
+
+Протокол:
+1. Приём upload вне долгой DB-транзакции, staging с UUID, проверка байтов и лимитов. В транзакции — проверка роли/Work/активных справочников, выбор reuse или подготовка неизменяемого intent, безопасное резервирование target. Название не identity; конфликт разрешать уникальным UUID-суффиксом. Файл на target никогда не перезаписывать.
+2. Публикация в пределах разрешённого SMB; временный файл в целевом каталоге, проверка и безопасная no-replace публикация. Не обещать конкретную атомарность rename/link на SMB до фактической проверки C06. Сбой оставляет pending; recovery сверяет резервирование/принадлежность/размер/SHA, не присваивает произвольный чужой файл. 
+3. В короткой транзакции заново проверить Work/права/контекст и состояние intent, подтвердить публикацию, создать Document + первый WorkDocument + историческое событие и перевести intent committed. Для move — после подтверждения target и актуальной revision обновить метаданные и path + DocumentEvent + committed; старый оригинал пока сохранён. Не изменять метаданные в случае неподтверждённой публикации.
+4. После commit безопасно удалить только принадлежащий операции staging/старый путь после проверки SHA, размера, актуальности ссылок и отсутствия чужих владельцев; done. При сбое cleanup повторяем, не регистрируем заново. Старый путь зарезервирован до done, не использовать для другой операции. Не путать техническую очистку дубликата после move со штатным удалением Document.
+5. При несогласованном состоянии fail closed, технический reconcile/оператор; не удалять неподтверждённые байты. Не показывать Document до успешного DB commit. Никаких публичных статусов «загрузка», «ошибка», «удалён». Долговечное намерение не корзина. Законченные intent сохраняют идентичность повторного POST; очистка receipts допускается только при отдельно определённом безопасном сроке/механизме, не автоматически. Никакого фонового broker, достаточно management command для технического восстановления.
+
+Одна операция не гарантирует общую DB/SMB atomicity; гарантия — отсутствие ложной регистрации и возможность восстановить согласованность. Перед финальной production приёмкой доказать ACL/координированную резервную копию/restore и инцидент ошибочного оригинала. Путь: направление / одна организация либо «Межорганизационные»/«Без организации» / год окончания периода / месяц если период в одном месяце, иначе год; дата документа или регистрации fallback при отсутствии периода. Долгосрочные направления — год (константа правила, без таблицы политики; конкретный перечень проверить до C06, не придумать). Имя из вида/предмета/организации/участка/периода/номера, без повтора реквизитов, сохранять расширение. Изменение текста/переименование справочника не требует автоматического move; коррекция архивной принадлежности — при необходимости безопасное перемещение. Case-only move не вводить без доказанного сценария. Лимиты загрузки и проверка реальной SMB-семантики — C06.
+
+## 9. Команды, конкурентность и повтор
+
+Единая серверная точка записи на предметную операцию (обычные функции, не Command Bus). Формы валидируют ввод, команды — полномочия/актуальность/инварианты, БД — FK/unique/CHECK. При изменении работы lock Work первым; Request/Reminder после него, связанные Document по PK. При нескольких Work — упорядоченные PK, затем Document. Document-only коррекция не захватывает Work после Document; если нужны обе стороны, порядок Work → Document. Архивное резервирование: короткий PostgreSQL transaction advisory lock фиксированного ключа для пересекающихся путей/дубликатов (или доказанно эквивалентный минимальный способ C06), никогда не держать во время upload/SMB I/O. ArchiveOperation lock после родителя в DB-командах; длительный файловый шаг сериализовать per-intent технической блокировкой/lease, конкретная безопасная реализация проверяется в C06. Не утверждать полный deadlock-free протокол до файловых тестов.
+
+Work.revision проверяется при редактировании существенных текущих полей, назначении/закрытии/возобновлении; увеличение в той же транзакции. Независимый комментарий/добавление материала не обязан инвалидировать обычную форму; завершение перепроверяет активные запросы и выбранный результат под lock. Document.revision — аналогично при коррекции. Для переносов срока Request/Reminder сравнить ожидаемый старый срок и текущее состояние после lock, не добавлять отдельный revision без нужды. Права перепроверять в транзакции, пользователь должен быть активен. Изменение активного справочника не должно гоняться с его деактивацией (проверка выбранных новых значений с согласованной блокировкой). Не использовать signals для скрытых изменений M:N/статусов.
+
+Idempotency: сервер выдаёт UUID для мутации, уникальный anchor WorkEvent.command_key, RequestEntry.command_key или ArchiveOperation.id/DocumentEvent.command_key; одна команда — один anchor, производные события без ключа. Создание Work+registered, Request+sent и изменение состояния атомарны, конфликт unique при повторе откатывает всю попытку; проверить актёра, цель, kind, исходные параметры по immutable snapshot (в details либо техническом payload; RequestEntry исходные параметры контакта и первичный срок; для команд с изменяемыми связями сохранить минимальный fingerprint в anchor, не использовать текущее состояние как доказательство идентичного повтора). Повтор того же действия возвращает существующий результат; несовпадение ключа/входа — конфликт. Не добавлять глобальную таблицу всех команд. Уникальность ключа в пределах anchor-типа; не разрешать перенос между endpoint/actor. Ключ не право доступа.
+
+Регистрация одной Work с файлами: одна Work с registered anchor, каждый файл отдельный устойчивый intent, успешные регистрации не откатывать ради неуспешного файла. Если запрошено completed, финализировать только после подтверждения требуемых документов/результата. Ошибка — честная open Work с информацией о неполной регистрации и безопасным повтором, без новой предметной стадии. Для ответа с приложениями: сначала зарегистрировать оригиналы в Work, затем один RequestEntry с точными связями; достаточный ответ и статус меняются одновременно; при сбое обязательного файла не закрывать запрос, повторить недостающую публикацию. Фактический текстовый ответ можно зафиксировать отдельно, если он достаточен сам по себе. Не требовать лишних пользовательских экранов.
+
+## 10. Индексы и read-модели
+
+Обязательны PK, FK, unique, CHECK и индексы идентификаторов/SHA/пути. Небольшой стартовый набор целевых индексов (не повторять уже созданные FK/unique):
+- Work(status,due_on), Work(assignee,status), Work(-created_at,-id);
+- Request(status,due_on); RequestEntry(request,recorded_at,id);
+- Reminder(remind_at) partial WHERE resolved_at IS NULL;
+- WorkEvent(work,recorded_at,id); DocumentEvent(document,recorded_at,id);
+- Document(-registered_at,-id), WorkIdentifier(normalized), DocumentIdentifier(normalized);
+- ArchiveOperation(state,created_at) для восстановления.
+Число индексов не цель. Измерить фактические планы C05–C08; не добавлять FTS/pg_trgm/GIN, расширения и дополнительные составные индексы без доказанной нужды. Нативные QuerySet, Exists/Distinct, prefetch/select_related, устойчивый tie-breaker. Прямые совпадения идентификаторов отделять от связанных; не создавать универсальный поисковый индекс. Счётчики из открытых состояний/дат, не Notification. Учитывать ошибки регистрации отдельно; управленческие показатели должны определять зерно (работа/запрос/обязательство, не KPI сотрудника).
+
+## 11. Матрица инвариантов C01 → физическое обеспечение
+
+| ID | Обеспечение |
+|---|---|
+| I01–I04 | FK, CHECK, стабильные PK, atomic projection/event; автоназвания вне БД |
+| I05 | lock Work, проверка waiting, конкретный результат + WorkEventDocument, commit состояния и истории |
+| I06–I07 | Request FK, conditional unique sent + atomic create; response-kind CHECK и команда достаточности |
+| I08–I09 | lock Work и проверка request.work, общий вычислитель локальной даты/момента |
+| I10–I11 | intent, проверка публикации, Document+WorkDocument в commit, unique тройки, защита последней связи |
+| I12 | RequestEntryDocument PROTECT, наличие связи с request.work под lock |
+| I13–I14 | path unique, сериализация резервирования, no-overwrite/verify, уникальный intent/anchor |
+| I15–I16 | события в той же транзакции, снимки старого/нового, проверка активных справочников/пользователя |
+| I17–I18 | защищённые исторические FK, нет штатного delete, серверные права и revision/expected values |
+| I19 | выборки Exists/DISTINCT и проверка прямых/связанных совпадений |
+| I20 | durable intent, staging, reconcile, ACL и coordinated backup/restore |
+
+DB не гарантирует сервисные межтабличные инварианты при произвольном SQL. Не предоставлять обычным сотрудникам доступ к записи SQL/админскому CRUD; тестировать все разрешённые команды и конкурентные пары, не делать вид, что CHECK покрывает подзапросы. Для C03 runtime/migrator separation и минимальные роли; не переносить старый тестовый комбайн.
+
+## 12. Порядок материализации схемы и критерий приёмки
+
+C03: чистый Django проект, accounts initial migration до AUTH_USER_MODEL consumers, directories initial + стабильные seeds, portal оболочка. Не создавать все модели заранее: этот контракт — карта конечного зерна; Work/WorkEvent и нужные M:N появляются в C05, Document/WorkDocument/исторические document links/ArchiveOperation — C06, Request/RequestEntry/Reminder и scoped FK событий — C07. Миграции новых приложений должны образовать ациклический граф: work base не зависит от documents; links создаются отдельной миграцией после Document; ArchiveOperation с FK Work зависит от work base, не от document links; request/reminder FK WorkEvent добавляются после соответствующих моделей. Документальный результат допускается только после C06, до него completion текстом; новые типы событий добавляются вместе с реальным сценарием. Не регистрировать заглушки/пустые модули.
+
+Проверить на одноразовой PostgreSQL: fresh migrate, makemigrations --check, system checks, constraint failure для недопустимого периода/enum/closure, реальные FK/unique, явная транзакция и конкурентное завершение/запрос, повтор POST, сохранение исторических связей, сбой публикации и восстановление. Проверки добавляются на соответствующих срезах, не создавать отдельную систему тестирования до кода. C03 не означает готовность приложения, C06 не закрывает IT-SMB без реальной проверки. Не удалять действующие DEV файлы, не использовать существующую БД без отдельного разрешения.
+
+Инженерные решения C02, требующие проверки при реализации: max_length, базовые индексы, custom User, состав событий и проекций, технические состояния ArchiveOperation и per-intent serialization, размещение по долгосрочным направлениям, ограничение и формат пути. Отдельный контракт ошибочно опубликованного файла (ограничение доступа и исправление) открыт до допуска реальных данных; IT-SMB/D08 OPEN. Согласованы no-delete, пустая организация, дата срока, исторические дополнения, частичный успех и зерно C01. Новые решения не выдавать за измеренные результаты; физическая схема пока не создана.
+
+**Статус: C00 ACCEPTED / C01 ACCEPTED / C02 DOCUMENTED — OWNER REVIEW / C03 HOLD.** Следующий шаг после приёмки C02 — минимальный чистый проект C03, не аудит старого backend.
