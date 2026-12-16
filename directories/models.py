@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from django.db import models
 from django.db.models import Q
 
@@ -9,8 +11,8 @@ class DirectoryEntry(models.Model):
 
     class Meta:
         abstract = True
-        ordering = ["name", "pk"]
-        constraints = [
+        ordering: ClassVar = ["name", "pk"]
+        constraints: ClassVar = [
             models.CheckConstraint(
                 condition=Q(code__regex=r"^[a-z][a-z0-9_]*$"),
                 name="%(app_label)s_%(class)s_code_ck",

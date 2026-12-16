@@ -22,9 +22,8 @@ class FoundationTests(TestCase):
             {"code": "test_invalid", "name": "   "},
             {"code": "waybills", "name": "Duplicate"},
         ]:
-            with self.subTest(values=values), self.assertRaises(IntegrityError):
-                with transaction.atomic():
-                    Direction.objects.create(**values)
+            with self.subTest(values=values), self.assertRaises(IntegrityError), transaction.atomic():
+                Direction.objects.create(**values)
 
     def test_authenticated_home_and_logout(self):
         user = get_user_model().objects.create_user(username="employee", password="test-password-42")
