@@ -476,7 +476,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
     def test_tasks_document_context(self):
         from playwright.sync_api import expect
 
-        actor, other, password, direction = self.tasks_users(documents=True)
+        actor, _other, password, direction = self.tasks_users(documents=True)
         kind = DocumentType.objects.create(code="report", name="Отчёт")
         originals = []
         for index, title in enumerate(("Служебная записка участка", "Акт сверки")):
@@ -517,7 +517,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
     def test_tasks_alternative_states(self):
         from playwright.sync_api import expect
 
-        actor, other, password, direction = self.tasks_users(management=True)
+        actor, _other, password, direction = self.tasks_users(management=True)
         task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS, title="Контрольный акт"))
         cancel_task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS, title="Лишний запрос"))
         url = self.live_server_url + reverse("tasks:command", args=[task.pk, "completed"])
