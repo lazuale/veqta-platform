@@ -2,18 +2,18 @@
 {% block title %}Управленческая сводка — VEQTA{% endblock %}
 {% block content %}
 <header class="mb-4">
-    <h1 class="h3 mb-1">Управленческая сводка</h1>
-    <p class="text-body-secondary mb-0">Состояние департамента на {{ as_of|date:"d.m.Y H:i" }}.</p>
+    <h1 class="vq-page-title mb-1">Управленческая сводка</h1>
+    <p class="text-body-secondary mb-0">Состояние департамента на <time datetime="{{ as_of|date:'c' }}">{{ as_of|date:"d.m.Y H:i" }}</time>.</p>
 </header>
 <section aria-labelledby="current-title" class="mb-4">
-    <h2 class="h5" id="current-title">Текущая работа</h2>
-    <div class="row row-cols-2 row-cols-lg-4 g-3">
+    <h2 class="h6 mb-3" id="current-title">Текущая работа</h2>
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3">
         {% for metric in metrics %}
             <div class="col">
-                <a class="card h-100 text-decoration-none text-body" href="{{ metric.url }}">
+                <a class="card vq-metric h-100 text-decoration-none text-body" href="{{ metric.url }}">
                     <div class="card-body">
-                        <div class="small text-body-secondary">{{ metric.label }}</div>
-                        <strong class="fs-3">{{ metric.count }}</strong>
+                        <div class="small text-body-secondary mb-2">{{ metric.label }}</div>
+                        <strong class="{% if metric.count and metric.label == 'Просроченные' or metric.count and metric.label == 'Истекло ожидание' or metric.count and metric.label == 'Критические' %}text-danger-emphasis{% endif %}">{{ metric.count }}</strong>
                     </div>
                 </a>
             </div>
@@ -24,12 +24,12 @@
 <div class="row g-3 mb-4">
     <section class="col-12 col-lg-6" aria-labelledby="assignees-title">
         <div class="card">
-            <h2 class="h5 card-header" id="assignees-title">По ответственным</h2>
+            <h2 class="h6 card-header bg-body py-3 mb-0" id="assignees-title">По ответственным</h2>
             <ul class="list-group list-group-flush">
                 {% for row in assignees %}
                     <li class="list-group-item d-flex justify-content-between gap-3">
-                        <a class="text-break" href="{{ row.url }}">{{ row.assignee__username|default_if_none:"Без ответственного" }}{% if row.assignee_id and not row.assignee__is_active %} (неактивен){% endif %}</a>
-                        <strong>{{ row.count }}</strong>
+                        <a class="vq-record-link" href="{{ row.url }}">{{ row.assignee__username|default_if_none:"Без ответственного" }}{% if row.assignee_id and not row.assignee__is_active %} (неактивен){% endif %}</a>
+                        <strong class="text-nowrap">{{ row.count }}</strong>
                     </li>
                 {% empty %}
                     <li class="list-group-item text-body-secondary">Нет открытых задач.</li>
@@ -39,12 +39,12 @@
     </section>
     <section class="col-12 col-lg-6" aria-labelledby="directions-title">
         <div class="card">
-            <h2 class="h5 card-header" id="directions-title">По направлениям</h2>
+            <h2 class="h6 card-header bg-body py-3 mb-0" id="directions-title">По направлениям</h2>
             <ul class="list-group list-group-flush">
                 {% for row in directions %}
                     <li class="list-group-item d-flex justify-content-between gap-3">
-                        <a class="text-break" href="{{ row.url }}">{{ row.name }}{% if not row.active %} (неактивно){% endif %}</a>
-                        <strong>{{ row.count }}</strong>
+                        <a class="vq-record-link" href="{{ row.url }}">{{ row.name }}{% if not row.active %} (неактивно){% endif %}</a>
+                        <strong class="text-nowrap">{{ row.count }}</strong>
                     </li>
                 {% empty %}
                     <li class="list-group-item text-body-secondary">Нет открытых задач.</li>
@@ -55,25 +55,27 @@
     </section>
 </div>
 <section class="card" aria-labelledby="movement-title">
-    <h2 class="h5 card-header" id="movement-title">Движение задач за период</h2>
+    <h2 class="h6 card-header bg-body py-3 mb-0" id="movement-title">Движение задач за период</h2>
     <div class="card-body">
-        <form method="get" class="row g-2 align-items-start">
+        <form method="get" class="row g-3 align-items-end">
             {% for field in form %}
-                <div class="col-12 col-sm-4">{% include "tasks/field.html" with field=field %}</div>
+                <div class="col-12 col-sm-6 col-xl-3">{% include "tasks/field.html" with field=field %}</div>
             {% endfor %}
-            <div class="col-12 col-sm-auto align-self-sm-end">
-                <button type="submit" class="btn btn-outline-primary">Применить</button>
+            <div class="col-12 col-xl-auto d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-primary">Применить</button>
                 <a class="btn btn-link" href="{% url 'tasks:summary' %}">Текущий месяц</a>
             </div>
         </form>
-        {% if form.non_field_errors %}<div class="text-danger small">{{ form.non_field_errors }}</div>{% endif %}
+        {% if form.non_field_errors %}<div class="text-danger small mt-2" role="alert">{{ form.non_field_errors }}</div>{% endif %}
     </div>
     <ul class="list-group list-group-flush">
         {% for metric in movement %}
             <li class="list-group-item d-flex justify-content-between gap-3">
                 <a href="{{ metric.url }}">{{ metric.label }}</a>
-                <strong>{{ metric.count }}</strong>
+                <strong class="text-nowrap">{{ metric.count }}</strong>
             </li>
+        {% empty %}
+            <li class="list-group-item text-body-secondary">Укажите корректный период для расчёта движения.</li>
         {% endfor %}
     </ul>
     <p class="card-footer small text-body-secondary mb-0">Уникальные неудалённые задачи. Повторное завершение внутри периода не увеличивает счётчик.</p>

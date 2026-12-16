@@ -2,22 +2,26 @@
 {% block title %}Уведомления — VEQTA{% endblock %}
 {% block content %}
 <header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-    <div>
-        <h1 class="h3 mb-1">Уведомления</h1>
-        <p class="small text-body-secondary mb-0">История фактов и проверок сроков. Прочтение не означает выполнение работы.</p>
+    <div class="flex-grow-1 vq-workspace-heading text-break">
+        <h1 class="vq-page-title mb-1">Уведомления</h1>
+        <p class="small text-body-secondary mb-0">История фактов и проверок сроков. Прочтение не означает выполнение работы. Название задачи — текущее.</p>
     </div>
     {% if unread_notifications %}
-        <form method="post" action="{% url 'tasks:notifications_read_all' %}">
+        <form class="mw-100" method="post" action="{% url 'tasks:notifications_read_all' %}">
             {% csrf_token %}
             <button class="btn btn-outline-secondary">Отметить все прочитанными</button>
         </form>
     {% endif %}
 </header>
 <div class="card">
+    <div class="card-header bg-body d-flex flex-wrap gap-2 justify-content-between align-items-center">
+        <span class="small text-body-secondary">Всего уведомлений: {{ page.paginator.count }}</span>
+        <span class="small fw-semibold" role="status">Не прочитано: {{ unread_notifications|default:0 }}</span>
+    </div>
     <ul class="list-group list-group-flush">
         {% for notice in page %}
-            <li class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-2">
-                <div>
+            <li class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-3 py-3{% if not notice.read_at %} border-start border-3 border-primary{% endif %}">
+                <div class="flex-grow-1 vq-workspace-heading text-break">
                     <div class="{% if not notice.read_at %}fw-semibold{% else %}text-body-secondary{% endif %}">
                         {% if notice.kind == 'event' %}
                             {% if notice.event.kind == 'assigned' or notice.event.kind == 'claimed' %}
@@ -37,22 +41,22 @@
                             {% endfor %}
                         </div>
                     {% endif %}
-                    <a class="text-break" href="{% url 'tasks:detail' notice.event.task_id %}">З-{{ notice.event.task_id }} · {{ notice.event.task.title }}</a>
-                    <div class="small text-body-secondary">{{ notice.created_at|date:"d.m.Y H:i" }} · {% if notice.read_at %}Прочитано{% else %}Не прочитано{% endif %}</div>
+                    <a class="vq-record-link d-block mt-1" href="{% url 'tasks:detail' notice.event.task_id %}">З-{{ notice.event.task_id }} · {{ notice.event.task.title }}</a>
+                    <div class="small text-body-secondary mt-1"><time datetime="{{ notice.created_at|date:'c' }}">{{ notice.created_at|date:"d.m.Y H:i" }}</time> · {% if notice.read_at %}<span>Прочитано <time datetime="{{ notice.read_at|date:'c' }}">{{ notice.read_at|date:"d.m.Y H:i" }}</time></span>{% else %}<span class="badge bg-primary-subtle text-primary-emphasis">Не прочитано</span>{% endif %}</div>
                 </div>
                 {% if not notice.read_at %}
-                    <form method="post" action="{% url 'tasks:notification_read' notice.pk %}">
+                    <form class="mw-100" method="post" action="{% url 'tasks:notification_read' notice.pk %}">
                         {% csrf_token %}
-                        <button class="btn btn-sm btn-outline-secondary">Прочитано</button>
+                        <button type="submit" class="btn btn-sm btn-outline-secondary" aria-label="Отметить уведомление {{ notice.pk }} прочитанным">Прочитано</button>
                     </form>
                 {% endif %}
             </li>
         {% empty %}
-            <li class="list-group-item text-body-secondary">Уведомлений пока нет.</li>
+            <li class="list-group-item py-4"><p class="fw-semibold mb-1">Уведомлений пока нет.</p><p class="small text-body-secondary mb-0">Здесь появятся события, требующие вашего внимания.</p></li>
         {% endfor %}
     </ul>
     {% if page.has_other_pages %}
-        <nav class="card-footer bg-body d-flex justify-content-between align-items-center gap-2" aria-label="Страницы уведомлений">
+        <nav class="card-footer bg-body d-flex flex-wrap justify-content-between align-items-center gap-2" aria-label="Страницы уведомлений">
             <span class="small text-body-secondary">{{ page.start_index }}–{{ page.end_index }} из {{ page.paginator.count }}</span>
             <div class="d-flex gap-2">
                 {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?page={{ page.previous_page_number }}">Предыдущая</a>{% endif %}

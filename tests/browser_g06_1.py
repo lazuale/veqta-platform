@@ -9,18 +9,20 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.views.defaults import server_error
 
 from directories.models import Direction
 from documents.models import ArchivePolicy, Document, DocumentEvent, DocumentType
 from documents.registration import register_employee_original
 from documents.storage import stage_upload
 from tasks.document_operations import change_task_document
-from tasks.models import DocumentRole, Task, TaskEvent, TaskStatus
+from tasks.models import DocumentRole, Notification, Task, TaskEvent, TaskPriority, TaskStatus
 from tasks.notifications import available_notifications
 from tasks.queries import workspace_counts
 from tasks.services import apply_command, register_task
@@ -807,3 +809,263 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         for doc in Document.objects.all():
             self.assertEqual((archive / doc.relative_path).read_bytes(), b"same")
         self.assertFalse(list(staging.iterdir()))
+
+    def test_management_summary(self):
+        from playwright.sync_api import expect
+
+        manager, actor, password, direction = self.tasks_users(management=True)
+        actor.username = "analyst_" + "longname" * 12
+        actor.save(update_fields=["username"])
+        additional = Direction.objects.create(code="timesheet", name="Табель")
+        url = self.live_server_url + reverse("tasks:summary")
+        today = timezone.localdate()
+        previous = today - timedelta(days=2)
+        period = f"?date_from={today.isoformat()}&date_to={today.isoformat()}"
+        with self.browser_page("management-empty") as page:
+            self.login(page, manager, password)
+            self.goto(page, "tasks:summary")
+            expect(page.locator("#current-title + div strong")).to_have_count(8)
+            self.assertEqual(page.locator("#current-title + div strong").all_inner_texts(), ["0"] * 8)
+            expect(page.get_by_text("Нет открытых задач.", exact=True)).to_have_count(2)
+            self.screenshot(page, "g064-01-summary-empty-1366")
+
+        now = timezone.now()
+        register_task(**registration(actor, direction, title="Свободная задача"))
+        register_task(**registration(
+            actor, direction, status=TaskStatus.IN_PROGRESS, title="Смешанная критическая",
+            additional_direction=additional, priority=TaskPriority.CRITICAL,
+            due_at=now - timedelta(hours=1),
+        ))
+        with patch.object(Task._meta.get_field("created_at"), "get_default",
+                          return_value=now - timedelta(days=1)):
+            register_task(**registration(
+                actor, direction, status=TaskStatus.WAITING, title="Истёкшее ожидание",
+                wait_reason="Ответ участка", wait_until=now - timedelta(minutes=5),
+                due_at=now - timedelta(hours=2), priority=TaskPriority.CRITICAL,
+            ))
+        register_task(**registration(
+            manager, direction, status=TaskStatus.IN_PROGRESS, title="Работа руководителя",
+        ))
+        completed = register_task(**registration(
+            actor, direction, status=TaskStatus.COMPLETED, title="Повторное завершение", result="Готово",
+        ))
+        apply_command(task_id=completed.pk, actor=actor, kind=TaskEvent.Kind.REOPENED,
+                      version=completed.version, command_key=uuid4(), text="Уточнить")
+        completed.refresh_from_db()
+        apply_command(task_id=completed.pk, actor=actor, kind=TaskEvent.Kind.COMPLETED,
+                      version=completed.version, command_key=uuid4(), text="Уточнено")
+        cancelled = register_task(**registration(actor, direction, title="Отменённая"))
+        apply_command(task_id=cancelled.pk, actor=manager, kind=TaskEvent.Kind.CANCELLED,
+                      version=cancelled.version, command_key=uuid4(), text="Не требуется")
+        deleted = register_task(**registration(actor, direction, title="Удалённая",
+                                               status=TaskStatus.IN_PROGRESS, priority=TaskPriority.CRITICAL))
+        apply_command(task_id=deleted.pk, actor=actor, kind=TaskEvent.Kind.DELETED,
+                      version=deleted.version, command_key=uuid4(), text="Дубликат")
+        with patch.object(Task._meta.get_field("created_at"), "get_default",
+                          return_value=now - timedelta(days=2)):
+            register_task(**registration(actor, direction, title="Ранее завершённая",
+                                        status=TaskStatus.COMPLETED, result="Готово ранее"))
+        # Counts derived from the fixtures, not from management_summary or registry_tasks.
+        expected = {
+            "Открытые": 4, "Новые": 1, "В работе": 2, "В ожидании": 1,
+            "Просроченные": 2, "Истекло ожидание": 1, "Критические": 2, "Без ответственного": 1,
+        }
+        with self.browser_page("management", expected_http=((403, "GET", url),)) as page:
+            self.login(page, manager, password)
+            page.goto(url + period)
+            for width, height in ((1920, 1080), (1440, 900), (1366, 768), (1024, 768), (320, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.no_overflow(page)
+                self.screenshot(page, f"g064-02-summary-{width}x{height}")
+            page.set_viewport_size({"width": 1366, "height": 768})
+            for section, counts in (
+                ("current-title", expected),
+                ("assignees-title", {actor.username: 2, manager.username: 1, "Без ответственного": 1}),
+                ("directions-title", {direction.name: 4, additional.name: 1}),
+                ("movement-title", {"Поступило": 5, "Завершалось": 1}),
+            ):
+                for label, count in counts.items():
+                    region = page.locator(f'[aria-labelledby="{section}"]')
+                    link = region.get_by_role("link", name=re.compile(r"^" + re.escape(label) + r"(?:\\s|$)"))
+                    # Metric cards contain both label and count; list rows have a separate count.
+                    item = link if section == "current-title" else link.locator("xpath=..")
+                    expect(item.locator("strong")).to_have_text(str(count))
+                    link.click()
+                    expect(page.locator("#task-registry").get_by_role("status")).to_have_text(f"Найдено задач: {count}")
+                    page.goto(url + period)
+            expect(page.get_by_text("Смешанная задача входит в оба направления", exact=False)).to_be_visible()
+            page.locator("#id_date_from").fill(previous.isoformat())
+            page.locator("#id_date_to").fill(previous.isoformat())
+            page.get_by_role("button", name="Применить", exact=True).click()
+            expect(page.locator('[aria-labelledby="movement-title"] strong')).to_have_text(["1", "1"])
+            expect(page.locator('[aria-labelledby="current-title"] strong')).to_have_text(
+                [str(value) for value in expected.values()]
+            )
+            self.screenshot(page, "g064-03-summary-period-1366")
+            self.login(page, actor, password)
+            expect(page.get_by_role("link", name="Сводка", exact=True)).to_have_count(0)
+            self.assertEqual(page.goto(url).status, 403)
+            expect(page.get_by_role("heading", name="Нет доступа")).to_be_visible()
+            self.screenshot(page, "g064-04-forbidden-1366")
+
+    def test_notifications_read_and_visibility(self):
+        from playwright.sync_api import expect
+
+        actor, other, password, direction = self.tasks_users()
+        reader = worker("reader")
+        reader.set_password(password)
+        reader.save(update_fields=["password"])
+        title = "Проверка " + "ДлинноеНаименованиеБезПробелов" * 6
+        task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS, title=title))
+        foreign = register_task(**registration(other, direction, status=TaskStatus.IN_PROGRESS,
+                                               title="Чужое уведомление"))
+        for i in range(27):
+            apply_command(task_id=task.pk, actor=other, kind=TaskEvent.Kind.COMMENT,
+                          version=task.version, command_key=uuid4(), text=f"Комментарий {i}")
+        apply_command(task_id=foreign.pk, actor=actor, kind=TaskEvent.Kind.COMMENT,
+                      version=foreign.version, command_key=uuid4(), text="Чужой факт")
+        notice = Notification.objects.filter(recipient=actor).first()
+        foreign_notice = Notification.objects.get(recipient=other)
+        self.assertEqual(Notification.objects.filter(recipient=actor).count(), 27)
+        read_url = self.live_server_url + reverse("tasks:notification_read", args=[notice.pk])
+        foreign_url = self.live_server_url + reverse("tasks:notification_read", args=[foreign_notice.pk])
+        with self.browser_page("notifications", expected_http=((404, "POST", foreign_url),)) as page:
+            self.login(page, actor, password)
+            page.get_by_role("link", name="Уведомления, непрочитанных 27").click()
+            expect(page.get_by_text("Всего уведомлений: 27", exact=True)).to_be_visible()
+            expect(page.get_by_role("link", name=re.compile("Чужое уведомление"))).to_have_count(0)
+            expect(page.get_by_role("navigation", name="Страницы уведомлений")).to_contain_text("1–25 из 27")
+            page.get_by_role("link", name="Следующая").click()
+            expect(page.get_by_role("navigation", name="Страницы уведомлений")).to_contain_text("26–27 из 27")
+            page.get_by_role("link", name="Предыдущая").click()
+            row = page.locator("li.list-group-item").filter(
+                has=page.get_by_role("button", name=f"Отметить уведомление {notice.pk} прочитанным")
+            )
+            row.get_by_role("link", name=re.compile(f"З-{task.pk} ·")).click()
+            self.assert_task_state(page, "В работе")
+            page.get_by_role("link", name="Уведомления, непрочитанных 27").click()
+            form = page.locator(f'form[action="{reverse("tasks:notification_read", args=[notice.pk])}"]')
+            token = form.locator('[name="csrfmiddlewaretoken"]').input_value()
+            form.get_by_role("button").click()
+            expect(page.get_by_role("link", name="Уведомления, непрочитанных 26")).to_be_visible()
+            first = page.locator(".list-group-item").first
+            read_time = first.locator("time").last.get_attribute("datetime")
+            expect(first.get_by_text("Прочитано", exact=False)).to_be_visible()
+            for url, status in ((read_url, 200), (foreign_url, 404)):
+                response_status = page.evaluate("""async ([url, token]) => {
+                    const response = await fetch(url, {method: 'POST',
+                        headers: {'X-CSRFToken': token}, credentials: 'same-origin'});
+                    return response.status;
+                }""", [url, token])
+                self.assertEqual(response_status, status)
+            self.goto(page, "tasks:notifications")
+            self.assertEqual(first.locator("time").last.get_attribute("datetime"), read_time)
+            for width, height in ((1366, 768), (1024, 768), (320, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.no_overflow(page)
+                self.screenshot(page, f"g064-05-notifications-{width}x{height}")
+            page.set_viewport_size({"width": 1366, "height": 768})
+            page.get_by_role("button", name="Отметить все прочитанными").click()
+            expect(page.get_by_role("link", name="Уведомления, непрочитанных 0")).to_be_visible()
+            expect(page.get_by_role("button", name=re.compile("Отметить уведомление"))).to_have_count(0)
+            self.login(page, reader, password)
+            self.goto(page, "tasks:notifications")
+            expect(page.get_by_text("Уведомлений пока нет.", exact=True)).to_be_visible()
+            self.screenshot(page, "g064-06-notifications-empty-1366")
+        notice.refresh_from_db()
+        self.assertEqual(notice.read_at.replace(microsecond=0), parse_datetime(read_time))
+        self.assertEqual(Notification.objects.filter(recipient=actor, read_at__isnull=True).count(), 0)
+        foreign_notice.refresh_from_db()
+        self.assertIsNone(foreign_notice.read_at)
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskStatus.IN_PROGRESS)
+
+    @override_settings(DEBUG=False)
+    def test_accounts_authentication_and_errors(self):
+        from playwright.sync_api import expect
+
+        actor, _other, password, _direction = self.tasks_users(documents=True)
+        group = Group.objects.create(name="Аналитики")
+        actor.groups.add(group)
+        new_password = uuid4().hex
+        profile_url = self.live_server_url + reverse("profile")
+        login_url = self.live_server_url + reverse("login")
+        missing_url = self.live_server_url + "/missing-g064/"
+        synthetic_url = self.live_server_url + "/g064-error-preview/"
+        # Render the actual Django default error handler without a failing application request.
+        error = server_error(RequestFactory().get("/"))
+        self.assertEqual(error.status_code, 500)
+        error_html = error.content
+        self.assertNotIn(b"platform-navigation", error_html)
+        with self.browser_page("accounts", expected_http=(
+            (404, "GET", missing_url), (500, "GET", synthetic_url),
+        )) as page:
+            page.goto(profile_url)
+            expect(page).to_have_url(re.compile(r"/login/\\?next="))
+            self.screenshot(page, "g064-07-login-1366")
+            page.locator('[name="username"]').fill(actor.username)
+            page.locator('[name="password"]').fill("incorrect-password")
+            page.get_by_role("button", name="Войти").click()
+            expect(page.get_by_role("alert")).to_have_text("Проверьте логин и пароль.")
+            self.screenshot(page, "g064-08-login-error-1366")
+            page.locator('[name="password"]').fill(password)
+            page.get_by_role("button", name="Войти").click()
+            expect(page).to_have_url(profile_url)
+            expect(page.get_by_role("heading", name="Профиль")).to_be_visible()
+            expect(page.get_by_text(actor.get_full_name(), exact=True)).to_be_visible()
+            expect(page.get_by_text("Аналитики", exact=True)).to_be_visible()
+            expect(page.locator('[aria-labelledby="apps-title"]').get_by_role("link")).to_have_count(2)
+            self.screenshot(page, "g064-09-profile-1366")
+            page.get_by_role("link", name="Сменить пароль", exact=True).click()
+            for width, height in ((1366, 768), (320, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.no_overflow(page)
+                self.screenshot(page, f"g064-10-password-{width}x{height}")
+            page.set_viewport_size({"width": 1366, "height": 768})
+            page.locator("#id_old_password").fill("incorrect-password")
+            page.locator("#id_new_password1").fill(new_password)
+            page.locator("#id_new_password2").fill(new_password)
+            page.get_by_role("button", name="Сохранить новый пароль").click()
+            expect(page.get_by_role("alert")).to_be_visible()
+            self.screenshot(page, "g064-11-password-error-1366")
+            page.locator("#id_old_password").fill(password)
+            page.locator("#id_new_password1").fill(new_password)
+            page.locator("#id_new_password2").fill(new_password)
+            page.get_by_role("button", name="Сохранить новый пароль").click()
+            expect(page.get_by_role("heading", name="Пароль изменён")).to_be_visible()
+            self.screenshot(page, "g064-12-password-done-1366")
+            page.get_by_role("link", name="К профилю", exact=True).click()
+            expect(page).to_have_url(profile_url)
+            menu = page.get_by_role("button", name=re.compile("Меню пользователя"))
+            menu.click()
+            page.get_by_role("button", name="Выйти", exact=True).click()
+            expect(page.get_by_role("heading", name="Вход в систему")).to_be_visible()
+            page.goto(profile_url)
+            expect(page).to_have_url(re.compile(r"/login/\\?next="))
+            page.goto(login_url + "?next=https%3A%2F%2Fexample.invalid%2F")
+            page.locator('[name="username"]').fill(actor.username)
+            page.locator('[name="password"]').fill(password)
+            page.get_by_role("button", name="Войти").click()
+            expect(page.get_by_role("alert")).to_be_visible()
+            page.locator('[name="password"]').fill(new_password)
+            page.get_by_role("button", name="Войти").click()
+            expect(page.get_by_role("heading", name="Рабочий центр")).to_be_visible()
+            menu = page.get_by_role("button", name=re.compile("Меню пользователя"))
+            menu.click()
+            page.get_by_role("link", name="Профиль").click()
+            expect(page).to_have_url(profile_url)
+            self.assertEqual(page.goto(missing_url).status, 404)
+            expect(page.get_by_role("heading", name="Страница не найдена")).to_be_visible()
+            self.screenshot(page, "g064-13-not-found-1366")
+            page.route(synthetic_url, lambda route: route.fulfill(
+                status=500, content_type="text/html; charset=utf-8", body=error_html,
+            ))
+            self.assertEqual(page.goto(synthetic_url).status, 500)
+            expect(page.get_by_role("heading", name="Не удалось открыть страницу")).to_be_visible()
+            expect(page.locator("#platform-navigation")).to_have_count(0)
+            self.screenshot(page, "g064-14-server-error-preview-1366")
+            page.get_by_role("link", name="К рабочему центру").click()
+            expect(page.get_by_role("heading", name="Рабочий центр")).to_be_visible()
+        actor.refresh_from_db()
+        self.assertTrue(actor.check_password(new_password))
+        self.assertFalse(actor.check_password(password))
