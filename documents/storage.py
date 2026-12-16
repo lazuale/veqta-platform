@@ -15,7 +15,9 @@ from django.core.exceptions import ValidationError
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 INVALID_COMPONENT = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$", re.I)
+RESERVED = re.compile(
+    r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$", re.IGNORECASE,
+)
 MAX_PATH_UNITS = 220
 CHUNK_SIZE = 1024 * 1024
 

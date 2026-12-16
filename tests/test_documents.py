@@ -94,13 +94,17 @@ class ArchiveTests(TransactionTestCase):
 
     def interrupted(self, key, *, before_commit=True):
         if before_commit:
-            with patch("documents.services.record_link", side_effect=RuntimeError("DB rollback")):
-                with self.assertRaisesMessage(RuntimeError, "DB rollback"):
-                    self.upload(key)
+            with (
+                patch("documents.services.record_link", side_effect=RuntimeError("DB rollback")),
+                self.assertRaisesMessage(RuntimeError, "DB rollback"),
+            ):
+                self.upload(key)
         else:
-            with patch("documents.storage.clean_staging", side_effect=OSError("cleanup interrupted")):
-                with self.assertLogs("documents.services", level="ERROR"):
-                    self.upload(key)
+            with (
+                patch("documents.storage.clean_staging", side_effect=OSError("cleanup interrupted")),
+                self.assertLogs("documents.services", level="ERROR"),
+            ):
+                self.upload(key)
         return ArchiveOperation.objects.get(pk=key)
 
     def test_registration_inherits_complete_context_and_keeps_independent_snapshot(self):
@@ -158,9 +162,12 @@ class ArchiveTests(TransactionTestCase):
             finally:
                 connections.close_all()
 
-        with ThreadPoolExecutor(max_workers=1) as pool, services.operation_lock(key):
-            with self.assertRaises(services.ArchiveConflict):
-                pool.submit(competing_request).result(timeout=10)
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            services.operation_lock(key),
+            self.assertRaises(services.ArchiveConflict),
+        ):
+            pool.submit(competing_request).result(timeout=10)
         self.assertFalse(ArchiveOperation.objects.exists())
         self.upload(key)
         self.assertEqual(Document.objects.count(), 1)
@@ -221,10 +228,12 @@ class ArchiveTests(TransactionTestCase):
         self.assertEqual(receipt.state, ArchiveState.COMMITTED)
         original = self.archive / receipt.target_path
         self.assertEqual(original.read_bytes(), CONTENT)
-        with patch("documents.services.ArchiveOperation.objects.filter", side_effect=RuntimeError("DB unavailable")):
-            with storage.storage_roots() as (archive, staging):
-                with self.assertRaisesMessage(RuntimeError, "DB unavailable"):
-                    services.finish_operation(receipt, archive, staging)
+        with (
+            patch("documents.services.ArchiveOperation.objects.filter", side_effect=RuntimeError("DB unavailable")),
+            storage.storage_roots() as (archive, staging),
+            self.assertRaisesMessage(RuntimeError, "DB unavailable"),
+        ):
+            services.finish_operation(receipt, archive, staging)
         self.assertFalse((self.staging / key.hex).exists())
         self.assertEqual(services.recover(key), ArchiveState.DONE)
         self.assertEqual(self.upload(key).pk, receipt.document_id)
@@ -232,9 +241,11 @@ class ArchiveTests(TransactionTestCase):
 
     def test_same_digest_foreign_target_is_not_overwritten_claimed_or_removed(self):
         key = uuid4()
-        with patch("documents.storage.published_original", side_effect=OSError("before link")):
-            with self.assertRaisesMessage(OSError, "before link"):
-                self.upload(key)
+        with (
+            patch("documents.storage.published_original", side_effect=OSError("before link")),
+            self.assertRaisesMessage(OSError, "before link"),
+        ):
+            self.upload(key)
         receipt = ArchiveOperation.objects.get(pk=key)
         target = self.archive / receipt.target_path
         target.parent.mkdir(parents=True)
@@ -249,9 +260,11 @@ class ArchiveTests(TransactionTestCase):
 
     def test_invalid_archive_path_and_symlink_are_rejected(self):
         key = uuid4()
-        with patch("documents.storage.published_original", side_effect=OSError("before link")):
-            with self.assertRaises(OSError):
-                self.upload(key)
+        with (
+            patch("documents.storage.published_original", side_effect=OSError("before link")),
+            self.assertRaises(OSError),
+        ):
+            self.upload(key)
         outside = self.archive.parent / "outside"
         outside.mkdir()
         for path in ("../outside/original.pdf", "escape/original.pdf", "safe/CON.txt"):
@@ -288,9 +301,11 @@ class ArchiveTests(TransactionTestCase):
             )
             return real_commit(receipt)
 
-        with patch("documents.services.commit_document", side_effect=close_then_commit):
-            with self.assertRaises(services.ArchiveConflict):
-                self.upload(key)
+        with (
+            patch("documents.services.commit_document", side_effect=close_then_commit),
+            self.assertRaises(services.ArchiveConflict),
+        ):
+            self.upload(key)
         self.assertFalse(Document.objects.exists())
         self.assertEqual(ArchiveOperation.objects.get(pk=key).state, ArchiveState.PENDING)
         with self.assertRaises(services.ArchiveConflict):
