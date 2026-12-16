@@ -6,7 +6,7 @@
         <a class="d-inline-flex align-items-center gap-2 small mb-3 link-offset-2" href="{{ back_url }}">
             <span data-vq-icon="back" aria-hidden="true"></span> К задаче
         </a>
-        <h1 class="h3 mb-2">Изменение задачи З-{{ task.pk }}</h1>
+        <h1 class="vq-page-title mb-2">Изменение задачи З-{{ task.pk }}</h1>
         <p class="text-body-secondary mb-4 text-break">{{ task.title }}</p>
         <form method="post" class="card" hx-history="false">
             {% csrf_token %}
@@ -15,9 +15,11 @@
                     <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}{{ form.version.errors }}{{ form.command_key.errors }}</div>
                 {% endif %}
                 {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+                <div class="row g-3">
                 {% for field in form.visible_fields %}
-                    <div>{% include "tasks/field.html" with field=field %}</div>
+                    <div class="{% if field.name == 'title' or field.name == 'description' or field.name == 'text' or field.name == 'organizations' %}col-12{% else %}col-12 col-md-6{% endif %}">{% include "tasks/field.html" with field=field %}</div>
                 {% endfor %}
+                </div>
                 <div class="d-flex flex-wrap gap-2">
                     <button class="btn btn-primary" type="submit">Сохранить</button>
                     <a class="btn btn-outline-secondary" href="{{ back_url }}">Отмена</a>

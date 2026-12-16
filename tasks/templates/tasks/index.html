@@ -3,25 +3,40 @@
 {% block content %}
 <section id="task-registry" aria-labelledby="task-registry-title" hx-history="false">
 <header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-    <h1 class="h3 mb-0" id="task-registry-title">Задачи</h1>
+    <h1 class="vq-page-title mb-0" id="task-registry-title">Задачи</h1>
     {% if perms.tasks.add_task %}
         <a class="btn btn-primary" href="{% url 'tasks:register' %}{{ registry_query }}">
             <span data-vq-icon="plus" aria-hidden="true"></span> Зарегистрировать
         </a>
     {% endif %}
 </header>
-    <form class="row g-2 align-items-start mb-3"
+    <form class="card mb-3"
           method="get" action="{% url 'tasks:index' %}"
           hx-get="{% url 'tasks:index' %}" hx-target="#task-registry" hx-select="#task-registry"
           hx-swap="outerHTML" hx-push-url="true" hx-sync="#task-registry:replace">
-        {% for field in form %}
-            <div class="col-12 col-sm-6 col-xl-3">{% include "tasks/field.html" with field=field %}</div>
-        {% endfor %}
-        <div class="col-12 col-xl-auto align-self-xl-end">
-            <button type="submit" class="btn btn-outline-primary" id="task-filter-submit">Применить</button>
-            {% if registry_query %}
-                <a class="btn btn-link" href="{% url 'tasks:index' %}">Сбросить</a>
-            {% endif %}
+        <div class="card-body">
+            <div class="row g-2 align-items-end">
+                <div class="col-12 col-xl-4">{% include "tasks/field.html" with field=form.q %}</div>
+                <div class="col-12 col-sm-6 col-xl-3">{% include "tasks/field.html" with field=form.scope %}</div>
+                <div class="col-12 col-sm-6 col-xl-3">{% include "tasks/field.html" with field=form.state %}</div>
+                <div class="col-12 col-xl-2"><button type="submit" class="btn btn-primary w-100" id="task-filter-submit">Применить</button></div>
+            </div>
+            <details class="border-top pt-3 mt-3" {% if form.errors or form.direction.value or form.organization.value or form.assignee.value or form.priority.value or form.date_from.value or form.date_to.value or form.overdue.value or form.wait_due.value or form.unassigned.value or form.registered_from.value or form.registered_to.value or form.completed_from.value or form.completed_to.value %}open{% endif %}>
+                <summary class="fw-semibold">Дополнительные фильтры</summary>
+                <div class="row g-3 mt-1">
+                    {% for field in form %}
+                        {% if field.name != 'q' and field.name != 'scope' and field.name != 'state' %}
+                            <div class="col-12 col-sm-6 col-xl-3">{% include "tasks/field.html" with field=field %}</div>
+                        {% endif %}
+                    {% endfor %}
+                    {% if form.non_field_errors %}<div class="col-12 text-danger">{{ form.non_field_errors }}</div>{% endif %}
+                    <div class="col-12"><button type="submit" class="btn btn-outline-primary">Применить фильтры</button></div>
+                </div>
+            </details>
+        </div>
+        <div class="card-footer bg-body d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span class="small text-body-secondary" role="status">Найдено задач: {{ page.paginator.count }}{% if form.errors %} · Исправьте условия поиска{% endif %}</span>
+            {% if registry_query %}<a class="small" href="{% url 'tasks:index' %}">Сбросить фильтры</a>{% endif %}
         </div>
     </form>
     <div class="card">
@@ -44,7 +59,7 @@
                 </div>
             </nav>
         {% else %}
-            <p class="card-body text-body-secondary mb-0">В этой выборке нет задач.</p>
+            <div class="card-body py-4"><p class="fw-semibold mb-1">В этой выборке нет задач.</p><p class="small text-body-secondary mb-0">Измените условия поиска или <a href="{% url 'tasks:index' %}">сбросьте фильтры</a>.</p></div>
         {% endif %}
     </div>
 </section>

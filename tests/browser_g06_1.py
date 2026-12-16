@@ -13,7 +13,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from directories.models import Direction
-from tasks.models import Task, TaskEvent, TaskStatus
+from documents.models import Document, DocumentType
+from tasks.document_operations import change_task_document
+from tasks.models import DocumentRole, Task, TaskEvent, TaskStatus
 from tasks.notifications import available_notifications
 from tasks.queries import workspace_counts
 from tasks.services import apply_command, register_task
@@ -28,13 +30,14 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         return output
 
     @contextmanager
-    def browser_page(self, scenario):
+    def browser_page(self, scenario, expected_http=()):
         """Only browser operations in this context; fixtures are prepared before entry."""
         from playwright.sync_api import sync_playwright
 
         errors = []
         external = []
         failures = []
+        expected = list(expected_http)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             print(f"G06.1 Chromium {browser.version}; {os.getenv('GITHUB_SHA', 'local')}", flush=True)
@@ -42,13 +45,19 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("request", lambda request: external.append(request.url)
                     if not request.url.startswith(self.live_server_url + "/") else None)
-            page.on("response", lambda response: failures.append(
-                f"{response.status} {response.url}") if response.status >= 400 else None)
+            def observe_response(response):
+                key = (response.status, response.request.method, response.url.split("?", 1)[0])
+                if key in expected:
+                    expected.remove(key)
+                elif response.status >= 400:
+                    failures.append(f"{response.status} {response.url}")
+            page.on("response", observe_response)
             try:
                 yield page
                 self.assertFalse(errors, errors)
                 self.assertFalse(external, external)
                 self.assertFalse(failures, failures)
+                self.assertFalse(expected, expected)
             except Exception:
                 self.screenshot(page, f"99-failure-{scenario}")
                 raise
@@ -340,3 +349,220 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.get_by_role("link", name="Сводка", exact=True).click()
             expect(page.locator("nav[aria-label='Основная навигация'] a[aria-current='page']")).to_have_text("Сводка")
             print("G06.1 browser scenarios: PASS", flush=True)
+
+    def tasks_users(self, *, documents=False, management=False):
+        """Independent, ordinary employee names; no ORM inside Playwright."""
+        actor, other = worker("ivanov"), worker("petrova")
+        password = uuid4().hex
+        for user, first, last in ((actor, "Сергей", "Иванов"), (other, "Анна", "Петрова")):
+            user.first_name, user.last_name = first, last
+            user.set_password(password)
+            user.save(update_fields=["first_name", "last_name", "password"])
+            if documents:
+                user.user_permissions.add(Permission.objects.get(
+                    content_type__app_label="documents", codename="view_document",
+                ))
+        if management:
+            actor.user_permissions.add(Permission.objects.get(
+                content_type__app_label="tasks", codename="change_task",
+            ))
+        direction = Direction.objects.create(code="waybills", name="Путевые листы")
+        return actor, other, password, direction
+
+    def open_command(self, page, task_id, kind):
+        from playwright.sync_api import expect
+
+        form = page.locator(f'form[action*="/tasks/{task_id}/commands/{kind}/"]')
+        expect(form).to_have_count(1)
+        details = form.locator("xpath=ancestor::details[1]")
+        if details.count() and not details.evaluate("(el) => el.open"):
+            details.locator("summary").click()
+        return form
+
+    def assert_task_state(self, page, state):
+        from playwright.sync_api import expect
+
+        expect(page.locator("main header .vq-task-status")).to_have_text(state)
+
+    def test_tasks_registration_and_execution(self):
+        from playwright.sync_api import expect
+
+        actor, other, password, direction = self.tasks_users()
+        for index in range(27):
+            register_task(**registration(other, direction, title=f"Проверка путевого листа № {index + 1:03}"))
+        title = "Сверка путевых листов за смену"
+        with self.browser_page("tasks-execution") as page:
+            self.login(page, actor, password)
+            self.goto(page, "tasks:index")
+            self.screenshot(page, "g062-01-registry-1366")
+            self.no_overflow(page)
+            expect(page.get_by_role("navigation", name="Страницы задач")).to_contain_text("из 27")
+            page.get_by_role("link", name="Следующая").click()
+            expect(page.get_by_role("navigation", name="Страницы задач")).to_contain_text("26–27 из 27")
+            page.get_by_role("link", name="Зарегистрировать").click()
+            expect(page.get_by_role("heading", name="Регистрация задачи")).to_be_visible()
+            self.screenshot(page, "g062-02-register-1366")
+            page.locator("#id_title").fill(title)
+            page.locator("#id_description").fill("Служебная записка участка: проверить рейсы и исправить расхождения.")
+            page.locator("#id_direction").select_option(str(direction.pk))
+            page.get_by_role("button", name="Зарегистрировать и взять в работу").click()
+            expect(page.get_by_role("heading", name=title)).to_be_visible()
+            self.assert_task_state(page, "В работе")
+            task_id = int(re.search(r"/tasks/(\d+)/", page.url).group(1))
+            self.screenshot(page, "g062-03-in-progress-1366")
+            page.get_by_role("link", name="Изменить сведения").click()
+            page.locator("#id_priority").select_option("2")
+            page.get_by_role("button", name="Сохранить").click()
+            expect(page.get_by_text("Высокий", exact=True)).to_be_visible()
+            form = self.open_command(page, task_id, "comment")
+            form.locator("textarea").fill("Проверены первичные данные.")
+            form.get_by_role("button", name="Добавить", exact=True).click()
+            expect(page.get_by_text("Проверены первичные данные.", exact=True)).to_be_visible()
+            self.goto(page, "tasks:index")
+            old = page.locator("#task-registry").element_handle()
+            page.locator("#id_q").fill(title)
+            with page.expect_response(lambda response: response.request.headers.get("hx-request") == "true") as swap:
+                page.locator("#task-filter-submit").click()
+            self.assertEqual(swap.value.status, 200)
+            page.wait_for_function("(old) => !old.isConnected", arg=old)
+            expect(page.locator("#task-registry .vq-record-link:visible")).to_have_count(1)
+            self.screenshot(page, "g062-04-filtered-1366")
+            page.locator("#task-registry .vq-record-link:visible").click()
+            for width, height in ((1920, 1080), (768, 1024), (390, 844), (320, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.no_overflow(page)
+                expect(page.get_by_role("heading", name=title)).to_be_visible()
+                self.screenshot(page, f"g062-05-card-{width}x{height}")
+            page.set_viewport_size({"width": 1366, "height": 768})
+            form = self.open_command(page, task_id, "completed")
+            form.locator("textarea").fill("Расхождения устранены, данные сверены.")
+            form.get_by_role("button", name="Завершить", exact=True).click()
+            self.assert_task_state(page, "Завершена")
+            expect(page.get_by_text("Расхождения устранены, данные сверены.", exact=True)).to_be_visible()
+            self.screenshot(page, "g062-06-completed-1366")
+            page.get_by_role("link", name="К задачам").click()
+            expect(page.locator("#id_q")).to_have_value(title)
+
+    def test_tasks_responsibility_and_waiting(self):
+        from playwright.sync_api import expect
+
+        actor, other, password, direction = self.tasks_users()
+        task = register_task(**registration(actor, direction, title="Запрос исправленного табеля"))
+        control = timezone.localtime(timezone.now() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        with self.browser_page("tasks-waiting") as page:
+            self.login(page, actor, password)
+            self.goto(page, "tasks:detail", [task.pk])
+            page.get_by_role("button", name="Принять в работу").click()
+            self.assert_task_state(page, "В работе")
+            form = self.open_command(page, task.pk, "assigned")
+            form.locator("select").select_option(str(other.pk))
+            form.locator("textarea").fill("Передача дневной смене.")
+            form.get_by_role("button", name="Передать", exact=True).click()
+            expect(page.get_by_text("Передача дневной смене.", exact=True)).to_be_visible()
+            expect(page.get_by_role("link", name="Изменить сведения")).to_have_count(0)
+            expect(page.locator(f'form[action*="/tasks/{task.pk}/commands/completed/"]')).to_have_count(0)
+            self.login(page, other, password)
+            self.goto(page, "tasks:detail", [task.pk])
+            form = self.open_command(page, task.pk, "waiting")
+            form.locator('input[name="text"]').fill("Ожидаем исправленный оригинал")
+            form.locator('input[name="wait_until"]').fill(control)
+            form.get_by_role("button", name="Назначить следующий контроль").click()
+            self.assert_task_state(page, "Ожидание")
+            expect(page.locator("aside").filter(has=page.get_by_role("heading", name="Сведения о работе"))).to_contain_text("Следующий контроль")
+            self.screenshot(page, "g062-07-waiting-1366")
+            page.locator(f'form[action*="/tasks/{task.pk}/commands/resumed/"]').get_by_role("button", name="Продолжить работу").click()
+            self.assert_task_state(page, "В работе")
+
+    def test_tasks_document_context(self):
+        from playwright.sync_api import expect
+
+        actor, other, password, direction = self.tasks_users(documents=True)
+        kind = DocumentType.objects.create(code="report", name="Отчёт")
+        originals = []
+        for index, title in enumerate(("Служебная записка участка", "Акт сверки")):
+            originals.append(Document.objects.create(
+                title=title, document_type=kind, direction=direction, organization_scope="common",
+                document_date=timezone.localdate(), registered_by=actor, original_filename="source.txt",
+                relative_path=f"Путевые листы/Общие/2026/original-{index}.txt",
+                sha256=str(index + 1) * 64, size_bytes=8,
+            ))
+        task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS,
+                                            title="Исправление путевых листов по СЗ"))
+        change_task_document(
+            task_id=task.pk, actor=actor, kind=TaskEvent.Kind.DOCUMENT_ATTACHED, version=task.version,
+            command_key=uuid4(), document_id=originals[0].pk, role=DocumentRole.BASIS,
+        )
+        with self.browser_page("tasks-documents") as page:
+            self.login(page, actor, password)
+            self.goto(page, "tasks:detail", [task.pk])
+            expect(page.get_by_role("link", name=re.compile(originals[0].title)).first).to_be_visible()
+            page.get_by_role("link", name="Прикрепить из архива").click()
+            page.locator(f'input[name="document_id"][value="{originals[1].pk}"]').check()
+            page.locator('select[name="role"]').select_option("result")
+            page.get_by_role("button", name="Прикрепить", exact=True).click()
+            form = self.open_command(page, task.pk, "completed")
+            form.get_by_text("Выбрать из прикреплённых результатов", exact=False).click()
+            form.locator(f'button[name="result_pick"][value="{originals[1].pk}"]').click()
+            expect(page.locator('input[name="result_document_ids"]')).to_have_value(str(originals[1].pk))
+            page.locator(f'form[action*="/tasks/{task.pk}/commands/completed/"]').get_by_role("button", name="Завершить", exact=True).click()
+            self.assert_task_state(page, "Завершена")
+            self.screenshot(page, "g062-08-document-result-1366")
+            result_link = page.get_by_role("link", name=re.compile(originals[1].title)).first
+            result_link.click()
+            expect(page).to_have_url(re.compile(r"/documents/\d+/"))
+            expect(page.get_by_text(f"З-{task.pk}", exact=False).first).to_be_visible()
+        task.refresh_from_db()
+        self.assertEqual(task.events.get(kind=TaskEvent.Kind.COMPLETED).details["result_document_ids"], [originals[1].pk])
+
+    def test_tasks_alternative_states(self):
+        from playwright.sync_api import expect
+
+        actor, other, password, direction = self.tasks_users(management=True)
+        task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS, title="Контрольный акт"))
+        cancel_task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS, title="Лишний запрос"))
+        url = self.live_server_url + reverse("tasks:command", args=[task.pk, "completed"])
+        with self.browser_page("tasks-alternatives", expected_http=((400, "POST", url), (409, "POST", url))) as page:
+            self.login(page, actor, password)
+            self.goto(page, "tasks:detail", [task.pk])
+            complete = self.open_command(page, task.pk, "completed")
+            complete.get_by_role("button", name="Завершить", exact=True).click()
+            expect(page.get_by_text("Укажите фактический результат текстом или выберите документ.", exact=True)).to_be_visible()
+            self.screenshot(page, "g062-09-validation-1366")
+            # Concurrent update through another real browser tab; same authenticated session.
+            self.goto(page, "tasks:detail", [task.pk])
+            second = page.context.new_page()
+            self.goto(second, "tasks:edit", [task.pk])
+            second.locator("#id_priority").select_option("2")
+            second.get_by_role("button", name="Сохранить").click()
+            expect(second).to_have_url(re.compile(r"/tasks/\d+/"))
+            second.close()
+            complete = self.open_command(page, task.pk, "completed")
+            complete.locator("textarea").fill("Сохранить введённый результат")
+            complete.get_by_role("button", name="Завершить", exact=True).click()
+            expect(page.get_by_role("alert").filter(has_text="Задача изменилась")).to_be_visible()
+            expect(page.locator(f'form[action*="/tasks/{task.pk}/commands/completed/"] textarea')).to_have_value("Сохранить введённый результат")
+            self.screenshot(page, "g062-10-conflict-1366")
+            self.open_command(page, task.pk, "completed").get_by_role("button", name="Завершить", exact=True).click()
+            self.assert_task_state(page, "Завершена")
+            form = self.open_command(page, task.pk, "reopened")
+            form.locator("textarea").fill("Нужно уточнение")
+            form.get_by_role("button", name="Возобновить", exact=True).click()
+            self.assert_task_state(page, "В работе")
+            self.goto(page, "tasks:detail", [cancel_task.pk])
+            form = self.open_command(page, cancel_task.pk, "cancelled")
+            form.locator("textarea").fill("Запрос утративший актуальность")
+            form.get_by_role("button", name="Отменить задачу", exact=True).click()
+            self.assert_task_state(page, "Отменена")
+            self.goto(page, "tasks:detail", [task.pk])
+            form = self.open_command(page, task.pk, "deleted")
+            form.locator("textarea").fill("Ошибочная регистрация")
+            form.get_by_role("button", name="Удалить регистрацию", exact=True).click()
+            expect(page.get_by_text("Регистрация удалена.", exact=False)).to_be_visible()
+            form = self.open_command(page, task.pk, "restored")
+            form.locator("textarea").fill("Восстановить для контроля")
+            form.get_by_role("button", name="Восстановить", exact=True).click()
+            self.assert_task_state(page, "В работе")
+            self.goto(page, "tasks:index")
+            page.locator("#id_q").fill("Нет такого поручения")
+            page.locator("#task-filter-submit").click()
+            expect(page.get_by_text("В этой выборке нет задач.", exact=True)).to_be_visible()

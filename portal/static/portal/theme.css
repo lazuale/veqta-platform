@@ -193,3 +193,6 @@ html[data-vq-icons] .form-select { --bs-form-select-bg-img: var(--vq-select-chev
     min-height: 44px;
   }
 }
+
+/* Карточка Tasks: переход к рабочему разделу под закреплённой шапкой. */
+#responsibility, #waiting-action, #completion, #task-documents, #history { scroll-margin-top: 76px; }

@@ -2,7 +2,7 @@
 {% block title %}Исключить связь — VEQTA{% endblock %}
 {% block content %}
 <a class="small link-secondary" href="{{ back_url }}">З-{{ task.pk }} — {{ task.title }}</a>
-<h1 class="h3 mt-2">Исключить связь</h1>
+<h1 class="vq-page-title mt-2">Исключить связь</h1>
 <p class="text-break">{{ role_label }}: № {{ document.pk }} — {{ document.title }}</p>
 <p class="text-body-secondary">Оригинал останется в архиве. Причина будет сохранена в истории задачи.</p>
 <form method="post" class="card" hx-history="false">

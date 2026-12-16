@@ -3,9 +3,10 @@
 {% block content %}
 <div hx-history="false">
     <a class="small link-secondary" href="{{ back_url }}">З-{{ task.pk }} — {{ task.title }}</a>
-    <h1 class="h3 mt-2">Прикрепить из архива</h1>
+    <h1 class="vq-page-title mt-2">Прикрепить из архива</h1>
     <p class="text-body-secondary">Выберите существующий оригинал. Файл не копируется.</p>
-    <form method="get" class="row g-2 mb-3">
+    <form method="get" class="card card-body mb-3">
+        <div class="row g-2 align-items-end">
         {% for field in filters %}
             <div class="col-12 col-sm-6 col-xl-4">{% include "tasks/field.html" with field=field %}</div>
         {% endfor %}
@@ -13,6 +14,7 @@
         <div class="col-12">
             <button type="submit" class="btn btn-outline-primary">Найти</button>
             <a class="btn btn-link" href="?q=">Сбросить фильтры</a>
+        </div>
         </div>
     </form>
     <form method="post" action="?{{ picker_query.urlencode }}" class="card">
@@ -22,7 +24,7 @@
             <div class="card-body text-danger" role="alert">{{ form.errors }}</div>
         {% endif %}
         <fieldset class="card-body">
-            <legend class="h6">Оригинал</legend>
+            <legend class="h6">Выберите оригинал · найдено {{ page.paginator.count }}</legend>
             <div class="list-group list-group-flush">
                 {% for document in page %}
                     <label class="list-group-item d-flex gap-3 px-0 align-items-start">
