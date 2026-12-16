@@ -17,7 +17,13 @@ from django.utils import timezone
 
 from directories.models import Direction, DocumentType, Operation, Organization, Site
 from documents import batch, services
-from documents.models import ArchiveBatch, ArchiveOperation, ArchiveState, AttachmentReceipt, Document
+from documents.models import (
+    ArchiveBatch,
+    ArchiveOperation,
+    ArchiveState,
+    AttachmentReceipt,
+    Document,
+)
 from work import services as work_services
 from work.models import EventKind, Work, WorkDocument, WorkStatus
 
@@ -55,9 +61,9 @@ class ArchiveBatchTests(TransactionTestCase):
         }
         if completed:
             data.update(already_completed="on", result="Работа выполнена", completed_on=timezone.localdate())
-        for index, (key, name, content, overrides) in enumerate(rows):
+        for index, (row_key, name, content, overrides) in enumerate(rows):
             fields = {
-                "command_key": key, "original": SimpleUploadedFile(name, content),
+                "command_key": row_key, "original": SimpleUploadedFile(name, content),
                 "role": "basis", "document_type": self.kind.pk, **overrides,
             }
             data.update({f"originals-{index}-{name}": value for name, value in fields.items()})
@@ -172,6 +178,10 @@ class ArchiveBatchTests(TransactionTestCase):
         self.assertEqual(WorkDocument.objects.count(), 2)
         self.assertEqual(Document.objects.count(), 2)
         self.assertRedirects(self.item_action(two, "retry"), self.result_url())
+        changed_retry = self.item_action(
+            two, "retry", original=SimpleUploadedFile("two.pdf", b"different"),
+        )
+        self.assertContains(changed_retry, "Выберите исходный файл", status_code=409)
         self.assertEqual(Document.objects.count(), 2)
 
     def test_existing_work_group_and_explicit_exclusion_preserve_confirmed_original(self):

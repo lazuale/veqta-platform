@@ -2,7 +2,7 @@
 
 import logging
 from datetime import date
-from uuid import UUID, uuid5
+from uuid import uuid5
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -10,7 +10,7 @@ from django.db import transaction
 
 from common.context import classifier_ids
 from work import services as work_services
-from work.models import EventKind, Work, WorkEvent
+from work.models import Work, WorkEvent
 
 from . import services, storage
 from .models import ArchiveBatch, ArchiveOperation, ArchiveState, AttachmentReceipt, Document
@@ -162,12 +162,16 @@ def registration_data(item):
 
 
 def apply_item(batch, item, *, upload=None, inspected=None, reuse=None, discard=False, confirm=False):
+    if upload is not None:
+        size, sha256 = inspected if inspected else storage.inspect_upload(upload)
+        if (upload.name, size, sha256) != (item["name"], item["size"], item["sha256"]):
+            raise services.ArchiveConflict("Выберите исходный файл с прежними именем и содержимым.")
     key = publication_key(batch, item)
     operation = ArchiveOperation.objects.filter(pk=key, work_id=batch.work_id, actor_id=batch.actor_id).first()
     receipt = AttachmentReceipt.objects.filter(pk=key, work_id=batch.work_id, actor_id=batch.actor_id).first()
     state, document_id = item_result(item, operation=operation, receipt=receipt)
     if state != "pending":
-        if discard and state != "discarded" or reuse is not None and reuse != document_id:
+        if (discard and state != "discarded") or (reuse is not None and reuse != document_id):
             raise services.ArchiveConflict("По этому файлу уже принято другое решение.")
         return
     if discard:
@@ -184,10 +188,6 @@ def apply_item(batch, item, *, upload=None, inspected=None, reuse=None, discard=
             raise ValidationError("Выбранный оригинал не соответствует этому файлу.")
         services.attach(batch.actor, batch.work_id, reuse, key, item["data"]["role"])
         return
-    if upload is not None:
-        size, sha256 = inspected if inspected else storage.inspect_upload(upload)
-        if (upload.name, size, sha256) != (item["name"], item["size"], item["sha256"]):
-            raise services.ArchiveConflict("Выберите исходный файл с прежними именем и содержимым.")
     if operation and operation.state == ArchiveState.PENDING:
         if services.recover(key) == ArchiveState.DONE:
             return
