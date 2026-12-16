@@ -1,5 +1,6 @@
 """G06: desktop Django HTTP, PostgreSQL, Chromium and accessibility reflow."""
 import hashlib
+import json
 import os
 import re
 from contextlib import contextmanager
@@ -17,7 +18,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.defaults import server_error
 
-from directories.models import Direction
+from directories.models import Department, Direction
 from documents.models import ArchivePolicy, Document, DocumentEvent, DocumentType
 from documents.registration import register_employee_original
 from documents.storage import stage_upload
@@ -102,6 +103,49 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
 
     def screenshot(self, page, name):
         page.screenshot(path=self.output / f"{name}.png", full_page=True, animations="disabled")
+        if name in {
+            "02-workspace-1366x768", "g062-01-registry-1366", "g062-02-register-1366",
+            "g062-03-in-progress-1366", "g062-09-validation-1366", "g063-01-register-1366",
+            "g063-02-validation-1366", "g063-03-detail-1366x768", "g063-04-registry-1366",
+            "g063-09-batch-1366", "g064-02-summary-1366x768", "g064-05-notifications-1366x768",
+            "g064-07-login-1366", "g064-09-profile-1366", "g064-11-password-error-1366",
+            "f13-01-mixed-handoff", "f13-02-original-picker",
+        }:
+            self.accessibility_report(page, name)
+
+    def accessibility_report(self, page, name):
+        """CI-only axe injection; no runtime resource or network request."""
+        path = os.environ.get("VEQTA_AXE_PATH")
+        if not path:
+            return
+        if not page.evaluate("() => Boolean(window.axe)"):
+            page.add_script_tag(path=path)
+        report = page.evaluate("""async () => {
+            const result = await axe.run(document, {
+                runOnly: {type: 'tag', values: [
+                    'wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'
+                ]}
+            });
+            const rules = items => items.map(rule => ({
+                id: rule.id, impact: rule.impact, help: rule.help,
+                nodes: rule.nodes.map(node => ({
+                    target: node.target, failureSummary: node.failureSummary,
+                    checks: [...node.any, ...node.all, ...node.none].map(check => ({
+                        id: check.id, data: check.id === 'color-contrast' ? check.data : undefined
+                    }))
+                }))
+            }));
+            return {version: axe.version, violations: rules(result.violations),
+                incomplete: rules(result.incomplete),
+                passedRules: result.passes.map(rule => rule.id),
+                contrast: rules(result.passes.filter(rule => rule.id === 'color-contrast'))};
+        }""")
+        (self.output / f"axe-{name}.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        print(f"F13 AXE {name}: {report['version']}; "
+              f"violations={len(report['violations'])}; incomplete={len(report['incomplete'])}", flush=True)
+
 
     def no_overflow(self, page):
         sizes = page.evaluate("""() => ({
@@ -1069,3 +1113,121 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         actor.refresh_from_db()
         self.assertTrue(actor.check_password(new_password))
         self.assertFalse(actor.check_password(password))
+
+    def test_f13_mixed_work_and_original_reuse(self):
+        from playwright.sync_api import expect
+
+        actor, other, password, direction, kind, archive, staging = self.document_fixture()
+        department = Department.objects.create(code="timesheet", name="Отдел табеля")
+        other.department = department
+        other.save(update_fields=["department"])
+        additional = Direction.objects.create(code="timesheet", name="Табель")
+        manager = worker("manager")
+        manager.set_password(password)
+        manager.save(update_fields=["password"])
+        manager.user_permissions.add(Permission.objects.get(
+            content_type__app_label="tasks", codename="change_task",
+        ))
+        original = self.seed_original(actor, direction, kind, staging, "СЗ по ПЛ и табелю",
+                                      "basis.txt", b"Original source and result")
+        title = "Единая работа по ПЛ и табелю"
+        due = timezone.localtime(timezone.now() - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+        control = timezone.localtime(timezone.now() + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+        with self.browser_page("f13-mixed") as page:
+            self.login(page, actor, password)
+            page.get_by_role("link", name="Зарегистрировать").click()
+            page.locator("#id_title").fill(title)
+            page.locator("#id_description").fill("Исправить ПЛ и табель по единому основанию.")
+            page.locator("#id_direction").select_option(str(direction.pk))
+            page.locator("#id_additional_direction").select_option(str(additional.pk))
+            page.locator("#id_due_at").fill(due)
+            page.get_by_role("button", name="Оставить без ответственного").click()
+            task_id = int(re.search(r"/tasks/(\d+)/", page.url).group(1))
+            self.assert_task_state(page, "Новая")
+            take = page.get_by_role("button", name="Принять в работу")
+            take.focus()
+            page.keyboard.press("Shift+Tab")
+            page.keyboard.press("Tab")
+            expect(take).to_be_focused()
+            self.assertTrue(take.evaluate("(el) => getComputedStyle(el).outlineStyle !== 'none'"))
+            page.keyboard.press("Enter")
+            self.assert_task_state(page, "В работе")
+            page.get_by_role("link", name="Прикрепить из архива").click()
+            self.screenshot(page, "f13-02-original-picker")
+            page.locator(f'input[name="document_id"][value="{original.pk}"]').check()
+            page.locator('select[name="role"]').select_option("basis")
+            page.get_by_role("button", name="Прикрепить", exact=True).click()
+            form = self.open_command(page, task_id, "primary_completed")
+            form.locator("select").select_option(str(department.pk))
+            form.locator("textarea").fill("ПЛ исправлены, требуется исправить табель")
+            form.get_by_role("button", name="Зафиксировать результат первой части").click()
+            expect(page.get_by_role("heading", name="Последняя запись по основному направлению")).to_be_visible()
+            self.assert_task_state(page, "В работе")
+            expect(page.locator("aside").filter(
+                has=page.get_by_role("heading", name="Сведения о работе")
+            )).to_contain_text(actor.get_full_name())
+            self.screenshot(page, "f13-01-mixed-handoff")
+            self.login(page, other, password)
+            self.goto(page, "tasks:index")
+            page.get_by_role("link", name=title, exact=True).click()
+            form = self.open_command(page, task_id, "claimed")
+            form.locator("textarea").fill("Принимаю исправление табеля")
+            form.get_by_role("button", name="Принять ответственность").click()
+            expect(page.locator("aside").filter(
+                has=page.get_by_role("heading", name="Сведения о работе")
+            )).to_contain_text(other.get_full_name())
+            expect(page.get_by_text("ПЛ исправлены, требуется исправить табель", exact=True).first).to_be_visible()
+            form = self.open_command(page, task_id, "waiting")
+            form.locator('input[name="text"]').fill("Ожидаем табель")
+            form.locator('input[name="wait_until"]').fill(control)
+            form.get_by_role("button", name="Назначить следующий контроль").click()
+            self.assert_task_state(page, "Ожидание")
+            self.login(page, manager, password)
+            page.get_by_role("link", name="Сводка", exact=True).click()
+            page.locator('[aria-labelledby="current-title"]').get_by_role(
+                "link", name=re.compile("^Просроченные")
+            ).click()
+            expect(page.locator("#task-registry").get_by_role("status")).to_have_text("Найдено задач: 1")
+            page.get_by_role("link", name=title, exact=True).click()
+            form = self.open_command(page, task_id, "comment")
+            form.locator("textarea").fill("Проверить итоговую сверку")
+            form.get_by_role("button", name="Добавить", exact=True).click()
+            self.login(page, other, password)
+            page.get_by_role("link", name="Уведомления, непрочитанных 1").click()
+            page.get_by_role("link", name=re.compile(f"З-{task_id} ·")).click()
+            self.assert_task_state(page, "Ожидание")
+            self.open_command(page, task_id, "resumed").get_by_role(
+                "button", name="Продолжить работу"
+            ).click()
+            self.assert_task_state(page, "В работе")
+            page.get_by_role("link", name="Прикрепить из архива").click()
+            page.locator(f'input[name="document_id"][value="{original.pk}"]').check()
+            page.locator('select[name="role"]').select_option("result")
+            page.get_by_role("button", name="Прикрепить", exact=True).click()
+            form = self.open_command(page, task_id, "completed")
+            form.get_by_text("Выбрать из прикреплённых результатов", exact=False).click()
+            form.locator(f'button[name="result_pick"][value="{original.pk}"]').click()
+            form = self.open_command(page, task_id, "completed")
+            form.locator("textarea").fill("ПЛ и табель исправлены")
+            form.get_by_role("button", name="Завершить", exact=True).click()
+            self.assert_task_state(page, "Завершена")
+            self.screenshot(page, "f13-03-completed")
+            page.get_by_role("link", name="Уведомления, непрочитанных 1").click()
+            page.get_by_role("button", name="Отметить все прочитанными").click()
+            expect(page.get_by_role("link", name="Уведомления, непрочитанных 0")).to_be_visible()
+            page.get_by_role("link", name=re.compile(f"З-{task_id} ·")).click()
+            self.assert_task_state(page, "Завершена")
+        task = Task.objects.get(pk=task_id)
+        self.assertEqual(Task.objects.count(), 1)
+        self.assertEqual(task.assignee_id, other.pk)
+        self.assertEqual(task.status, TaskStatus.COMPLETED)
+        self.assertEqual(timezone.localtime(task.due_at).strftime("%Y-%m-%dT%H:%M"), due)
+        self.assertEqual(task.additional_direction_id, additional.pk)
+        self.assertEqual(task.events.filter(kind=TaskEvent.Kind.PRIMARY_COMPLETED).count(), 1)
+        self.assertEqual(task.events.get(kind=TaskEvent.Kind.COMPLETED).details["result_document_ids"], [original.pk])
+        self.assertEqual(set(task.document_links.values_list("role", flat=True)), {"basis", "result"})
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual([p for p in archive.rglob("*") if p.is_file()], [archive / original.relative_path])
+        self.assertEqual((archive / original.relative_path).read_bytes(), b"Original source and result")
+        self.assertFalse(list(staging.iterdir()))
+        self.assertFalse(Notification.objects.filter(recipient=other, read_at__isnull=True).exists())

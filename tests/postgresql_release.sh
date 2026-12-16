@@ -669,6 +669,10 @@ if [[ ${VEQTA_BROWSER_G06:-0} == 1 ]]; then
     python -m pip install --no-deps playwright==1.66.0 greenlet==3.5.1
     python -m pip check
     python -m playwright install --with-deps chromium
+    # Test-only package, pinned outside the repository/runtime.
+    npm install --prefix "$RUNNER_TEMP/veqta-axe" --ignore-scripts --no-audit --no-fund --no-package-lock --save-exact axe-core@4.14.1
+    export VEQTA_AXE_PATH="$RUNNER_TEMP/veqta-axe/node_modules/axe-core/axe.min.js"
+    test -s "$VEQTA_AXE_PATH"
     export DB_PASSWORD=$migrator_password DB_USER=svc_platform_dev_migrator
     export DJANGO_SETTINGS_MODULE=config.migration
     python manage.py test tests.browser_g06_1 --settings=tests.settings --keepdb --noinput --verbosity 2
