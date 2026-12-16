@@ -214,9 +214,11 @@ def act(actor, work_id, key, revision, kind, *, text="", completed_on=None, canc
         raise PermissionDenied
     if kind != EventKind.COMMENT:
         check_revision(work, revision)
-    if kind in (EventKind.COMPLETED, EventKind.CANCELLED, EventKind.ASSIGNED):
-        if work.status != WorkStatus.OPEN:
-            raise ValidationError("Работа уже закрыта.")
+    if (
+        kind in (EventKind.COMPLETED, EventKind.CANCELLED, EventKind.ASSIGNED)
+        and work.status != WorkStatus.OPEN
+    ):
+        raise ValidationError("Работа уже закрыта.")
     if kind in (EventKind.COMMENT, EventKind.CANCELLED, EventKind.REOPENED) and not text.strip():
         raise ValidationError("Укажите содержание действия.")
     if kind == EventKind.COMPLETED:
