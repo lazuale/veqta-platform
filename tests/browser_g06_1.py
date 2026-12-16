@@ -135,16 +135,70 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
                     }))
                 }))
             }));
+            // Computed colours for unresolved axe checks and representative controls.
+            const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+            const rgb = value => (value.match(/[\d.]+/g) || []).map(Number);
+            const blend = (front, back) => {
+                const a = front.length === 4 ? front[3] : 1;
+                return front.slice(0, 3).map((c, i) => c * a + back[i] * (1 - a));
+            };
+            const background = el => {
+                const layers = [];
+                for (let node = el; node; node = node.parentElement) {
+                    layers.push(rgb(getComputedStyle(node).backgroundColor));
+                }
+                return layers.reverse().reduce((back, front) => blend(front, back), [255, 255, 255]);
+            };
+            const lum = color => color.slice(0, 3).map(v => {
+                const c = v / 255;
+                return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+            const ratio = (a, b) => {
+                const values = [lum(a), lum(b)].sort((x, y) => y - x);
+                return (values[0] + 0.05) / (values[1] + 0.05);
+            };
+            const inspect = (selector, el) => {
+                const css = getComputedStyle(el);
+                const bg = background(el);
+                const fg = blend(rgb(css.color), bg);
+                const rect = el.getBoundingClientRect();
+                return {selector, fg: css.color, bg, fontSize: css.fontSize,
+                    fontWeight: css.fontWeight, ratio: ratio(fg, bg),
+                    border: css.borderTopColor, borderRatio: ratio(
+                        blend(rgb(css.borderTopColor), background(el.parentElement)), background(el.parentElement)
+                    ),
+                    backgroundImage: css.backgroundImage === 'none' ? 'none' : 'present',
+                    top: rect.top, bottom: rect.bottom};
+            };
+            const unresolved = result.incomplete.filter(rule => rule.id === 'color-contrast')
+                .flatMap(rule => rule.nodes.map(node => node.target))
+                .filter(target => target.length === 1 && typeof target[0] === 'string')
+                .map(target => target[0]);
+            const representative = ['.nav-link.active', '.btn-primary', '.btn-outline-secondary',
+                '.vq-record-link', '.text-danger', '.alert', '.form-select', '.form-control',
+                '.badge', '.text-body-secondary'];
+            const computed = [...new Set([...unresolved, ...representative])].flatMap(selector => {
+                const el = [...document.querySelectorAll(selector)].find(visible);
+                return el ? [inspect(selector, el)] : [];
+            });
+            const brokenReferences = [...document.querySelectorAll('[aria-describedby], [aria-labelledby]')]
+                .flatMap(el => ['aria-describedby', 'aria-labelledby'].flatMap(attr =>
+                    (el.getAttribute(attr) || '').split(/\s+/).filter(Boolean)
+                        .filter(id => !document.getElementById(id))
+                        .map(id => ({element: el.id || el.tagName, attr, id}))));
             return {version: axe.version, violations: rules(result.violations),
                 incomplete: rules(result.incomplete),
                 passedRules: result.passes.map(rule => rule.id),
-                contrast: rules(result.passes.filter(rule => rule.id === 'color-contrast'))};
+                contrast: rules(result.passes.filter(rule => rule.id === 'color-contrast')),
+                computed, brokenReferences, scrollY: window.scrollY};
         }""")
         (self.output / f"axe-{name}.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8",
         )
         print(f"F13 AXE {name}: {report['version']}; "
               f"violations={len(report['violations'])}; incomplete={len(report['incomplete'])}", flush=True)
+        self.assertFalse(report["violations"], f"axe violations in {name}")
+        self.assertFalse(report["brokenReferences"], report["brokenReferences"])
 
 
     def no_overflow(self, page):
@@ -234,7 +288,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_text("Срок контроля истёк")).to_be_visible()
             expect(page.get_by_role("link", name="Зарегистрировать")).to_be_visible()
             expect(page.get_by_role("link", name="Сводка", exact=True)).to_have_count(0)
-            expect(page.get_by_role("link", name="Уведомления, непрочитанных 1")).to_be_visible()
+            expect(page.get_by_role("link", name="Уведомления 1 непрочитанных")).to_be_visible()
 
             for width, height in ((1920, 1080), (1440, 900), (1366, 768), (1024, 768), (320, 844)):
                 with self.subTest(viewport=f"{width}x{height}"):
@@ -321,7 +375,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.get_by_role("link", name="Документы", exact=True).click()
             expect(page.locator("nav[aria-label='Основная навигация'] a[aria-current='page']")).to_have_text("Документы")
             self.goto(page, "home")
-            page.get_by_role("link", name="Уведомления, непрочитанных 1").click()
+            page.get_by_role("link", name="Уведомления 1 непрочитанных").click()
             expect(page.get_by_text("Не прочитано", exact=False)).to_be_visible()
             self.goto(page, "home")
             menu = page.get_by_role("button", name=re.compile("Меню пользователя"))
@@ -975,7 +1029,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         foreign_url = self.live_server_url + reverse("tasks:notification_read", args=[foreign_notice.pk])
         with self.browser_page("notifications", expected_http=((404, "POST", foreign_url),)) as page:
             self.login(page, actor, password)
-            page.get_by_role("link", name="Уведомления, непрочитанных 27").click()
+            page.get_by_role("link", name="Уведомления 27 непрочитанных").click()
             expect(page.get_by_text("Всего уведомлений: 27", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name=re.compile("Чужое уведомление"))).to_have_count(0)
             expect(page.get_by_role("navigation", name="Страницы уведомлений")).to_contain_text("1–25 из 27")
@@ -983,15 +1037,15 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_role("navigation", name="Страницы уведомлений")).to_contain_text("26–27 из 27")
             page.get_by_role("link", name="Предыдущая").click()
             row = page.locator("li.list-group-item").filter(
-                has=page.get_by_role("button", name=f"Отметить уведомление {notice.pk} прочитанным")
+                has=page.get_by_role("button", name=f"Отметить прочитанным уведомление {notice.pk}")
             )
             row.get_by_role("link", name=re.compile(f"З-{task.pk} ·")).click()
             self.assert_task_state(page, "В работе")
-            page.get_by_role("link", name="Уведомления, непрочитанных 27").click()
+            page.get_by_role("link", name="Уведомления 27 непрочитанных").click()
             form = page.locator(f'form[action="{reverse("tasks:notification_read", args=[notice.pk])}"]')
             token = form.locator('[name="csrfmiddlewaretoken"]').input_value()
             form.get_by_role("button").click()
-            expect(page.get_by_role("link", name="Уведомления, непрочитанных 26")).to_be_visible()
+            expect(page.get_by_role("link", name="Уведомления 26 непрочитанных")).to_be_visible()
             first = page.locator(".list-group-item").first
             read_time = first.locator("time").last.get_attribute("datetime")
             expect(first.get_by_text("Прочитано", exact=False)).to_be_visible()
@@ -1010,8 +1064,8 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
                 self.screenshot(page, f"g064-05-notifications-{width}x{height}")
             page.set_viewport_size({"width": 1366, "height": 768})
             page.get_by_role("button", name="Отметить все прочитанными").click()
-            expect(page.get_by_role("link", name="Уведомления, непрочитанных 0")).to_be_visible()
-            expect(page.get_by_role("button", name=re.compile("Отметить уведомление"))).to_have_count(0)
+            expect(page.get_by_role("link", name="Уведомления 0 непрочитанных")).to_be_visible()
+            expect(page.get_by_role("button", name=re.compile("Отметить прочитанным уведомление"))).to_have_count(0)
             self.login(page, reader, password)
             self.goto(page, "tasks:notifications")
             expect(page.get_by_text("Уведомлений пока нет.", exact=True)).to_be_visible()
@@ -1149,7 +1203,19 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.keyboard.press("Shift+Tab")
             page.keyboard.press("Tab")
             expect(take).to_be_focused()
-            self.assertTrue(take.evaluate("(el) => getComputedStyle(el).outlineStyle !== 'none'"))
+            focus = take.evaluate("""el => {
+                const css = getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return {style: css.outlineStyle, width: css.outlineWidth, color: css.outlineColor,
+                    background: getComputedStyle(document.body).backgroundColor,
+                    visible: document.elementFromPoint(rect.left + rect.width / 2,
+                        rect.top + rect.height / 2) === el};
+            }""")
+            self.assertNotEqual(focus["style"], "none")
+            self.assertTrue(focus["visible"])
+            (self.output / "f13-keyboard-focus.json").write_text(
+                json.dumps(focus, ensure_ascii=False, indent=2), encoding="utf-8",
+            )
             page.keyboard.press("Enter")
             self.assert_task_state(page, "В работе")
             page.get_by_role("link", name="Прикрепить из архива").click()
@@ -1193,7 +1259,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             form.locator("textarea").fill("Проверить итоговую сверку")
             form.get_by_role("button", name="Добавить", exact=True).click()
             self.login(page, other, password)
-            page.get_by_role("link", name="Уведомления, непрочитанных 1").click()
+            page.get_by_role("link", name="Уведомления 1 непрочитанных").click()
             page.get_by_role("link", name=re.compile(f"З-{task_id} ·")).click()
             self.assert_task_state(page, "Ожидание")
             self.open_command(page, task_id, "resumed").get_by_role(
@@ -1212,9 +1278,9 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             form.get_by_role("button", name="Завершить", exact=True).click()
             self.assert_task_state(page, "Завершена")
             self.screenshot(page, "f13-03-completed")
-            page.get_by_role("link", name="Уведомления, непрочитанных 1").click()
+            page.get_by_role("link", name="Уведомления 1 непрочитанных").click()
             page.get_by_role("button", name="Отметить все прочитанными").click()
-            expect(page.get_by_role("link", name="Уведомления, непрочитанных 0")).to_be_visible()
+            expect(page.get_by_role("link", name="Уведомления 0 непрочитанных")).to_be_visible()
             page.get_by_role("link", name=re.compile(f"З-{task_id} ·")).click()
             self.assert_task_state(page, "Завершена")
         task = Task.objects.get(pk=task_id)

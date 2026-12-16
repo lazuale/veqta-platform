@@ -47,7 +47,7 @@
                 {% if not notice.read_at %}
                     <form class="mw-100" method="post" action="{% url 'tasks:notification_read' notice.pk %}">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-sm btn-outline-secondary" aria-label="Отметить уведомление {{ notice.pk }} прочитанным">Прочитано</button>
+                        <button type="submit" class="btn btn-sm btn-outline-secondary" aria-label="Отметить прочитанным уведомление {{ notice.pk }}">Отметить прочитанным</button>
                     </form>
                 {% endif %}
             </li>
