@@ -446,7 +446,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         expect(form).to_have_count(1)
         details = form.locator("xpath=ancestor::details[1]")
         if details.count() and not details.evaluate("(el) => el.open"):
-            details.locator("summary").click()
+            details.locator(":scope > summary").click()
         return form
 
     def assert_task_state(self, page, state):
@@ -509,7 +509,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
                         el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1
                     )"""))
                     expect(actions.get_by_role("link", name="Изменить сведения")).to_be_visible()
-                    expect(actions.get_by_role("link", name="Завершение")).to_be_visible()
+                    expect(page.locator("#completion > summary")).to_be_visible()
                 self.no_overflow(page)
                 expect(page.get_by_role("heading", name=title)).to_be_visible()
                 self.screenshot(page, f"g062-05-card-{width}x{height}")
