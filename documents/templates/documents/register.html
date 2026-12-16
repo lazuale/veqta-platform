@@ -46,7 +46,7 @@
             <div class="col-12">{% include "documents/field.html" with field=form.title %}</div>
             {% for field in form.visible_fields %}
                 {% if field.name != 'title' and field.name != 'original' %}
-                    <div class="{% if field.name == 'organizations' or field.name == 'reason' %}col-12{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
+                    <div class="{% if field.name == 'reason' %}col-12{% elif field.name == 'document_date' or field.name == 'period_start' or field.name == 'period_end' %}col-12 col-md-4{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
                 {% endif %}
             {% endfor %}
         </div>

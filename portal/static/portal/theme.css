@@ -247,8 +247,8 @@ html[data-vq-icons] .form-select { --bs-form-select-bg-img: var(--vq-select-chev
 /* Предметные рабочие поверхности: существующие формы и команды остаются серверными. */
 .vq-detail-layout { display: grid; gap: 1rem; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .vq-detail-layout > * { min-width: 0; }
-@media (min-width: 1200px) {
-  .vq-detail-layout { grid-template-columns: minmax(0, 1fr) minmax(17rem, 30%); }
+@media (min-width: 992px) {
+  .vq-detail-layout { grid-template-columns: minmax(0, 1fr) minmax(14rem, 30%); }
   .vq-detail-main { grid-column: 1; grid-row: 1; }
   .vq-detail-context { grid-column: 2; grid-row: 1; }
 }
@@ -259,19 +259,22 @@ html[data-vq-icons] .form-select { --bs-form-select-bg-img: var(--vq-select-chev
 .vq-form-short { width: min(100%, 36rem); }
 .vq-batch-list { max-width: 76rem; }
 .vq-batch-row { min-width: 0; }
-.vq-batch-row legend { float: none; width: auto; }
 .vq-batch-inputs { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem 1rem; }
-@media (min-width: 1200px) {
-  .vq-batch-inputs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
-  .vq-batch-inputs details { padding-top: 1.5rem; }
+.vq-batch-file { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem .75rem; align-items: center; }
+.vq-batch-file > div { min-width: 0; }
+@media (min-width: 576px) {
+  .vq-batch-file { grid-template-columns: 7rem minmax(0, 1fr); }
 }
-.vq-batch-inputs details[open] { grid-column: 1 / -1; padding-top: 0; }
+@media (min-width: 992px) {
+  .vq-batch-inputs { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+}
+.vq-batch-inputs details[open] { grid-column: 1 / -1; }
 .vq-batch-submit { position: sticky; bottom: 0; z-index: 2; }
 @media (max-width: 575.98px) {
   .vq-batch-submit { position: static; }
 }
 
-@media (min-width: 768px) and (max-width: 1199.98px) {
+@media (min-width: 768px) and (max-width: 991.98px) {
   .vq-work-context { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr); gap: .25rem 1rem; }
   .vq-work-context dd { margin-bottom: 0 !important; }
 }

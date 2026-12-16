@@ -17,7 +17,7 @@
         {% endif %}
         <div class="row g-3">
             {% for field in form.visible_fields %}
-                <div class="{% if field.name == 'title' or field.name == 'organizations' %}col-12{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
+                <div class="{% if field.name == 'title' %}col-12{% elif field.name == 'document_date' or field.name == 'period_start' or field.name == 'period_end' %}col-12 col-md-4{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
             {% endfor %}
         </div>
         <p class="small text-body-secondary mt-3 mb-0">* Обязательные поля. Укажите дату документа или обе границы отчётного периода.</p>
