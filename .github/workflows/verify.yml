@@ -94,12 +94,6 @@ jobs:
           python -m compileall -q config accounts directories portal tasks documents scripts tests
           for script in scripts/*.sh tests/*.sh; do bash -n "$script"; done
           sudo bash tests/linux_permissions.sh
-      - name: Install isolated browser tools
-        if: ${{ inputs.browser_g06 || contains(github.event.head_commit.message || '', '[g06-browser]') }}
-        run: |
-          python -m pip install --no-deps playwright==1.57.0 pyee==13.0.1 greenlet==3.5.1
-          python -m pip check
-          python -m playwright install --with-deps chromium
       - name: PostgreSQL cold start, permissions, Django and restore
         env:
           VEQTA_BROWSER_G06: ${{ (inputs.browser_g06 || contains(github.event.head_commit.message || '', '[g06-browser]')) && '1' || '0' }}

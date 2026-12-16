@@ -665,6 +665,10 @@ echo 'Проверка дрейфа физических гарантий: PASS'
 # Browser acceptance is opt-in and runs only after all mandatory backend checks.
 # Reuse the isolated test database; do not touch the deliberately drifted DEV schema.
 if [[ ${VEQTA_BROWSER_G06:-0} == 1 ]]; then
+    # Playwright 1.66 supports the existing Ubuntu 26.04 runner.
+    python -m pip install --no-deps playwright==1.66.0 greenlet==3.5.1
+    python -m pip check
+    python -m playwright install --with-deps chromium
     export DB_PASSWORD=$migrator_password DB_USER=svc_platform_dev_migrator
     export DJANGO_SETTINGS_MODULE=config.migration
     python manage.py test tests.browser_g06_1 --settings=tests.settings --keepdb --noinput --verbosity 2
