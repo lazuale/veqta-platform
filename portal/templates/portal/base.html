@@ -1,12 +1,15 @@
+{% load static %}
 <!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}VEQTA{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'portal/vendor/bootstrap/5.3.9/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'portal/theme.css' %}">
 </head>
 <body>
-  <header><a href="{% url 'home' %}">VEQTA</a></header>
-  <main>{% block content %}{% endblock %}</main>
+  <a class="visually-hidden-focusable position-absolute bg-white p-2" href="#main-content">К содержанию</a>
+  {% block layout %}{% endblock %}
 </body>
 </html>

@@ -1,6 +1,6 @@
 # C03 — Clean Django Foundation
 
-C02 принят владельцем («Продолжаем»). Исходная ревизия 347936b437dea8188f54f44a0718eec9a2d83936. Ветка veqta-clean-foundation. C03 implementation / CI REVIEW.
+C02 принят владельцем («Продолжаем»). Исходная ревизия 347936b437dea8188f54f44a0718eec9a2d83936. Ветка veqta-clean-foundation. C03 PASS: CI #673, 8 tests, runtime isolation PASS. Accepted revision 74c71863bf1e5cd9e53eeba904a4d0d22581421f.
 
 ## Объём
 

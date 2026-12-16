@@ -1,0 +1,30 @@
+{% extends "portal/base.html" %}
+{% block layout %}
+<header class="veqta-header border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2 px-3 py-2">
+  <a class="veqta-brand text-decoration-none" href="{% url 'home' %}">VEQTA</a>
+  <div class="d-flex align-items-center gap-3 flex-wrap">
+    <span class="veqta-account-name text-body-secondary">{{ user.get_full_name|default:user.username }}</span>
+    <form method="post" action="{% url 'logout' %}">
+      {% csrf_token %}
+      <button class="btn btn-outline-secondary" type="submit">Выйти</button>
+    </form>
+  </div>
+</header>
+<div class="veqta-shell">
+  <aside class="veqta-sidebar p-3">
+    <nav class="nav flex-column gap-1" aria-label="Основная навигация">
+      <a href="{% url 'home' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.url_name == 'home' %} active{% endif %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>
+        {% include "portal/icons/user.html" %}Учётная запись
+      </a>
+      {% if user.is_staff %}
+      <a href="{% url 'admin:index' %}" class="nav-link d-flex align-items-center gap-2">
+        {% include "portal/icons/settings.html" %}Администрирование
+      </a>
+      {% endif %}
+    </nav>
+  </aside>
+  <main id="main-content" class="veqta-main" tabindex="-1">
+    <div class="veqta-page">{% block content %}{% endblock %}</div>
+  </main>
+</div>
+{% endblock %}

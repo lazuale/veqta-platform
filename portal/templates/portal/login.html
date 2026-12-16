@@ -1,11 +1,22 @@
 {% extends "portal/base.html" %}
 {% block title %}Вход — VEQTA{% endblock %}
-{% block content %}
-<h1>Вход</h1>
-<form method="post">
-  {% csrf_token %}
-  {{ form.as_p }}
-  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-  <button type="submit">Войти</button>
-</form>
+{% block layout %}
+<main id="main-content" tabindex="-1" class="min-vh-100 d-flex align-items-center justify-content-center p-3">
+  <div class="veqta-auth">
+    <div class="mb-4">
+      <div class="veqta-brand mb-2">VEQTA</div>
+      <p class="text-body-secondary mb-0">Рабочая среда департамента</p>
+    </div>
+    <section class="veqta-panel p-4" aria-labelledby="login-title">
+      <h1 id="login-title" class="mb-4">Вход в систему</h1>
+      <form method="post">
+        {% csrf_token %}
+        {% include "portal/components/form_fields.html" %}
+        {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+        <button class="btn btn-primary w-100 mt-2" type="submit">Войти</button>
+      </form>
+    </section>
+    <p class="small text-body-secondary mt-3 mb-0">Для получения доступа обратитесь к администратору.</p>
+  </div>
+</main>
 {% endblock %}

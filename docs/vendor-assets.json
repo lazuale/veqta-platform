@@ -6,102 +6,11 @@
       "license": "MIT",
       "sha256": "9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d"
     },
-    "portal/static/portal/vendor/bootstrap/5.3.9/bootstrap.bundle.min.js": {
-      "version": "5.3.9",
-      "source": "https://raw.githubusercontent.com/twbs/bootstrap/v5.3.9/dist/js/bootstrap.bundle.min.js",
-      "license": "MIT",
-      "sha256": "4ad2ad30a7df1fa0a615c4cfeb1aeffbe92019a8dff0262c99464acbd56dca5c"
-    },
     "portal/static/portal/vendor/bootstrap/5.3.9/LICENSE.txt": {
       "version": "5.3.9",
       "source": "https://raw.githubusercontent.com/twbs/bootstrap/v5.3.9/LICENSE",
       "license": "MIT",
       "sha256": "bc0cd18d94c028f1c0b62ec9fdaddcb9921c1e07c29cf52dc7df8cca9daf2488"
-    },
-    "portal/static/portal/vendor/htmx/4.0.2/htmx.min.js": {
-      "version": "4.0.2",
-      "source": "https://raw.githubusercontent.com/bigskysoftware/htmx/v4.0.2/dist/htmx.min.js",
-      "license": "0BSD",
-      "sha256": "fd25ba3fe5e44768756f23862a6daa4f928192199a121e825e882e719bc8aabd"
-    },
-    "portal/static/portal/vendor/htmx/4.0.2/LICENSE.txt": {
-      "version": "4.0.2",
-      "source": "https://raw.githubusercontent.com/bigskysoftware/htmx/v4.0.2/LICENSE",
-      "license": "0BSD",
-      "sha256": "d3d2456f76414f2456104660ebd65aff1c04cd7966b942bdabd63f3cdb316a38"
-    },
-    "portal/static/portal/vendor/lucide/1.91.0/LICENSE.txt": {
-      "version": "1.91.0",
-      "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/LICENSE",
-      "license": "ISC AND MIT",
-      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
-    }
-  },
-  "lucide": {
-    "path": "portal/static/portal/icons.js",
-    "version": "1.91.0",
-    "license": "ISC AND MIT",
-    "icons": {
-      "plus": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/plus.svg",
-        "license": "MIT",
-        "upstream_sha256": "7f6af73bf1ff6c4bca3f18351c8d1bdec6749c0c2530c4de5da85d520c21df17",
-        "sha256": "f02e46ace9961a4e9422ac487b80995bd978723607649e7e6ce1a012e818ad17"
-      },
-      "back": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/arrow-left.svg",
-        "license": "MIT",
-        "upstream_sha256": "c5f4b88076108eb1a0d95336e1aa7e7bb1419a3a92af96f6247d88cd3456f933",
-        "sha256": "f42ebb50fc6b41d842fc450916ffdaeeb29f97fa400aacee89993a4000ad061e"
-      },
-      "chevron-right": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/chevron-right.svg",
-        "license": "MIT",
-        "upstream_sha256": "2758143d7b2434e4aa7307dfd34405c87909ff4052f21b5f3f40d45224b4f19b",
-        "sha256": "611c1e6af61a2d30b3ade5200a69cff6633af60fa60eda925651f5ce293dbcc7"
-      },
-      "chevron-down": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/chevron-down.svg",
-        "license": "MIT",
-        "upstream_sha256": "66ea878e72ed3488bb3b464c39dfdccee8d1f78e560dccea40e5e12da0e87e87",
-        "sha256": "e93126a59aad94691131f016a87f80c8c5d6648ad97c7b3756626ea1b6ac642b"
-      },
-      "file-text": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/file-text.svg",
-        "license": "ISC",
-        "upstream_sha256": "52ca55846c202335fb870c8aa23e9345630ec10489303756d62e750f7109605c",
-        "sha256": "d06f18576959119994a7403c4c5e70e2a5f5556e17a54a646e4450b7be729942"
-      },
-      "list-checks": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/list-checks.svg",
-        "license": "ISC",
-        "upstream_sha256": "08d26ab05aaf724222c4c0cd5a19d5eae753b2a5fff0eb2d81759dde11bac6b6",
-        "sha256": "f07674f1f44efecbd4ff9c26e05b1042871d03baec1b1141e7c4baccd27897a8"
-      },
-      "bell": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/bell.svg",
-        "license": "ISC",
-        "upstream_sha256": "394889e9631fe3a9a63be9a479a95b451b708e432d895978d21d9130b5ee5dbe",
-        "sha256": "dadb25e33d2a4cfb22c5ead20b685765e4aae55c695fa910720a017c75408d20"
-      },
-      "menu": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/menu.svg",
-        "license": "ISC",
-        "upstream_sha256": "af6491988ac1ba30dc5414f485bc48713e957e1edb0fbef4a0dd8691c3c21598",
-        "sha256": "ca7be3329c57144b8c3421d4fb55659c713984aaadb47fec9e9e4bdca3f40daf"
-      },
-      "house": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/house.svg",
-        "license": "ISC",
-        "upstream_sha256": "28216c479005731ef5e382e7d8627eda2b129b019eb1f3d9de9f5915576d448e",
-        "sha256": "8a471b445495a751f5e59279ad0749033e347e721e5464a076a491f1aef2f401"
-      },
-      "chart-no-axes-column": {
-        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/chart-no-axes-column.svg",
-        "license": "ISC",
-        "upstream_sha256": "5dfd8fc5b5417dad858991de4969c3fe1c4a466104d0880a15b691ff7c5b1f12",
-        "sha256": "7bae0fface99ec6b368def5b4d595840e6dbd0fccca8aa35aa76db6a7c36bcfd"
-      }
     }
   }
 }
