@@ -53,7 +53,10 @@ GRANT INSERT ON work_work TO veqta_clean_runtime;
 GRANT UPDATE (direction_id, operation_id, subject, description, period_start, period_end,
     assignee_id, priority, due_on, status, completed_on, closed_at, closed_by_id,
     cancellation_kind, revision) ON work_work TO veqta_clean_runtime;
-GRANT INSERT ON work_workevent TO veqta_clean_runtime;
+GRANT INSERT ON work_workevent, work_request, work_requestentry, work_requestentrydocument
+    TO veqta_clean_runtime;
+GRANT UPDATE (subject, recipient, due_on, status, closed_at, closed_by_id, cancellation_kind)
+    ON work_request TO veqta_clean_runtime;
 GRANT INSERT, DELETE ON work_work_organizations, work_work_sites, work_workidentifier TO veqta_clean_runtime;
 GRANT INSERT ON documents_document, documents_documentidentifier, documents_document_organizations,
     documents_document_sites, documents_archiveoperation, work_workdocument, work_workeventdocument
@@ -96,6 +99,15 @@ for statement in (
     "UPDATE work_work SET created_at = created_at WHERE false",
     "UPDATE work_workevent SET text = text WHERE false",
     "DELETE FROM work_workevent WHERE false",
+    "UPDATE work_request SET work_id = work_id WHERE false",
+    "UPDATE work_request SET created_by_id = created_by_id WHERE false",
+    "UPDATE work_request SET created_at = created_at WHERE false",
+    "UPDATE work_request SET initial_due_on = initial_due_on WHERE false",
+    "DELETE FROM work_request WHERE false",
+    "UPDATE work_requestentry SET text = text WHERE false",
+    "DELETE FROM work_requestentry WHERE false",
+    "UPDATE work_requestentrydocument SET document_id = document_id WHERE false",
+    "DELETE FROM work_requestentrydocument WHERE false",
     "UPDATE documents_document SET original_filename = original_filename WHERE false",
     "DELETE FROM documents_document WHERE false",
     "UPDATE documents_document SET id = id, sha256 = sha256, size_bytes = size_bytes WHERE false",
@@ -322,4 +334,39 @@ pending.refresh_from_db()
 assert pending.state == "aborted" and not (Path(settings.ARCHIVE_ROOT) / pending.target_path).exists()
 assert (Path(settings.ARCHIVE_STAGING_ROOT) / pending_key.hex).read_bytes() == b"retained staging"
 print("Runtime pending publication withdrawal preserves staging: PASS")
+
+from work.models import Request, RequestEntry, RequestStatus
+
+work_action(client, work, "reopen", text="Контроль запросов")
+request_form = {
+    "command_key": uuid4(), "subject": "Сверка архива", "recipient": "Ответственный за участок",
+    "occurred_on": timezone.localdate(), "due_on": timezone.localdate(), "documents": [document.pk],
+}
+request_url = reverse("work:request_register", args=[work.pk])
+response = client.post(request_url, request_form)
+assert response.status_code == 302, response.content[:4000]
+assert client.post(request_url, request_form).status_code == 302
+obligation = Request.objects.get(work=work)
+assert client.get(response.url).status_code == 200
+assert client.get(reverse("work:request_index")).status_code == 200
+assert obligation.entries.get(kind="sent").document_links.get().document_id == document.pk
+url = reverse("work:request_action", args=[work.pk, obligation.pk, "due"])
+response = client.post(url, {
+    "command_key": uuid4(), "expected_due_on": obligation.due_on, "due_on": "2030-01-02", "reason": "Согласовано",
+})
+assert response.status_code == 302, response.content[:4000]
+assert WorkEvent.objects.get(request=obligation, kind="request_due_changed").text == "Согласовано"
+url = reverse("work:request_action", args=[work.pk, obligation.pk, "respond"])
+answer = {
+    "command_key": uuid4(), "occurred_on": timezone.localdate(), "response_kind": "sufficient",
+    "documents": [document.pk],
+}
+assert client.post(url, answer).status_code == 302
+assert client.post(url, answer).status_code == 302
+obligation.refresh_from_db()
+assert obligation.status == RequestStatus.FULFILLED
+assert RequestEntry.objects.filter(request=obligation, kind="response").count() == 1
+assert obligation.entries.get(kind="response").document_links.get().document_id == document.pk
+assert WorkEvent.objects.filter(request=obligation).count() == 1
+print("Runtime request registration, due change, documentary response and replay: PASS")
 PY

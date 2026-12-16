@@ -33,15 +33,20 @@
 </section>
 {% endif %}
 {% include "documents/work_links.html" %}
+{% include "work/request_section.html" %}
 <section class="veqta-panel" aria-labelledby="history-title">
   <div class="p-3 border-bottom"><h2 id="history-title" class="mb-0">Хронология</h2></div>
   <form class="p-3 border-bottom" method="post" action="{% url 'work:action' work.pk 'comment' %}">
     {% csrf_token %}{% include "portal/components/form_fields.html" with form=comment_form %}
     <button class="btn btn-outline-secondary" type="submit">Добавить комментарий</button>
   </form>
-  {% for item in events %}
+  {% for source, item in events %}
+  {% if source == "contact" %}
+    {% include "work/request_contact.html" with contact=item timeline=True %}
+  {% else %}
   <article class="p-3 border-bottom{% if item.kind == "document_historical" %} bg-body-tertiary{% endif %}">
     <div class="d-flex justify-content-between gap-2 flex-wrap"><strong>{{ item.get_kind_display }}</strong><span class="text-body-secondary small">{{ item.recorded_at|date:"d.m.Y H:i" }} · {{ item.actor }}</span></div>
+    {% if item.request_id %}<p class="small mb-1"><a href="?request={{ item.request_id }}#request-{{ item.request_id }}">Запрос №{{ item.request_id }}</a></p>{% endif %}
     {% if item.occurred_on %}<div class="small text-body-secondary">Фактическая дата: {{ item.occurred_on|date:"d.m.Y" }}</div>{% endif %}
     {% if item.text %}<p class="mb-1 mt-2">{{ item.text|linebreaksbr }}</p>{% endif %}
     {% if item.details.link_change %}
@@ -56,7 +61,8 @@
     {% endif %}
     {% if item.details.changes %}<details class="mt-2"><summary class="text-body-secondary">Изменённые реквизиты</summary><dl class="small mt-2 mb-0">{% for field, change in item.details.changes.items %}<dt>{{ field }}</dt><dd>{{ change.old|default_if_none:"—" }} → {{ change.new|default_if_none:"—" }}</dd>{% endfor %}</dl></details>{% endif %}
   </article>
+  {% endif %}
   {% endfor %}
-  {% include "portal/components/pagination.html" with page=events %}
+  {% include "portal/components/pagination.html" with page=events params=pagination_params.page %}
 </section>
 {% endblock %}

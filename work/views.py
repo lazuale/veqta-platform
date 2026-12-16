@@ -1,6 +1,7 @@
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db.models import Value
 from django.http import Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -20,7 +21,8 @@ from .forms import (
     ReopenForm,
     WorkFilterForm,
 )
-from .models import EventKind, Work, WorkStatus
+from .models import EventKind, RequestEntry, Work, WorkStatus
+from .request_views import requests_with_sent
 
 
 def works():
@@ -76,11 +78,46 @@ def register(request):
     return render(request, "work/form.html", {"form": form, "register": True, "originals": originals})
 
 
+def timeline(work, events, number):
+    contacts = RequestEntry.objects.filter(request__work=work)
+    event_rows = events.order_by().annotate(source=Value("event")).values_list("recorded_at", "pk", "source")
+    contact_rows = contacts.annotate(source=Value("contact")).values_list("recorded_at", "pk", "source")
+    ordered = event_rows.union(contact_rows, all=True).order_by("-recorded_at", "source", "-pk")
+    page = Paginator(ordered, 30).get_page(number)
+    rows = list(page.object_list)
+    items = {
+        "event": events.in_bulk([pk for _, pk, source in rows if source == "event"]),
+        "contact": contacts.select_related("actor", "request").prefetch_related("document_links__document").in_bulk(
+            [pk for _, pk, source in rows if source == "contact"],
+        ),
+    }
+    page.object_list = [(source, items[source][pk]) for _, pk, source in rows]
+    return page
+
+
 @login_required
 def detail(request, pk):
     work = get_object_or_404(works(), pk=pk)
     manageable = services.can_manage(request.user, work)
-    events = work.events.select_related("actor").prefetch_related("document_links").order_by("-recorded_at", "-pk")
+    events = work.events.select_related("actor", "request").prefetch_related("document_links").order_by("-recorded_at", "-pk")
+    obligations = requests_with_sent(work.requests.all()).order_by("due_on", "pk")
+    selected = None
+    if target := request.GET.get("request"):
+        if not target.isascii() or not target.isdigit() or len(target) > 19 or int(target) >= 2**63:
+            raise Http404
+        selected = get_object_or_404(obligations, pk=int(target))
+    request_page = Paginator(obligations, 20).get_page(request.GET.get("requests"))
+    contacts = None
+    if selected:
+        contacts = Paginator(
+            selected.entries.select_related("actor", "request").prefetch_related("document_links__document")
+            .order_by("-recorded_at", "-pk"), 20,
+        ).get_page(request.GET.get("contacts"))
+    params = {}
+    for parameter in ("page", "requests", "contacts"):
+        preserved = request.GET.copy()
+        preserved.pop(parameter, None)
+        params[parameter] = preserved.urlencode()
     return render(request, "work/detail.html", {
         "work": work, "manageable": manageable,
         "archive_batch": work.archive_batches.filter(active=True).first(),
@@ -88,11 +125,12 @@ def detail(request, pk):
         "document_links": work.document_links.select_related(
             "document", "document__document_type",
         ).order_by("-document__registered_at", "document_id", "role"),
-        "events": Paginator(events, 30).get_page(request.GET.get("page")),
+        "events": timeline(work, events, request.GET.get("page")),
         "result": events.filter(kind=EventKind.COMPLETED).first() if work.status == WorkStatus.COMPLETED else None,
         "comment_form": CommentForm(work=work),
         "take_form": ActionForm(work=work),
-        "today": timezone.localdate(),
+        "requests": request_page, "selected_request": selected, "request_contacts": contacts,
+        "pagination_params": params, "today": timezone.localdate(),
     })
 
 

@@ -1,0 +1,43 @@
+<section class="veqta-panel mb-3" aria-labelledby="requests-title">
+  <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap p-3 border-bottom">
+    <h2 id="requests-title" class="mb-0">Запросы</h2>
+    {% if work.status == "open" %}
+    <a class="btn btn-outline-secondary" href="{% url 'work:request_register' work.pk %}">Зафиксировать запрос</a>
+    {% endif %}
+  </div>
+  {% include "work/request_table.html" with obligations=requests %}
+  {% include "portal/components/pagination.html" with page=requests page_param="requests" params=pagination_params.requests %}
+  {% if selected_request %}
+  <div class="border-top" id="request-{{ selected_request.pk }}">
+    {% with obligation=selected_request %}
+    <div class="p-3 border-bottom">
+      <h3 class="h6 text-break">{{ obligation.subject }} · запрос №{{ obligation.pk }}</h3>
+      <p class="small text-body-secondary">Адресат {{ obligation.recipient }} · первое обращение {{ obligation.sent_on|date:"d.m.Y" }} · срок {{ obligation.due_on|date:"d.m.Y" }} · {{ obligation.get_status_display }}</p>
+      {% if obligation.initial_due_on != obligation.due_on %}
+      <p class="small text-body-secondary">Первоначальный срок {{ obligation.initial_due_on|date:"d.m.Y" }}</p>
+      {% endif %}
+      <div class="d-flex gap-2 flex-wrap">
+        {% if work.status == "open" or obligation.status != "waiting" %}
+        <a class="btn btn-primary" href="{% url 'work:request_action' work.pk obligation.pk 'respond' %}">Зафиксировать ответ</a>
+        {% endif %}
+        {% if obligation.status == "waiting" and work.status == "open" %}
+        <a class="btn btn-outline-secondary" href="{% url 'work:request_action' work.pk obligation.pk 'repeat' %}">Зафиксировать повтор</a>
+        {% if manageable %}
+        <a class="btn btn-outline-secondary" href="{% url 'work:request_action' work.pk obligation.pk 'due' %}">Изменить срок</a>
+        <a class="btn btn-outline-secondary" href="{% url 'work:request_action' work.pk obligation.pk 'cancel' %}">Отменить запрос</a>
+        {% endif %}
+        {% endif %}
+        {% if manageable %}
+        <a class="btn btn-outline-secondary" href="{% url 'work:request_action' work.pk obligation.pk 'correct' %}">Исправить реквизиты</a>
+        {% if obligation.status == "fulfilled" and work.status == "open" %}
+        <a class="btn btn-outline-secondary" href="{% url 'work:request_action' work.pk obligation.pk 'reopen' %}">Возобновить контроль</a>
+        {% endif %}
+        {% endif %}
+      </div>
+    </div>
+    {% endwith %}
+    {% for contact in request_contacts %}{% include "work/request_contact.html" %}{% endfor %}
+    {% include "portal/components/pagination.html" with page=request_contacts page_param="contacts" params=pagination_params.contacts %}
+  </div>
+  {% endif %}
+</section>

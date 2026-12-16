@@ -17,6 +17,7 @@ from .models import (
     CancellationKind,
     DocumentRole,
     EventKind,
+    RequestStatus,
     Work,
     WorkEvent,
     WorkEventDocument,
@@ -116,12 +117,12 @@ def apply_context(work, data):
     ])
 
 
-def event(work, actor, kind, *, key=None, digest=None, text="", occurred_on=None, details=None):
+def event(work, actor, kind, *, key=None, digest=None, text="", occurred_on=None, details=None, request=None):
     details = dict(details or {})
     if key is not None:
         details["fingerprint"] = digest
     return WorkEvent.objects.create(
-        work=work, actor=actor, kind=kind, command_key=key, text=text,
+        work=work, actor=actor, kind=kind, command_key=key, text=text, request=request,
         occurred_on=occurred_on, details=details,
     )
 
@@ -182,6 +183,8 @@ def finish(work, actor, result, completed_on, *, document_ids=(), registration_k
     if work.status != WorkStatus.OPEN:
         raise ValidationError("Работа уже закрыта.")
     check_archive_idle(work)
+    if work.requests.filter(status=RequestStatus.WAITING).exists():
+        raise ValidationError("Завершите или отмените запросы, по которым ожидается ответ.")
     result = result.strip()
     wanted = set(document_ids)
     validate_completion(result, completed_on, bool(wanted))
@@ -313,6 +316,9 @@ def act(
         work.cancellation_kind = cancellation_kind
         work.closed_at = timezone.now()
         work.closed_by = actor
+        from .request_services import cancel_waiting
+
+        cancel_waiting(work, actor, cancellation_kind, text, work.closed_at)
         details["cancellation_kind"] = cancellation_kind
     elif kind == EventKind.REOPENED:
         check_archive_idle(work)

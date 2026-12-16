@@ -35,6 +35,17 @@ class EventKind(models.TextChoices):
     DOCUMENT_DETACHED = "document_detached", "Исправлена документальная связь"
     DOCUMENT_HISTORICAL = "document_historical", "Добавлен исторический материал"
 
+    REQUEST_DUE_CHANGED = "request_due_changed", "Изменён срок ответа"
+    REQUEST_CANCELLED = "request_cancelled", "Запрос отменён"
+    REQUEST_CORRECTED = "request_corrected", "Исправлены реквизиты запроса"
+    REQUEST_REOPENED = "request_reopened", "Контроль запроса возобновлён"
+
+
+REQUEST_EVENTS = (
+    EventKind.REQUEST_DUE_CHANGED, EventKind.REQUEST_CANCELLED,
+    EventKind.REQUEST_CORRECTED, EventKind.REQUEST_REOPENED,
+)
+
 
 class ContextFields(models.Model):
     direction = models.ForeignKey("directories.direction", on_delete=models.PROTECT, verbose_name="Направление", related_name="%(app_label)s_%(class)s_records")
@@ -109,6 +120,9 @@ class WorkIdentifier(models.Model):
 
 class WorkEvent(models.Model):
     work = models.ForeignKey("work.work", on_delete=models.PROTECT, related_name="events")
+    request = models.ForeignKey(
+        "Request", on_delete=models.PROTECT, null=True, blank=True, related_name="events",
+    )
     kind = models.CharField(max_length=32, choices=EventKind.choices)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="work_events")
     recorded_at = models.DateTimeField(default=timezone.now)
@@ -121,8 +135,15 @@ class WorkEvent(models.Model):
         default_permissions = ()
         constraints: ClassVar = [
             models.CheckConstraint(condition=Q(kind__in=EventKind.values), name="work_event_kind_ck"),
+            models.CheckConstraint(
+                condition=(
+                    Q(kind__in=REQUEST_EVENTS, request__isnull=False)
+                    | (~Q(kind__in=REQUEST_EVENTS) & Q(request__isnull=True))
+                ),
+                name="work_event_request_ck",
+            ),
             models.CheckConstraint(condition=(Q(kind="completed", occurred_on__isnull=False) | (~Q(kind="completed") & Q(occurred_on__isnull=True))), name="work_event_date_ck"),
-            models.CheckConstraint(condition=(~Q(kind__in=["cancelled", "reopened", "comment", "document_detached", "document_historical"]) | Q(text__regex=r"\S")), name="work_event_text_ck"),
+            models.CheckConstraint(condition=(~Q(kind__in=["cancelled", "reopened", "comment", "document_detached", "document_historical", *REQUEST_EVENTS]) | Q(text__regex=r"\S")), name="work_event_text_ck"),
             models.UniqueConstraint(fields=["work"], condition=Q(kind="registered"), name="work_registered_once_uq"),
         ]
         indexes: ClassVar = [
@@ -169,4 +190,99 @@ class WorkEventDocument(models.Model):
         default_permissions = ()
         constraints: ClassVar = [
             models.UniqueConstraint(fields=["event", "document"], name="work_event_document_uq"),
+        ]
+
+
+
+class RequestStatus(models.TextChoices):
+    WAITING = "waiting", "Ожидаем ответа"
+    FULFILLED = "fulfilled", "Исполнен"
+    CANCELLED = "cancelled", "Отменён"
+
+
+class Request(models.Model):
+    work = models.ForeignKey(Work, on_delete=models.PROTECT, related_name="requests")
+    subject = models.CharField("Предмет запроса", max_length=255)
+    recipient = models.CharField("Адресат", max_length=255)
+    initial_due_on = models.DateField()
+    due_on = models.DateField("Срок ответа")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_requests")
+    created_at = models.DateTimeField(default=timezone.now)
+    status = models.CharField(max_length=16, choices=RequestStatus.choices, default=RequestStatus.WAITING)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="closed_requests",
+    )
+    cancellation_kind = models.CharField(max_length=16, choices=CancellationKind.choices, blank=True, default="")
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.CheckConstraint(
+                condition=Q(subject__regex=r"\S", recipient__regex=r"\S"), name="work_request_text_ck",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="waiting", closed_at__isnull=True, closed_by__isnull=True, cancellation_kind="")
+                    | Q(status="fulfilled", closed_at__isnull=False, closed_by__isnull=False, cancellation_kind="")
+                    | Q(status="cancelled", closed_at__isnull=False, closed_by__isnull=False,
+                        cancellation_kind__in=CancellationKind.values)
+                ),
+                name="work_request_closure_ck",
+            ),
+        ]
+        indexes: ClassVar = [
+            models.Index(fields=["status", "due_on", "id"], name="work_request_status_due_idx"),
+        ]
+
+
+class ContactKind(models.TextChoices):
+    SENT = "sent", "Запрос направлен"
+    REPEATED = "repeated", "Повторное обращение"
+    RESPONSE = "response", "Получен ответ"
+
+
+class ResponseKind(models.TextChoices):
+    PARTIAL = "partial", "Частичный"
+    SUFFICIENT = "sufficient", "Достаточный"
+    LATE = "late", "Поздний"
+
+
+class RequestEntry(models.Model):
+    request = models.ForeignKey(Request, on_delete=models.PROTECT, related_name="entries")
+    kind = models.CharField(max_length=16, choices=ContactKind.choices)
+    response_kind = models.CharField(max_length=16, choices=ResponseKind.choices, blank=True, default="")
+    occurred_on = models.DateField("Фактическая дата")
+    recorded_at = models.DateTimeField(default=timezone.now)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    text = models.TextField(blank=True, default="")
+    command_key = models.UUIDField(unique=True)
+    fingerprint = models.CharField(max_length=64)
+    documents = models.ManyToManyField("documents.Document", through="RequestEntryDocument")
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["request"], condition=Q(kind="sent"), name="work_request_sent_once_uq"),
+            models.CheckConstraint(
+                condition=(
+                    Q(kind=ContactKind.RESPONSE, response_kind__in=ResponseKind.values)
+                    | Q(kind__in=[ContactKind.SENT, ContactKind.REPEATED], response_kind="")
+                ),
+                name="work_request_entry_kind_ck",
+            ),
+        ]
+        indexes: ClassVar = [
+            models.Index(fields=["request", "-recorded_at", "-id"], name="work_request_entry_order_idx"),
+        ]
+
+
+class RequestEntryDocument(models.Model):
+    entry = models.ForeignKey(RequestEntry, on_delete=models.PROTECT, related_name="document_links")
+    document = models.ForeignKey("documents.Document", on_delete=models.PROTECT, related_name="request_entry_links")
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["entry", "document"], name="work_request_entry_document_uq"),
         ]

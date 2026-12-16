@@ -4,7 +4,14 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
 from work import services as work_services
-from work.models import DocumentRole, EventKind, Work, WorkDocument, WorkEventDocument
+from work.models import (
+    DocumentRole,
+    EventKind,
+    RequestEntryDocument,
+    Work,
+    WorkDocument,
+    WorkEventDocument,
+)
 
 from . import services
 from .models import AttachmentReceipt, Document
@@ -45,10 +52,13 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
         raise services.ArchiveConflict("Связь уже исправлена или назначение совпадает.")
     if work_id != target_id and not WorkDocument.objects.filter(work=work, document=document).exclude(
         pk=current.pk,
-    ).exists() and WorkEventDocument.objects.filter(
-        event__work=work, document=document,
-        event__kind__in=[EventKind.COMPLETED, EventKind.DOCUMENT_HISTORICAL],
-    ).exists():
+    ).exists() and (
+        WorkEventDocument.objects.filter(
+            event__work=work, document=document,
+            event__kind__in=[EventKind.COMPLETED, EventKind.DOCUMENT_HISTORICAL],
+        ).exists()
+        or RequestEntryDocument.objects.filter(entry__request__work=work, document=document).exists()
+    ):
         raise services.ArchiveConflict("Оригинал зафиксирован в истории этой работы.")
 
     changes = {

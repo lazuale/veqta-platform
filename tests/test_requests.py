@@ -1,0 +1,349 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, time, timedelta
+from threading import Barrier
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, connections, transaction
+from django.test import TransactionTestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from documents import batch, links
+from documents.services import ArchiveConflict
+from tests.test_documents import ArchiveFixture
+from work import request_services, services
+from work.models import (
+    ContactKind,
+    EventKind,
+    Request,
+    RequestEntry,
+    RequestEntryDocument,
+    WorkEvent,
+)
+
+
+class RequestTests(ArchiveFixture, TransactionTestCase):
+    def register(self, *, work=None, actor=None, key=None, **changes):
+        day = timezone.localdate()
+        values = {
+            "subject": "Сверка путевых листов", "recipient": "Участок",
+            "occurred_on": day - timedelta(days=2), "due_on": day, **changes,
+        }
+        return request_services.register(actor or self.actor, (work or self.work).pk, key or uuid4(), **values)
+
+    def contact(self, obligation, *, actor=None, key=None, **changes):
+        values = {
+            "kind": ContactKind.RESPONSE, "occurred_on": timezone.localdate(), "response_kind": "partial",
+            "text": "Переданы сведения", **changes,
+        }
+        return request_services.contact(
+            actor or self.actor, obligation.work_id, obligation.pk, key or uuid4(), **values,
+        )
+
+    def change(self, obligation, kind, *, actor=None, key=None, **data):
+        return request_services.change(
+            actor or self.actor, obligation.work_id, obligation.pk, key or uuid4(), kind, reason="После сверки", **data,
+        )
+
+    def act(self, kind, **values):
+        self.work.refresh_from_db()
+        return services.act(self.actor, self.work.pk, uuid4(), self.work.revision, kind, **values)
+
+    def complete(self):
+        return self.act(EventKind.COMPLETED, text="Завершено", completed_on=timezone.localdate())
+
+    def test_registration_creates_one_sent_and_links_in_one_commit(self):
+        document = self.upload()
+        day = timezone.localdate()
+        key = uuid4()
+        url = reverse("work:request_register", args=[self.work.pk])
+        data = {
+            "command_key": key, "subject": "  Оригинал для сверки  ", "recipient": "Участок 1",
+            "occurred_on": day - timedelta(days=3), "due_on": day - timedelta(days=1), "documents": [document.pk],
+        }
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        request = Request.objects.get()
+        self.assertEqual(request.subject, "Оригинал для сверки")
+        first = request.entries.get()
+        self.assertEqual((first.kind, first.occurred_on), ("sent", data["occurred_on"]))
+        self.assertEqual(first.document_links.get().document_id, document.pk)
+        with transaction.atomic(), self.assertRaises(IntegrityError):
+            RequestEntry.objects.create(
+                request=request, kind="sent", actor=self.actor, occurred_on=day,
+                command_key=uuid4(), fingerprint="duplicate",
+            )
+        other = self.register(subject="Независимый запрос", recipient="Участок 2")
+        self.assertEqual(other.work_id, request.work_id)
+        self.assertEqual(self.work.requests.count(), 2)
+        # Corrections and due changes must not affect the original key comparison.
+        self.change(request, EventKind.REQUEST_CORRECTED, expected_subject=request.subject,
+                    expected_recipient=request.recipient, subject="Уточнённый предмет", recipient=request.recipient)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, {**data, "due_on": day}).status_code, 409)
+        self.assertEqual(request.entries.count(), 1)
+
+    def test_database_failure_rolls_back_request_and_sent(self):
+        document = self.upload()
+        manager = RequestEntryDocument.objects
+        insert = manager.bulk_create
+
+        def duplicate(rows):
+            return insert([*rows, RequestEntryDocument(entry=rows[0].entry, document=document)])
+
+        with patch.object(manager, "bulk_create", side_effect=duplicate), self.assertRaises(IntegrityError):
+            self.register(document_ids=[document.pk])
+        self.assertFalse(Request.objects.exists())
+        self.assertFalse(RequestEntry.objects.exists())
+
+    def test_repeat_and_partial_response_leave_status_and_deadlines(self):
+        request = self.register()
+        employee = get_user_model().objects.create_user(username="request-colleague")
+        repeat_key = uuid4()
+        first = self.contact(request, actor=employee, key=repeat_key, kind="repeated", response_kind="", text="")
+        again = self.contact(request, actor=employee, key=repeat_key, kind="repeated", response_kind="", text="")
+        self.assertEqual(first.pk, again.pk)
+        partial = self.contact(request, actor=employee)
+        self.assertEqual(partial.response_kind, "partial")
+        request.refresh_from_db()
+        self.assertEqual(request.status, "waiting")
+        self.assertEqual(request.due_on, request.initial_due_on)
+        self.assertIsNone(request.closed_at)
+        self.assertFalse(request.events.exists())
+        with self.assertRaises(ValidationError):
+            self.contact(request, occurred_on=request.entries.get(kind="sent").occurred_on - timedelta(days=1))
+        with self.assertRaises(ValidationError):
+            self.register(occurred_on=timezone.localdate() + timedelta(days=1))
+
+    def test_text_response_reopens_only_by_explicit_correction_and_preserves_history(self):
+        obligation = self.register()
+        url = reverse("work:request_action", args=[self.work.pk, obligation.pk, "respond"])
+        values = {"command_key": uuid4(), "occurred_on": timezone.localdate(), "response_kind": "sufficient", "text": "Акт согласован"}
+        self.assertEqual(self.client.post(url, values).status_code, 302)
+        self.assertEqual(self.client.post(url, values).status_code, 302)
+        self.assertEqual(self.client.post(url, {**values, "text": "Иной ответ"}).status_code, 409)
+        obligation.refresh_from_db()
+        self.assertEqual(obligation.status, "fulfilled")
+        first_response = obligation.entries.get(kind="response")
+        self.assertEqual(obligation.closed_at, first_response.recorded_at)
+        reopen_url = reverse("work:request_action", args=[self.work.pk, obligation.pk, "reopen"])
+        reopen_form = {
+            "command_key": uuid4(), "expected_closed_at": obligation.closed_at.isoformat(), "reason": "Ошибка в оценке",
+        }
+        self.assertEqual(self.client.post(reopen_url, reopen_form).status_code, 302)
+        obligation.refresh_from_db()
+        self.assertEqual(obligation.status, "waiting")
+        self.assertIsNone(obligation.closed_at)
+        self.assertIsNone(obligation.closed_by)
+        self.contact(obligation, response_kind="sufficient", text="Исправленный акт")
+        self.assertEqual(first_response.response_kind, "sufficient")
+        self.assertEqual(obligation.entries.filter(response_kind="sufficient").count(), 2)
+        self.assertEqual(obligation.events.get().kind, "request_reopened")
+
+    def test_documentary_answer_requires_own_original_and_protects_last_link(self):
+        document = self.upload(role="basis")
+        other = self.make_work()
+        foreign = self.upload(content=b"foreign")
+        original_link = self.work.document_links.get(document=foreign)
+        links.correct_link(self.actor, self.work.pk, foreign.pk, original_link.pk, other.pk, "result", uuid4(), "Контекст")
+        obligation = self.register()
+        for ids in ([], [foreign.pk]):
+            with self.assertRaises(ValidationError):
+                self.contact(obligation, response_kind="sufficient", text="   ", document_ids=ids)
+        answer = self.contact(obligation, response_kind="sufficient", text="", document_ids=[document.pk])
+        self.assertEqual(answer.documents.get(), document)
+        current = self.work.document_links.get(document=document)
+        with self.assertRaises(ArchiveConflict):
+            links.correct_link(self.actor, self.work.pk, document.pk, current.pk, other.pk, "basis", uuid4(), "Перенос")
+        links.correct_link(self.actor, self.work.pk, document.pk, current.pk, self.work.pk, "material", uuid4(), "Роль")
+        self.assertEqual(answer.documents.get(), document)
+
+    def test_late_answer_on_closed_work_preserves_fulfilled_result(self):
+        obligation = self.register()
+        response = self.contact(obligation, response_kind="sufficient")
+        self.complete()
+        obligation.refresh_from_db()
+        components = (obligation.status, obligation.closed_at, obligation.closed_by_id)
+        late = self.contact(obligation, response_kind="late", text="Позднее дополнение")
+        self.assertEqual(late.kind, "response")
+        self.assertGreaterEqual(late.recorded_at, response.recorded_at)
+        obligation.refresh_from_db()
+        self.assertEqual((obligation.status, obligation.closed_at, obligation.closed_by_id), components)
+        with self.assertRaises(ValidationError):
+            self.change(obligation, EventKind.REQUEST_REOPENED, expected_closed_at=obligation.closed_at)
+
+    def test_deadline_change_checks_previous_value_and_keeps_initial_due(self):
+        obligation = self.register()
+        initial = obligation.due_on
+        later = initial + timedelta(days=2)
+        key = uuid4()
+        for _ in range(2):
+            self.change(obligation, EventKind.REQUEST_DUE_CHANGED, key=key, expected_due_on=initial, due_on=later)
+        with self.assertRaises(ValidationError):
+            self.change(obligation, EventKind.REQUEST_DUE_CHANGED, expected_due_on=initial, due_on=later)
+        with self.assertRaises(ValidationError):
+            self.change(obligation, EventKind.REQUEST_DUE_CHANGED, key=key, expected_due_on=initial, due_on=initial)
+        obligation.refresh_from_db()
+        self.assertEqual(obligation.initial_due_on, initial)
+        self.assertEqual(obligation.due_on, later)
+        event = obligation.events.get()
+        self.assertEqual(event.details["changes"]["Срок ответа"], {"old": initial.isoformat(), "new": later.isoformat()})
+        self.assertEqual(obligation.entries.count(), 1)
+
+    def test_registry_scope_and_moscow_day_boundary(self):
+        day = timezone.localdate()
+        obligation = self.register(due_on=day)
+        older = self.register(due_on=day - timedelta(days=1))
+        closed = self.register(due_on=day - timedelta(days=2))
+        self.change(closed, EventKind.REQUEST_CANCELLED, cancellation_kind="unnecessary")
+        url = reverse("work:request_index")
+        before_midnight = datetime.combine(day, time(20, 59, tzinfo=UTC))
+        with patch("work.request_views.timezone.now", return_value=before_midnight):
+            response = self.client.get(url, {"due": "today", "scope": "mine", "direction": self.work.direction_id})
+            self.assertEqual(list(response.context["page"]), [obligation])
+            self.assertEqual(list(self.client.get(url, {"due": "overdue"}).context["page"]), [older])
+        with patch("work.request_views.timezone.now", return_value=before_midnight + timedelta(minutes=1)):
+            self.assertEqual(list(self.client.get(url, {"due": "overdue"}).context["page"]), [older, obligation])
+        employee = get_user_model().objects.create_user(username="reassigned")
+        services.act(employee, self.work.pk, uuid4(), self.work.revision, EventKind.ASSIGNED)
+        self.assertEqual(list(self.client.get(url, {"scope": "mine"}).context["page"]), [])
+        self.client.force_login(employee)
+        self.assertEqual(list(self.client.get(url, {"scope": "mine"}).context["page"]), [older, obligation])
+
+    def test_waiting_blocks_completion_and_atomic_work_cancel_keeps_answers(self):
+        waiting = self.register()
+        waiting2 = self.register(subject="Отдельный предмет")
+        fulfilled = self.register(subject="Исполненный")
+        self.contact(fulfilled, response_kind="sufficient")
+        with self.assertRaises(ValidationError):
+            self.complete()
+        event = services.event
+
+        def fail_final_event(work, actor, kind, **kwargs):
+            if kind == EventKind.CANCELLED:
+                kwargs["occurred_on"] = timezone.localdate()  # PostgreSQL rejects dates on this event.
+            return event(work, actor, kind, **kwargs)
+
+        with patch("work.services.event", side_effect=fail_final_event), self.assertRaises(IntegrityError):
+            self.act(EventKind.CANCELLED, cancellation_kind="erroneous", text="Ошибочная работа")
+        self.assertEqual(self.work.requests.filter(status="waiting").count(), 2)
+        self.assertFalse(WorkEvent.objects.filter(kind="request_cancelled", work=self.work).exists())
+        self.act(EventKind.CANCELLED, cancellation_kind="erroneous", text="Ошибочная работа")
+        for request in (waiting, waiting2):
+            request.refresh_from_db()
+            self.assertEqual((request.status, request.cancellation_kind), ("cancelled", "erroneous"))
+            self.assertTrue(request.events.get(kind="request_cancelled").details["via_work"])
+            self.assertEqual(request.entries.count(), 1)
+        self.contact(waiting, response_kind="late")
+        self.act(EventKind.REOPENED, text="Контроль")
+        self.assertEqual(self.work.requests.filter(status="cancelled").count(), 2)
+        self.assertEqual(self.work.requests.get(pk=fulfilled.pk).status, "fulfilled")
+
+    def test_batch_waits_for_request_and_finishes_after_response(self):
+        work_data = {
+            "direction_id": self.work.direction_id, "operation_id": self.work.operation_id, "priority": 1,
+            "subject": "", "description": "", "due_on": None, "assignee_id": self.actor.pk,
+            "period_start": None, "period_end": None, "organizations": [], "sites": [], "identifiers": [],
+        }
+        key = uuid4()
+        with patch("documents.batch.try_finish"):
+            manifest, work = batch.submit(
+                self.actor, key, [(uuid4(), {"document_type_id": self.document_type.pk, "role": "result",
+                                           "number": "", "identifiers": [], "includes_result": True},
+                                   SimpleUploadedFile("result.pdf", b"result"))],
+                work_data=work_data, completed_on=timezone.localdate(),
+            )
+        obligation = self.register(work=work)
+        batch.resume(self.actor, key)
+        work.refresh_from_db()
+        manifest.refresh_from_db()
+        self.assertEqual(work.status, "open")
+        self.assertTrue(manifest.active)
+        self.contact(obligation, response_kind="sufficient")
+        batch.resume(self.actor, key)
+        work.refresh_from_db()
+        self.assertEqual(work.status, "completed")
+
+    def test_active_employee_records_contacts_but_only_work_manager_changes_request(self):
+        employee = get_user_model().objects.create_user(username="employee-other")
+        obligation = self.register(actor=employee)
+        self.contact(obligation, actor=employee)
+        with self.assertRaises(PermissionDenied):
+            self.change(obligation, EventKind.REQUEST_CANCELLED, actor=employee, cancellation_kind="unnecessary")
+        employee.user_permissions.add(Permission.objects.get(codename="manage_work"))
+        self.change(obligation, EventKind.REQUEST_CANCELLED, actor=employee, cancellation_kind="unnecessary")
+        obligation.refresh_from_db()
+        self.assertEqual(obligation.status, "cancelled")
+        with self.assertRaises(ValidationError):
+            self.change(obligation, EventKind.REQUEST_REOPENED, actor=employee, expected_closed_at=obligation.closed_at)
+        employee.is_active = False
+        employee.save(update_fields=["is_active"])
+        with self.assertRaises(PermissionDenied):
+            self.contact(obligation, actor=employee, response_kind="late")
+        self.assertEqual(obligation.entries.filter(kind="response").count(), 1)
+
+    def test_concurrent_registration_and_completion_serialize_on_work(self):
+        barrier = Barrier(2)
+
+        def race(command):
+            try:
+                barrier.wait(timeout=10)
+                command()
+            except ValidationError:
+                return False
+            finally:
+                connections.close_all()
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            registration = pool.submit(race, self.register)
+            completion = pool.submit(race, self.complete)
+            self.assertCountEqual([registration.result(timeout=15), completion.result(timeout=15)], [True, False])
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.status == "open", self.work.requests.filter(status="waiting").exists())
+
+    def test_concurrent_sufficient_answers_close_only_once(self):
+        obligation = self.register()
+        barrier = Barrier(2)
+
+        def respond():
+            try:
+                barrier.wait(timeout=10)
+                self.contact(obligation, response_kind="sufficient")
+            except ValidationError:
+                return False
+            finally:
+                connections.close_all()
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(respond) for _ in range(2)]
+            self.assertCountEqual([item.result(timeout=15) for item in results], [True, False])
+        obligation.refresh_from_db()
+        self.assertEqual(obligation.status, "fulfilled")
+        self.assertEqual(obligation.entries.filter(response_kind="sufficient").count(), 1)
+
+    def test_timeline_paginates_both_sources_and_preserves_stable_ties(self):
+        obligation = self.register()
+        sent = obligation.entries.get()
+        WorkEvent.objects.bulk_create([
+            WorkEvent(work=self.work, actor=self.actor, kind="comment", recorded_at=sent.recorded_at, text=f"Комментарий {i}")
+            for i in range(35)
+        ])
+        url = reverse("work:detail", args=[self.work.pk])
+        first = self.client.get(url, {"request": obligation.pk})
+        self.assertContains(first, f'id="request-{obligation.pk}"')
+        page = first.context["events"]
+        self.assertEqual((len(page), page.paginator.count), (30, 36))
+        self.assertEqual(page[0], ("contact", sent))
+        event_ids = [item.pk for source, item in page if source == "event"]
+        self.assertEqual(event_ids, sorted(event_ids, reverse=True))
+        second = self.client.get(url, {"page": 2})
+        self.assertEqual(len(second.context["events"]), 6)
+        self.assertFalse(obligation.events.exists())
+        with transaction.atomic(), self.assertRaises(IntegrityError):
+            WorkEvent.objects.create(work=self.work, actor=self.actor, kind="request_cancelled", text="без запроса")
