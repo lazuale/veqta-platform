@@ -304,21 +304,13 @@ def recover(key):
                 except FileNotFoundError:
                     if storage.archive_file_exists(archive, operation.target_path):
                         raise storage.ArchiveError("Оригинал есть, принадлежность операции не подтверждена.")
-                    ArchiveOperation.objects.filter(pk=key, state=ArchiveState.PENDING).update(
-                        state=ArchiveState.ABORTED, finished_at=timezone.now(),
-                        reason="Файл отсутствует в staging и в архиве.",
-                        payload={"fingerprint": operation.payload["fingerprint"]},
-                    )
-                    return ArchiveState.ABORTED
+                    return mark_aborted(operation, "Файл отсутствует в staging и в архиве.")
                 if operation.payload.get("historical_note") is None and operation.work.status != WorkStatus.OPEN:
                     # C06.2 could close a Work while its single publication was still pending.
-                    storage.withdraw_uncommitted_publication(archive, staging, operation)
-                    ArchiveOperation.objects.filter(pk=key, state=ArchiveState.PENDING).update(
-                        state=ArchiveState.ABORTED, finished_at=timezone.now(),
-                        reason="Работа уже закрыта. Исходный файл сохранён в staging для сверки.",
-                        payload={"fingerprint": operation.payload["fingerprint"]},
+                    storage.withdraw_uncommitted_link(archive, staging, key.hex, operation)
+                    return mark_aborted(
+                        operation, "Работа уже закрыта. Исходный файл сохранён в staging для сверки.",
                     )
-                    return ArchiveState.ABORTED
             finish_operation(operation, archive, staging)
             return ArchiveState.DONE
 
@@ -378,8 +370,49 @@ def abandon_publication(actor, work_id, key):
                 storage.discard_staged(staging, key.hex, operation.size_bytes, operation.sha256)
             except FileNotFoundError:
                 pass
-            ArchiveOperation.objects.filter(pk=key, state=ArchiveState.PENDING).update(
-                state=ArchiveState.ABORTED, finished_at=timezone.now(),
-                reason="Пользователь подтвердил отказ от неопубликованного оригинала.",
-                payload={"fingerprint": operation.payload["fingerprint"]},
-            )
+            mark_aborted(operation, "Пользователь подтвердил отказ от неопубликованного оригинала.")
+
+
+
+def mark_aborted(operation, reason):
+    if not ArchiveOperation.objects.filter(pk=operation.pk, state=ArchiveState.PENDING).update(
+        state=ArchiveState.ABORTED, finished_at=timezone.now(), reason=reason,
+        payload={"fingerprint": operation.payload["fingerprint"]},
+    ):
+        raise ArchiveConflict("Состояние архивной операции изменилось.")
+    return ArchiveState.ABORTED
+
+
+def abort_pending(key, reason, *, batch=None):
+    """Stop an unpublished operation under its existing recovery lock."""
+    with operation_lock(key):
+        if batch is None:
+            operation = ArchiveOperation.objects.get(pk=key)
+        else:
+            operation = ArchiveOperation.objects.filter(pk=key).first()
+            if operation is None:
+                return None
+            if (operation.kind, operation.work_id, operation.actor_id) != (
+                ArchiveKind.PUBLISH, batch.work_id, batch.actor_id,
+            ):
+                raise ArchiveConflict("Намерение не принадлежит этой регистрации.")
+            if operation.state != ArchiveState.PENDING:
+                return operation.state
+        if operation.state == ArchiveState.ABORTED:
+            return ArchiveState.ABORTED
+        if operation.state != ArchiveState.PENDING:
+            raise ArchiveConflict("Состоявшуюся архивную операцию нужно сверить.")
+        if operation.kind == ArchiveKind.MOVE:
+            if not Document.objects.filter(pk=operation.document_id, relative_path=operation.source_path).exists():
+                raise storage.ArchiveError("Архивный путь документа не соответствует перемещению.")
+            *folders, name = storage.archive_parts(operation.source_path)
+            with storage.archive_directory() as archive, storage.directory(folders, parent=archive) as source:
+                storage.withdraw_uncommitted_link(archive, source, name, operation, move=True)
+        else:
+            with storage.storage_roots() as (archive, staging):
+                try:
+                    storage.withdraw_uncommitted_link(archive, staging, key.hex, operation)
+                except FileNotFoundError:
+                    if storage.archive_file_exists(archive, operation.target_path):
+                        raise storage.ArchiveError("Оригинал есть, принадлежность операции не подтверждена.") from None
+        return mark_aborted(operation, reason)

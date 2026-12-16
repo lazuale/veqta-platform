@@ -49,7 +49,10 @@ GRANT INSERT, UPDATE, DELETE ON django_session, accounts_user_groups,
     accounts_user_user_permissions, auth_group_permissions TO veqta_clean_runtime;
 GRANT DELETE ON auth_group TO veqta_clean_runtime;
 GRANT INSERT ON django_admin_log TO veqta_clean_runtime;
-GRANT INSERT, UPDATE ON work_work TO veqta_clean_runtime;
+GRANT INSERT ON work_work TO veqta_clean_runtime;
+GRANT UPDATE (direction_id, operation_id, subject, description, period_start, period_end,
+    assignee_id, priority, due_on, status, completed_on, closed_at, closed_by_id,
+    cancellation_kind, revision) ON work_work TO veqta_clean_runtime;
 GRANT INSERT ON work_workevent TO veqta_clean_runtime;
 GRANT INSERT, DELETE ON work_work_organizations, work_work_sites, work_workidentifier TO veqta_clean_runtime;
 GRANT INSERT ON documents_document, documents_documentidentifier, documents_document_organizations,
@@ -88,6 +91,9 @@ for statement in (
     "DELETE FROM accounts_user WHERE false",
     "UPDATE django_migrations SET name = name WHERE false",
     "DELETE FROM work_work WHERE false",
+    "UPDATE work_work SET id = id WHERE false",
+    "UPDATE work_work SET created_by_id = created_by_id WHERE false",
+    "UPDATE work_work SET created_at = created_at WHERE false",
     "UPDATE work_workevent SET text = text WHERE false",
     "DELETE FROM work_workevent WHERE false",
     "UPDATE documents_document SET original_filename = original_filename WHERE false",
@@ -270,4 +276,50 @@ for statement, value in (
     else:
         raise AssertionError(f"Runtime unexpectedly allowed: {statement}")
 print("Runtime documented completion, replay and historical protection: PASS")
+
+def work_action(client, work, name, **data):
+    work.refresh_from_db()
+    response = client.post(reverse("work:action", args=[work.pk, name]), {
+        "command_key": uuid4(), "revision": work.revision, **data,
+    })
+    assert response.status_code == 302, response.content[:4000]
+
+work_action(client, work, "reopen", text="Контроль прав")
+work.refresh_from_db()
+response = client.post(reverse("work:edit", args=[work.pk]), {
+    "command_key": uuid4(), "revision": work.revision, "direction": work.direction_id,
+    "operation": work.operation_id, "assignee": user.pk, "priority": 1, "subject": "Сверено",
+})
+assert response.status_code == 302, response.content[:4000]
+coworker = get_user_model().objects.create_user(username="runtime-assignee")
+client.force_login(coworker)
+work_action(client, work, "take")
+work_action(client, work, "cancel", cancellation_kind="unnecessary", text="Проверка проекции")
+work.refresh_from_db()
+assert work.status == WorkStatus.CANCELLED and work.assignee_id == coworker.pk
+assert work.created_by_id == user.pk
+print("Runtime Work lifecycle with immutable registration fields: PASS")
+
+from io import StringIO
+from django.core.management import call_command
+
+pending_key = uuid4()
+pending_data = {**corrections.current_values(document), "role": "material", "confirm_duplicate": False}
+with patch("documents.services.commit_document", side_effect=RuntimeError("test before commit")):
+    try:
+        services.register(
+            user, work.pk, pending_key, pending_data,
+            SimpleUploadedFile("runtime-abort.pdf", b"retained staging"), note="Проверка отказа",
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "test before commit"
+    else:
+        raise AssertionError("The test publication unexpectedly committed")
+pending = ArchiveOperation.objects.get(pk=pending_key)
+assert pending.state == "pending" and (Path(settings.ARCHIVE_ROOT) / pending.target_path).exists()
+call_command("reconcile_archive", str(pending_key), abort=True, reason="Контрольный отказ", stdout=StringIO())
+pending.refresh_from_db()
+assert pending.state == "aborted" and not (Path(settings.ARCHIVE_ROOT) / pending.target_path).exists()
+assert (Path(settings.ARCHIVE_STAGING_ROOT) / pending_key.hex).read_bytes() == b"retained staging"
+print("Runtime pending publication withdrawal preserves staging: PASS")
 PY

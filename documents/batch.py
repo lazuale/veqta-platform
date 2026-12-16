@@ -333,3 +333,28 @@ def resume(actor, key, item_key=None, **kwargs):
                 return
             process_item(batch, item, **kwargs)
         try_finish(batch, actor)
+
+
+
+def abort_pending(key, reason):
+    """Release an active batch administratively without undoing completed rows."""
+    with services.operation_lock(key):
+        batch = ArchiveBatch.objects.get(pk=key)
+        if not batch.active:
+            if batch.payload.get("operator_abort"):
+                return
+            raise services.ArchiveConflict("Регистрация уже обработана.")
+        states = item_states(batch)
+        for item, status in zip(batch.payload["items"], states, strict=True):
+            if status["state"] != "pending":
+                continue
+            outcome = services.abort_pending(publication_key(batch, item), reason, batch=batch)
+            if outcome in (None, ArchiveState.ABORTED):
+                item["discarded"] = True
+                item.pop("error", None)
+                batch.save(update_fields=["payload"])
+        with transaction.atomic(durable=True):
+            Work.objects.select_for_update().get(pk=batch.work_id)
+            batch.active = False
+            batch.payload["operator_abort"] = reason
+            batch.save(update_fields=["active", "payload"])

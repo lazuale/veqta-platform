@@ -5,7 +5,7 @@ import os
 import re
 import stat
 import unicodedata
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -312,18 +312,28 @@ def clean_staging(archive, staging, operation):
         os.fsync(staging)
 
 
-def withdraw_uncommitted_publication(archive, staging, operation):
-    # The copy in private staging is retained for operator review and explicit re-registration.
-    with open_regular(staging, operation.pk.hex) as source:
+def withdraw_uncommitted_link(archive, parent, source_name, operation, *, move=False):
+    # The source stays in place. Only a proven duplicate of the source may be unlinked.
+    *folders, name = archive_parts(operation.target_path)
+    with open_regular(parent, source_name) as source, ExitStack() as stack:
         verify(source, operation.size_bytes, operation.sha256)
-        if not archive_file_exists(archive, operation.target_path):
+        expected = operation.payload.get("source_identity") if move else None
+        if expected is not None and file_identity(source) != expected:
+            raise ArchiveError("Исходный файл не соответствует намерению перемещения.")
+        try:
+            target = stack.enter_context(directory(folders, parent=archive))
+        except FileNotFoundError:
             return
-        *folders, name = archive_parts(operation.target_path)
-        with directory(folders, parent=archive) as destination:
-            assert_identity(staging, operation.pk.hex, source)
-            assert_identity(destination, name, source)
-            os.unlink(name, dir_fd=destination)
-            os.fsync(destination)
+        try:
+            assert_identity(target, name, source)
+        except FileNotFoundError:
+            pass  # The previous abort may have unlinked the target before fsync.
+        else:
+            if move and expected is None:
+                raise ArchiveError("Принадлежность целевого файла перемещению не подтверждена.")
+            assert_identity(parent, source_name, source)
+            os.unlink(name, dir_fd=target)
+        os.fsync(target)
 
 
 def archive_file_exists(archive, path):

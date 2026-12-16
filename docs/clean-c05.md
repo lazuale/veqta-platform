@@ -1,5 +1,7 @@
 # C05 — Operational Core
 
+Историческая запись среза C05. Статус принятого ядра и расширение документального результата зафиксированы в [C06 Gate](clean-foundation.md#c06-gate--заключительная-приёмка).
+
 Base c260a12a6efed72ed41653893028e29b05679dfc: C04 CI #674 SUCCESS. Visual acceptance OPEN (no rendered browser screenshots). Owner authorized continuation. C05 implementation candidate; no DEV/PROD.
 
 Work, ContextFields, WorkIdentifier and WorkEvent only, matching accepted physical model. No Work title column, no deletion, no secondary direction/wait, no stored overdue/result. Initial migration handwritten from model declaration, migration drift checked in CI. Current result is most recent completion event only if currently completed. Completion text required until C06 adds document results. Register open or already performed, edit context, take responsibility, cancel erroneous/unnecessary, reopen, comment, view history, filter/paginate registry. No fake links for future modules. Django auth: all active accounts view/register/comment/take; current assignee or permission work.manage_work edits and closes/reopens. Closed context corrections allowed, active obligations not editable until reopen. Admin does not expose work objects.

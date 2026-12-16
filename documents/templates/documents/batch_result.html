@@ -6,6 +6,8 @@
 {% include "portal/components/form_errors.html" %}
 {% if pending and registration.active and registration.payload.completed_on %}
 <p>Работа остаётся открытой до обработки файлов и подтверждения результата.</p>
+{% elif registration.payload.operator_abort %}
+<p>Оператор остановил регистрацию. Зарегистрированные оригиналы сохранены.</p>
 {% elif registration.payload.completion_resolution.mode == "withdraw" %}
 <p>Регистрация документов завершена. Работу оставили открытой.</p>
 {% endif %}

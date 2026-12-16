@@ -104,7 +104,7 @@ def snapshot(work):
 def apply_context(work, data):
     for name in CONTEXT_KEYS:
         setattr(work, name, data[name])
-    work.save()
+    work.save(update_fields=None if work.pk is None else (*CONTEXT_KEYS, "revision"))
     work.organizations.set(data["organizations"])
     work.sites.set(data["sites"])
     existing = set(work.identifiers.values_list("value", flat=True))
@@ -333,6 +333,10 @@ def act(
         raise ValidationError("Неизвестное действие.")
     if kind != EventKind.COMMENT:
         work.revision += 1
-        work.save()
+        fields = (
+            ("assignee_id", "revision") if kind == EventKind.ASSIGNED else
+            ("status", "completed_on", "closed_at", "closed_by", "cancellation_kind", "revision")
+        )
+        work.save(update_fields=fields)
     event(work, actor, kind, key=key, digest=digest, text=text, details=details)
     return work
