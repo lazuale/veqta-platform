@@ -1,18 +1,14 @@
 """G06: desktop Django HTTP, PostgreSQL, Chromium and accessibility reflow."""
 import os
 import re
-import subprocess
 from contextlib import contextmanager
-from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
-from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -108,36 +104,6 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         print(f"reflow {sizes}", flush=True)
         self.assertLessEqual(max(sizes["document"], sizes["body"]), sizes["viewport"])
 
-    def desktop_baseline(self, actor):
-        # One-time A/B on identical synthetic data. Historical files are read from Git,
-        # never copied into the maintained application. ORM and rendering precede Playwright.
-        baseline = "e7d43b91a28e793c15f9b1cf3b331c29563163e8"
-        if subprocess.run(["git", "cat-file", "-e", baseline], check=False, capture_output=True).returncode:
-            return {}
-        paths = (
-            "portal/templates/portal/components/header.html",
-            "portal/templates/portal/components/navigation.html",
-            "tasks/templates/tasks/rows.html",
-        )
-        historical = {
-            path.split("/templates/", 1)[1]: subprocess.check_output(
-                ["git", "show", f"{baseline}:{path}"], text=True, encoding="utf-8",
-            ) for path in paths
-        }
-        self.client.force_login(actor)
-        routes = ("home", "tasks:index")
-        current = {route: self.client.get(reverse(route)).content.decode("utf-8") for route in routes}
-        templates = deepcopy(settings.TEMPLATES)
-        templates[0]["APP_DIRS"] = False
-        templates[0]["OPTIONS"]["loaders"] = [
-            ("django.template.loaders.locmem.Loader", historical),
-            "django.template.loaders.filesystem.Loader",
-            "django.template.loaders.app_directories.Loader",
-        ]
-        with override_settings(TEMPLATES=templates):
-            previous = {route: self.client.get(reverse(route)).content.decode("utf-8") for route in routes}
-        return {route: [previous[route], current[route]] for route in routes}
-
     def test_empty_workspace(self):
         from playwright.sync_api import expect
 
@@ -211,21 +177,8 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         self.assertEqual(metrics, {"attention": 1, "check": 1, "overdue": 1, "unassigned": 1})
         self.assertEqual(available_notifications(actor).filter(read_at__isnull=True).count(), 1)
 
-        baseline = self.desktop_baseline(actor)
         with self.browser_page("workspace") as page:
             self.login(page, actor, password)
-            for route, pair in baseline.items():
-                counts = page.evaluate("""pair => pair.map(html => {
-                    const doc = new DOMParser().parseFromString(html, 'text/html');
-                    return {bytes: new TextEncoder().encode(html).length,
-                        elements: doc.querySelectorAll('*').length,
-                        taskLinks: doc.querySelectorAll('.vq-task-table .vq-record-link, .d-xl-none .vq-record-link').length};
-                })""", pair)
-                print(f"G06-D HTML/DOM {route}: {counts[0]} -> {counts[1]}", flush=True)
-                self.assertLess(counts[1]["bytes"], counts[0]["bytes"])
-                self.assertLess(counts[1]["elements"], counts[0]["elements"])
-                self.assertEqual(counts[0]["taskLinks"], 2 * counts[1]["taskLinks"])
-
             expect(page.get_by_text("Срок контроля истёк")).to_be_visible()
             expect(page.get_by_role("link", name="Зарегистрировать")).to_be_visible()
             expect(page.get_by_role("link", name="Сводка", exact=True)).to_have_count(0)
@@ -241,9 +194,12 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
                     expect(page.locator('[aria-labelledby="queue-title"] .vq-record-link')).to_have_count(2)
                     expect(page.get_by_role("navigation", name="Основная навигация")).to_be_visible()
                     if width >= 1024:
-                        self.assertTrue(page.locator("#platform-navigation").evaluate(
-                            "(el) => getComputedStyle(el).position === 'sticky'"
-                        ))
+                        sidebar = page.locator("#platform-navigation")
+                        self.assertTrue(sidebar.evaluate("(el) => getComputedStyle(el).position === 'sticky'"))
+                        self.assertTrue(sidebar.evaluate("""el => Math.abs(
+                            el.getBoundingClientRect().height
+                            - (window.innerHeight - document.querySelector('.vq-header').getBoundingClientRect().height)
+                        ) <= 1"""))
                     identity = page.locator(".vq-workspace-identity span")
                     expect(identity).to_have_text(actor.get_full_name())
                     expect(identity).to_have_attribute("title", actor.get_full_name())

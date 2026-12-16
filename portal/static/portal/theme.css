@@ -137,7 +137,7 @@ body { min-width: 320px; }
 .workspace { min-width: 0; }
 .app-main-content { width: 100%; max-width: 1520px; margin-inline: auto; }
 @media (min-width: 992px) {
-  .vq-sidebar { width: 236px; flex: 0 0 236px; position: sticky; top: 3.75rem; max-height: calc(100dvh - 3.75rem); align-self: flex-start; overflow-y: auto; }
+  .vq-sidebar { width: 236px; flex: 0 0 236px; position: sticky; top: 3.75rem; height: calc(100vh - 3.75rem); height: calc(100dvh - 3.75rem); align-self: flex-start; overflow-y: auto; }
   .vq-sidebar .nav-link { overflow-wrap: anywhere; }
 }
 /* Оформление штатных компонентов и плотность рабочих данных. */

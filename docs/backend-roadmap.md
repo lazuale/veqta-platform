@@ -24,7 +24,7 @@
 | A06 | ACCEPTED |
 | BACKEND-GATE | CONDITIONAL (синтетический DEV) |
 | G06 / FRONTEND READINESS | CONDITIONAL READY |
-| G06 / IMPLEMENTATION | GO: G06-D; G06.1 исторически ACCEPTED; G06.2 технически PASS на CI №644, owner OPEN; G06.2–G06.5 HOLD до G06-D |
+| G06 / IMPLEMENTATION | G06-D: переход реализован, CI №646 SUCCESS, заключительная визуальная коррекция высоты панели представлена к приёмке; G06.1 исторически ACCEPTED; G06.2 технически PASS на CI №644, owner OPEN; G06.2–G06.5 HOLD до приёмки G06-D |
 | IT-SMB / D08 (Documents, PDF) | DEFERRED / OPEN; OPEN |
 | G07 | NOT STARTED |
 | G08 / PRODUCTION READINESS | BLOCKED |
