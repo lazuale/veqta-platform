@@ -1,0 +1,32 @@
+{% extends "portal/shell.html" %}
+{% block title %}Исправление реквизитов — VEQTA{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'documents:detail' document.pk %}">Документ №{{ document.pk }} · {{ document.title }}</a></p>
+<h1 class="mb-3">Исправление архивных реквизитов</h1>
+<form class="veqta-panel p-3" method="post">
+  {% csrf_token %}
+  {% include "portal/components/form_errors.html" %}
+  {% for field in form.hidden_fields %}{% include "portal/components/field.html" %}{% endfor %}
+  <div class="row g-3">
+    {% for field in form.visible_fields %}
+    <div class="{% if field.name == 'reason' or field.name == 'identifiers' %}col-12{% else %}col-md-6{% endif %}">
+      {% include "portal/components/field.html" %}
+    </div>
+    {% endfor %}
+  </div>
+  {% if target %}
+  <div class="alert alert-info mt-3 mb-0">
+    <p>Оригинал будет доступен по текущему пути до фиксации перемещения. Содержимое файла и номер карточки сохранятся.</p>
+    <dl class="mb-0">
+      <dt>Текущий путь</dt><dd class="text-break">{{ document.relative_path }}</dd>
+      <dt>Целевой путь</dt><dd class="text-break mb-0">{{ target }}</dd>
+    </dl>
+  </div>
+  {% endif %}
+  <div class="d-flex gap-2 flex-wrap mt-3">
+    <button class="btn btn-primary" type="submit" name="action" value="save">Сохранить реквизиты</button>
+    <button class="btn btn-outline-secondary" type="submit" name="action" value="preview">Проверить новое размещение</button>
+    {% if target %}<button class="btn btn-primary" type="submit" name="action" value="move">Подтвердить перемещение</button>{% endif %}
+  </div>
+</form>
+{% endblock %}

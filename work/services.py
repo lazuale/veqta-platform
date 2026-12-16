@@ -115,9 +115,17 @@ def event(work, actor, kind, *, key=None, digest=None, text="", occurred_on=None
     )
 
 
+def check_archive_idle(work):
+    from documents.models import ArchiveKind, ArchiveOperation, ArchiveState
+
+    if work.archive_batches.filter(active=True).exists() or ArchiveOperation.objects.filter(
+        kind=ArchiveKind.PUBLISH, work=work, state=ArchiveState.PENDING,
+    ).exists():
+        raise ValidationError("Сначала завершите регистрацию документов или выполните сверку архива.")
+
+
 def finish(work, actor, result, completed_on, *, key=None, digest=None):
-    if work.archive_batches.filter(active=True).exists():
-        raise ValidationError("Сначала завершите регистрацию документов или исключите оставшиеся файлы.")
+    check_archive_idle(work)
     if not result.strip() or completed_on is None or completed_on > timezone.localdate():
         raise ValidationError("Укажите результат и действительную дату выполнения.")
     work.status = WorkStatus.COMPLETED
@@ -219,8 +227,7 @@ def act(actor, work_id, key, revision, kind, *, text="", completed_on=None, canc
         return work
     details = {}
     if kind == EventKind.CANCELLED:
-        if work.archive_batches.filter(active=True).exists():
-            raise ValidationError("Сначала завершите регистрацию документов или исключите оставшиеся файлы.")
+        check_archive_idle(work)
         if cancellation_kind not in CancellationKind.values:
             raise ValidationError("Укажите тип причины отмены.")
         work.status = WorkStatus.CANCELLED
@@ -229,6 +236,7 @@ def act(actor, work_id, key, revision, kind, *, text="", completed_on=None, canc
         work.closed_by = actor
         details["cancellation_kind"] = cancellation_kind
     elif kind == EventKind.REOPENED:
+        check_archive_idle(work)
         if work.status == WorkStatus.OPEN:
             raise ValidationError("Работа уже открыта.")
         details["previous_status"] = work.status

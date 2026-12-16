@@ -32,6 +32,8 @@ class EventKind(models.TextChoices):
     REOPENED = "reopened", "Работа возобновлена"
     COMMENT = "comment", "Комментарий"
     DOCUMENT_ATTACHED = "document_attached", "Документ прикреплён"
+    DOCUMENT_DETACHED = "document_detached", "Исправлена документальная связь"
+    DOCUMENT_HISTORICAL = "document_historical", "Добавлен исторический материал"
 
 
 class ContextFields(models.Model):
@@ -120,7 +122,7 @@ class WorkEvent(models.Model):
         constraints: ClassVar = [
             models.CheckConstraint(condition=Q(kind__in=EventKind.values), name="work_event_kind_ck"),
             models.CheckConstraint(condition=(Q(kind="completed", occurred_on__isnull=False) | (~Q(kind="completed") & Q(occurred_on__isnull=True))), name="work_event_date_ck"),
-            models.CheckConstraint(condition=(~Q(kind__in=["completed", "cancelled", "reopened", "comment"]) | Q(text__regex=r"\S")), name="work_event_text_ck"),
+            models.CheckConstraint(condition=(~Q(kind__in=["completed", "cancelled", "reopened", "comment", "document_detached", "document_historical"]) | Q(text__regex=r"\S")), name="work_event_text_ck"),
             models.UniqueConstraint(fields=["work"], condition=Q(kind="registered"), name="work_registered_once_uq"),
         ]
         indexes: ClassVar = [

@@ -17,7 +17,16 @@ from work import services as work_services
 from work.models import DocumentRole, EventKind, Work, WorkDocument, WorkEventDocument, WorkStatus
 
 from . import storage
-from .models import ArchiveOperation, ArchiveState, AttachmentReceipt, Document, DocumentIdentifier
+from .models import (
+    ArchiveKind,
+    ArchiveOperation,
+    ArchiveState,
+    AttachmentReceipt,
+    Document,
+    DocumentCorrectionReceipt,
+    DocumentEvent,
+    DocumentIdentifier,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +63,21 @@ def check_work(work):
         raise ArchiveConflict("Возобновите работу, чтобы прикрепить документ.")
 
 
+def check_publication(work, note):
+    if note is None:
+        check_work(work)
+    elif work.status == WorkStatus.OPEN:
+        raise ArchiveConflict("Историческое дополнение доступно для закрытой работы.")
+
+
+def historical_note(note):
+    if note is not None:
+        note = note.strip()
+        if not note or len(note) > 2000:
+            raise ValidationError("Укажите пояснение до 2000 символов.")
+    return note
+
+
 def check_role(role):
     if role not in DocumentRole.values:
         raise ValidationError("Выберите назначение документа.")
@@ -66,24 +90,33 @@ def checked_classifiers(data):
     return choices
 
 
-def record_link(work, document, actor, role, *, key=None, digest=None):
-    WorkDocument.objects.create(work=work, document=document, role=role)
+def linked_event(work, document, actor, kind, role, *, key=None, digest=None, text="", changes=None):
     entry = work_services.event(
-        work, actor, EventKind.DOCUMENT_ATTACHED, key=key, digest=digest,
+        work, actor, kind, key=key, digest=digest, text=text,
         details={
             "role": role, "role_display": DocumentRole(role).label,
             "document": {
                 "filename": document.original_filename, "number": document.number,
                 "type": document.document_type.name, "subject": document.subject,
             },
+            **({"link_change": changes} if changes else {}),
         },
     )
     WorkEventDocument.objects.create(event=entry, document=document)
 
 
+def record_link(work, document, actor, role, *, note=None):
+    WorkDocument.objects.create(work=work, document=document, role=role)
+    linked_event(
+        work, document, actor,
+        EventKind.DOCUMENT_HISTORICAL if note is not None else EventKind.DOCUMENT_ATTACHED,
+        role, text=note or "",
+    )
+
+
 def validate_existing(operation, actor, work_id, digest):
     if (
-        operation.actor_id != actor.pk or operation.work_id != work_id
+        operation.kind != ArchiveKind.PUBLISH or operation.actor_id != actor.pk or operation.work_id != work_id
         or operation.payload["fingerprint"] != digest
     ):
         raise ArchiveConflict("Ключ регистрации уже использован для другого запроса.")
@@ -92,7 +125,7 @@ def validate_existing(operation, actor, work_id, digest):
 
 
 def check_duplicates(data, sha256):
-    if ArchiveOperation.objects.filter(state=ArchiveState.PENDING, sha256=sha256).exists():
+    if ArchiveOperation.objects.filter(kind=ArchiveKind.PUBLISH, state=ArchiveState.PENDING, sha256=sha256).exists():
         raise ArchiveConflict("Файл с тем же содержимым уже публикуется. Повторите попытку позже.")
     if not data["confirm_duplicate"]:
         matches = list(
@@ -113,27 +146,48 @@ def snapshot(data):
     }
 
 
+def reserve_path(path):
+    # Source paths of committed moves stay reserved until cleanup is durable.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [867611, 1])
+    path_key = Lower(Value(path))
+    active = ArchiveOperation.objects.filter(state__in=[ArchiveState.PENDING, ArchiveState.COMMITTED])
+    if (
+        Document.objects.alias(path_key=Lower("relative_path")).filter(path_key=path_key).exists()
+        or active.alias(path_key=Lower("target_path")).filter(path_key=path_key).exists()
+        or active.filter(kind=ArchiveKind.MOVE).alias(
+            path_key=Lower("source_path"),
+        ).filter(path_key=path_key).exists()
+    ):
+        raise ArchiveConflict("Архивный путь уже занят или зарезервирован.")
+
+
+def restore_dates(data):
+    return {
+        **data,
+        **{
+            name: date.fromisoformat(data[name]) if data[name] is not None else None
+            for name in ("period_start", "period_end", "document_date")
+        },
+    }
+
+
 @transaction.atomic(durable=True)
-def reserve(actor, work_id, key, data, size, sha256, digest):
+def reserve(actor, work_id, key, data, size, sha256, digest, *, note=None):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor = work_services.locked_actor(actor)
-    check_work(work)
+    check_publication(work, note)
     choices = checked_classifiers(data)
     now = timezone.now()
     path = storage.archive_path(key, data, choices, timezone.localdate(now))
-    # Separate advisory namespace from the per-intent session lock.
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [867611, 1])
+    reserve_path(path)
     check_duplicates(data, sha256)
-    if Document.objects.alias(path_key=Lower("relative_path")).filter(path_key=Lower(Value(path))).exists():
-        raise ArchiveConflict("Архивный путь уже занят.")
-    if ArchiveOperation.objects.alias(path_key=Lower("target_path")).filter(
-        path_key=Lower(Value(path)), state__in=[ArchiveState.PENDING, ArchiveState.COMMITTED],
-    ).exists():
-        raise ArchiveConflict("Архивный путь уже зарезервирован.")
     return ArchiveOperation.objects.create(
         id=key, work=work, actor=actor, created_at=now, target_path=path,
-        size_bytes=size, sha256=sha256, payload={"data": snapshot(data), "fingerprint": digest},
+        size_bytes=size, sha256=sha256, payload={
+            "data": snapshot(data), "fingerprint": digest,
+            **({"historical_note": note} if note is not None else {}),
+        },
     )
 
 
@@ -144,10 +198,9 @@ def commit_document(operation):
     operation = ArchiveOperation.objects.select_for_update().get(pk=operation.pk)
     if operation.state != ArchiveState.PENDING:
         raise ArchiveConflict("Состояние регистрации изменилось.")
-    check_work(work)
-    data = operation.payload["data"].copy()
-    for name in ("period_start", "period_end", "document_date"):
-        data[name] = date.fromisoformat(data[name]) if data[name] is not None else None
+    note = operation.payload.get("historical_note")
+    check_publication(work, note)
+    data = restore_dates(operation.payload["data"])
     checked_classifiers(data)
     document = Document.objects.create(
         **{
@@ -165,7 +218,7 @@ def commit_document(operation):
         DocumentIdentifier(document=document, value=value, normalized=normalized_identifier(value))
         for value in data["identifiers"]
     ])
-    record_link(work, document, actor, data["role"])
+    record_link(work, document, actor, data["role"], note=note)
     operation.document = document
     operation.state = ArchiveState.COMMITTED
     operation.save(update_fields=["document", "state"])
@@ -186,12 +239,18 @@ def finish_operation(operation, archive, staging):
     return operation.document
 
 
-def register(actor, work_id, key, data, upload, *, inspected=None):
+def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
     if not actor.is_active:
         raise PermissionDenied
+    note = historical_note(note)
+    if note is not None and data["role"] != DocumentRole.MATERIAL:
+        raise ValidationError("Исторический оригинал регистрируется как материал.")
     size, sha256 = inspected if inspected else storage.inspect_upload(upload)
     data = {**data, "original_filename": upload.name}
-    digest = work_services.fingerprint({"data": data, "size": size, "sha256": sha256})
+    digest = work_services.fingerprint({
+        "data": data, "size": size, "sha256": sha256,
+        **({"historical_note": note} if note is not None else {}),
+    })
     with operation_lock(key):
         operation = ArchiveOperation.objects.filter(pk=key).first()
         if operation:
@@ -199,14 +258,19 @@ def register(actor, work_id, key, data, upload, *, inspected=None):
             if operation.state == ArchiveState.DONE:
                 return operation.document
         else:
-            check_work(Work.objects.only("status").get(pk=work_id))
+            if (
+                DocumentEvent.objects.filter(command_key=key).exists()
+                or DocumentCorrectionReceipt.objects.filter(pk=key).exists()
+            ):
+                raise ArchiveConflict("Ключ уже использован для исправления оригинала.")
+            check_publication(Work.objects.only("status").get(pk=work_id), note)
             check_duplicates(data, sha256)
         with storage.storage_roots() as (archive, staging):
             if operation is None:
                 created = storage.stage_upload(staging, key.hex, upload, size, sha256)
                 try:
-                    operation = reserve(actor, work_id, key, data, size, sha256, digest)
-                except ValidationError:
+                    operation = reserve(actor, work_id, key, data, size, sha256, digest, note=note)
+                except (ValidationError, PermissionDenied):
                     if created:
                         storage.discard_staged(staging, key.hex, size, sha256)
                     raise
@@ -226,6 +290,12 @@ def recover(key):
         operation = ArchiveOperation.objects.get(pk=key)
         if operation.state in (ArchiveState.DONE, ArchiveState.ABORTED):
             return operation.state
+        if operation.kind == ArchiveKind.MOVE:
+            from .corrections import finish_move
+
+            with storage.archive_directory() as archive:
+                finish_move(operation, archive)
+            return ArchiveState.DONE
         with storage.storage_roots() as (archive, staging):
             if operation.state == ArchiveState.PENDING:
                 try:
@@ -237,6 +307,15 @@ def recover(key):
                     ArchiveOperation.objects.filter(pk=key, state=ArchiveState.PENDING).update(
                         state=ArchiveState.ABORTED, finished_at=timezone.now(),
                         reason="Файл отсутствует в staging и в архиве.",
+                        payload={"fingerprint": operation.payload["fingerprint"]},
+                    )
+                    return ArchiveState.ABORTED
+                if operation.payload.get("historical_note") is None and operation.work.status != WorkStatus.OPEN:
+                    # C06.2 could close a Work while its single publication was still pending.
+                    storage.withdraw_uncommitted_publication(archive, staging, operation)
+                    ArchiveOperation.objects.filter(pk=key, state=ArchiveState.PENDING).update(
+                        state=ArchiveState.ABORTED, finished_at=timezone.now(),
+                        reason="Работа уже закрыта. Исходный файл сохранён в staging для сверки.",
                         payload={"fingerprint": operation.payload["fingerprint"]},
                     )
                     return ArchiveState.ABORTED
@@ -265,7 +344,9 @@ def attach(actor, work_id, document_id, key, role):
             if attachment_replay(actor, work_id, document_id, key, role):
                 return
             check_work(work)
-            document = Document.objects.select_related("document_type").get(pk=document_id)
+            document = Document.objects.select_for_update(of=("self",)).select_related("document_type").get(
+                pk=document_id,
+            )
             AttachmentReceipt.objects.create(
                 id=key, actor=actor, work=work, document=document, role=role,
             )
@@ -282,7 +363,7 @@ def abandon_publication(actor, work_id, key):
         operation = ArchiveOperation.objects.filter(pk=key).first()
         if operation is None:
             return
-        if operation.actor_id != actor.pk or operation.work_id != work_id:
+        if operation.kind != ArchiveKind.PUBLISH or operation.actor_id != actor.pk or operation.work_id != work_id:
             raise ArchiveConflict("Ключ регистрации уже используется другой операцией.")
         if operation.state == ArchiveState.ABORTED:
             return

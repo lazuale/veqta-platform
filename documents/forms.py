@@ -12,29 +12,47 @@ from work.models import DocumentRole
 from .models import Document
 
 
-class OriginalForm(ContextFormFields, BootstrapFields, forms.ModelForm):
+def submitted_classifiers(data):
+    # Used only for replay; the service verifies the original command fingerprint.
+    def key(value):
+        try:
+            number = int(value)
+        except (ValueError, TypeError):
+            return None
+        return number if 0 < number < 2**63 else None
+
+    return {
+        "direction_id": key(data.get("direction")),
+        "document_type_id": key(data.get("document_type")),
+        **{
+            name: [item for value in data.getlist(name) if (item := key(value)) is not None]
+            for name in ("organizations", "sites")
+        },
+    }
+
+
+class DocumentMetadataForm(ContextFormFields, BootstrapFields, forms.ModelForm):
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
-    role = forms.ChoiceField(label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL)
     identifiers = IdentifierField()
-    original = forms.FileField(label="Файл")
-    confirm_duplicate = forms.BooleanField(label="Зарегистрировать как отдельный оригинал", required=False)
 
     class Meta:
         model = Document
         fields = (
             "direction", "organizations", "sites", "period_start", "period_end",
-            "subject", "document_type", "number", "document_date",
-            "role", "identifiers", "original", "confirm_duplicate",
+            "subject", "document_type", "number", "document_date", "identifiers",
         )
 
     def __init__(self, *args, work=None, retained=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.configure_context(work, retained=retained)
+        current = self.instance if self.instance.pk else work
+        self.configure_context(current, retained=retained)
         self.date_widget("document_date")
         document_type = self.fields["document_type"]
-        document_type.queryset = usable_choices(
-            document_type.queryset, [retained["document_type_id"]] if retained else [],
-        )
+        current_type = getattr(current, "document_type_id", None)
+        types = [current_type] if current_type else []
+        if retained:
+            types.append(retained["document_type_id"])
+        document_type.queryset = usable_choices(document_type.queryset, types)
         if work:
             self.initial.update(
                 direction=work.direction_id, organizations=classifier_ids(work, "organizations"),
@@ -42,23 +60,73 @@ class OriginalForm(ContextFormFields, BootstrapFields, forms.ModelForm):
                 period_end=work.period_end, subject=work.subject,
             )
 
-    def payload(self):
-        data = self.cleaned_data
-        return {
-            **self.context_payload(), **self.document_payload(),
-            "confirm_duplicate": data["confirm_duplicate"],
-        }
-
     def document_payload(self):
         data = self.cleaned_data
         return {
             "document_type_id": data["document_type"].pk,
-            **{
-                name: data[name] for name in (
-                    "number", "document_date", "role", "identifiers",
-                )
-            },
+            **{name: data[name] for name in ("number", "document_date", "identifiers")},
         }
+
+
+class OriginalForm(DocumentMetadataForm):
+    role = forms.ChoiceField(label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL)
+    original = forms.FileField(label="Файл")
+    confirm_duplicate = forms.BooleanField(label="Зарегистрировать как отдельный оригинал", required=False)
+
+    class Meta(DocumentMetadataForm.Meta):
+        fields = (*DocumentMetadataForm.Meta.fields, "role", "original", "confirm_duplicate")
+
+    def payload(self):
+        return {
+            **self.context_payload(), **self.document_payload(),
+            "confirm_duplicate": self.cleaned_data["confirm_duplicate"],
+        }
+
+    def document_payload(self):
+        return {**super().document_payload(), "role": self.cleaned_data["role"]}
+
+
+def reason_field(label):
+    return forms.CharField(label=label, max_length=2000, widget=forms.Textarea(attrs={"rows": 3}))
+
+
+class HistoricalOriginalForm(OriginalForm):
+    note = reason_field("Пояснение к историческому дополнению")
+    role = forms.ChoiceField(choices=[(DocumentRole.MATERIAL, DocumentRole.MATERIAL.label)],
+                             initial=DocumentRole.MATERIAL, widget=forms.HiddenInput, required=False)
+
+    def document_payload(self):
+        return {**super().document_payload(), "role": DocumentRole.MATERIAL}
+
+
+class CorrectionForm(DocumentMetadataForm):
+    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    reason = reason_field("Причина исправления")
+    target_path = forms.CharField(max_length=512, required=False, widget=forms.HiddenInput)
+
+    def __init__(self, *args, document, **kwargs):
+        # Use initial values instead of a bound ModelForm instance, which Django mutates on validation.
+        super().__init__(*args, work=document, **kwargs)
+        self.initial.update(
+            document_type=document.document_type_id, number=document.number,
+            document_date=document.document_date, revision=document.revision,
+            identifiers="\n".join(document.identifiers.order_by("value").values_list("value", flat=True)),
+        )
+
+    def payload(self):
+        return {**self.context_payload(), **self.document_payload()}
+
+
+class HistoricalAttachForm(BootstrapFields, forms.Form):
+    command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+    note = reason_field("Пояснение к историческому дополнению")
+
+
+class LinkCorrectionForm(BootstrapFields, forms.Form):
+    command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+    target = forms.IntegerField(label="Номер работы", min_value=1)
+    role = forms.ChoiceField(label="Назначение", choices=DocumentRole.choices)
+    reason = reason_field("Причина исправления")
 
 
 class AttachForm(BootstrapFields, forms.Form):

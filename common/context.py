@@ -30,22 +30,27 @@ def period_is_valid(start, end):
     )
 
 
-def lock_choices(model, ids, existing=()):
-    items = list(model.objects.select_for_update().filter(pk__in=ids).order_by("pk"))
-    if len(items) != len(set(ids)) or any(
+def lock_choices(model, ids, existing=(), *, include_existing=False):
+    wanted = set(ids)
+    locked = wanted | set(existing) if include_existing else wanted
+    items = [
+        item for item in model.objects.select_for_update().filter(pk__in=locked).order_by("pk")
+        if item.pk in wanted
+    ]
+    if len(items) != len(wanted) or any(
         not item.is_active and item.pk not in existing for item in items
     ):
         raise ValidationError("Выбранный реквизит справочника больше недоступен.")
     return items
 
 
-def locked_context(data, current=None):
+def locked_context(data, current=None, *, include_previous=False):
     if not period_is_valid(data["period_start"], data["period_end"]):
         raise ValidationError("Некорректный период.")
     return {
         name: lock_choices(
             model, [data["direction_id"]] if name == "direction" else data[name],
-            classifier_ids(current, name),
+            classifier_ids(current, name), include_existing=include_previous,
         )
         for name, model in CONTEXT_CLASSIFIERS
     }

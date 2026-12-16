@@ -1,10 +1,32 @@
 {% extends "portal/shell.html" %}
-{% block title %}Документ №{{ document.pk }} — VEQTA{% endblock %}
+{% block title %}Документ №{{ document.pk }} — VEQTA<section class="veqta-panel mt-3" aria-labelledby="document-history">
+  <h2 id="document-history" class="p-3 mb-0">История изменений</h2>
+  {% for entry in history %}
+  <article class="border-top p-3">
+    <h3 class="h6 mb-1">{{ entry.get_kind_display }}</h3>
+    <p class="text-body-secondary small mb-2">{{ entry.recorded_at|date:"d.m.Y H:i" }} · {{ entry.actor }}</p>
+    <p>{{ entry.text }}</p>
+    <dl class="veqta-details row g-2 mb-0">
+      {% for label, old, new in entry.display_changes %}
+      <dt class="col-md-3">{{ label }}</dt>
+      <dd class="col-md-9 text-break"><span class="text-body-secondary">Было</span> {{ old|default:"—" }}<br><span class="text-body-secondary">Стало</span> {{ new|default:"—" }}</dd>
+      {% endfor %}
+    </dl>
+  </article>
+  {% empty %}
+  <p class="px-3 pb-3 mb-0 text-body-secondary">Исправлений пока нет.</p>
+  {% endfor %}
+  {% include "portal/components/pagination.html" with page=history page_param="history" %}
+</section>
+{% endblock %}
 {% block content %}
 <p class="mb-3"><a href="{% url 'documents:index' %}">Архив</a> / №{{ document.pk }}</p>
 <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
   <h1>{{ document.title }}</h1>
+  <div class="d-flex gap-2 flex-wrap">
+  {% if can_correct %}<a class="btn btn-outline-secondary" href="{% url 'documents:correct' document.pk %}">Исправить реквизиты</a>{% endif %}
   <a class="btn btn-outline-secondary flex-shrink-0" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>
+  </div>
 </div>
 <section class="veqta-panel p-3 mb-3" aria-labelledby="document-context">
   <h2 id="document-context">Архивные реквизиты</h2>
@@ -28,14 +50,34 @@
   <h2 id="document-works" class="p-3 mb-0">Связанные работы</h2>
   <div class="table-responsive">
     <table class="table mb-0">
-      <thead><tr><th scope="col">Работа</th><th scope="col">Назначение</th></tr></thead>
+      <thead><tr><th scope="col">Работа</th><th scope="col">Назначение</th><th scope="col">Действие</th></tr></thead>
       <tbody>
         {% for link in links %}
-        <tr><td><a href="{% url 'work:detail' link.work_id %}">№{{ link.work_id }} · {{ link.work.title }}</a></td><td>{{ link.get_role_display }}</td></tr>
+        <tr><td><a href="{% url 'work:detail' link.work_id %}">№{{ link.work_id }} · {{ link.work.title }}</a></td><td>{{ link.get_role_display }}</td>
+          <td>{% if link.manageable %}<a href="{% url 'documents:correct_link' link.work_id link.pk document.pk %}">Исправить связь</a>{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
   {% include "portal/components/pagination.html" with page=links %}
+</section>
+<section class="veqta-panel mt-3" aria-labelledby="document-history">
+  <h2 id="document-history" class="p-3 mb-0">История изменений</h2>
+  {% for entry in history %}
+  <article class="border-top p-3">
+    <h3 class="h6 mb-1">{{ entry.get_kind_display }}</h3>
+    <p class="text-body-secondary small mb-2">{{ entry.recorded_at|date:"d.m.Y H:i" }} · {{ entry.actor }}</p>
+    <p>{{ entry.text }}</p>
+    <dl class="veqta-details row g-2 mb-0">
+      {% for label, old, new in entry.display_changes %}
+      <dt class="col-md-3">{{ label }}</dt>
+      <dd class="col-md-9 text-break"><span class="text-body-secondary">Было</span> {{ old|default:"—" }}<br><span class="text-body-secondary">Стало</span> {{ new|default:"—" }}</dd>
+      {% endfor %}
+    </dl>
+  </article>
+  {% empty %}
+  <p class="px-3 pb-3 mb-0 text-body-secondary">Исправлений пока нет.</p>
+  {% endfor %}
+  {% include "portal/components/pagination.html" with page=history page_param="history" %}
 </section>
 {% endblock %}

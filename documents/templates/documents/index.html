@@ -20,7 +20,7 @@
             <td>{{ document.direction }}</td>
             <td>{{ document.organizations.all|join:", "|default:"—" }}<div class="small">{{ document.sites.all|join:", " }}</div></td>
             <td>{{ document.registered_at|date:"d.m.Y" }}</td>
-            <td>{% if work %}<a href="{% url 'documents:attach' work.pk document.pk %}">Использовать</a>{% else %}<a href="{% url 'documents:download' document.pk %}">Скачать</a>{% endif %}</td>
+            <td>{% if work %}<a href="{% if historical %}{% url 'documents:historical_attach' work.pk document.pk %}{% else %}{% url 'documents:attach' work.pk document.pk %}{% endif %}">Использовать</a>{% else %}<a href="{% url 'documents:download' document.pk %}">Скачать</a>{% endif %}</td>
           </tr>
           {% empty %}
           <tr><td colspan="5" class="text-body-secondary">Документы не найдены.</td></tr>

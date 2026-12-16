@@ -26,6 +26,10 @@ class ArchiveError(Exception):
     pass
 
 
+class ArchiveCollision(ArchiveError):
+    pass
+
+
 def windows_units(text):
     return len(text.encode("utf-16-le")) // 2
 
@@ -49,7 +53,7 @@ def safe_component(value):
     return text
 
 
-def archive_path(key, data, classifiers, date):
+def archive_folders(data, classifiers, date):
     organization = classifiers["organizations"]
     if len(organization) == 1:
         belonging = f"org-{organization[0].code}"
@@ -57,9 +61,15 @@ def archive_path(key, data, classifiers, date):
         belonging = "multi" if organization else "general"
     start = data["period_start"] or data["document_date"] or date
     end = data["period_end"] or start
-    folders = [safe_component(classifiers["direction"][0].code), belonging, f"{start.year:04d}"]
+    folders = [safe_component(classifiers["direction"][0].code), belonging, f"{end.year:04d}"]
     if (start.year, start.month) == (end.year, end.month):
         folders.append(f"{start.month:02d}")
+    return folders, start, end
+
+
+def archive_path(key, data, classifiers, date):
+    organization = classifiers["organizations"]
+    folders, start, end = archive_folders(data, classifiers, date)
     period = ""
     if data["period_start"]:
         period = f"{start:%Y%m%d}" if start == end else f"{start:%Y%m%d}-{end:%Y%m%d}"
@@ -222,24 +232,67 @@ def discard_staged(staging, name, size, digest):
 
 
 @contextmanager
-def published_original(archive, staging, operation):
+def publish_link(archive, parent, source_name, operation, *, source_ready=None):
     *folders, name = archive_parts(operation.target_path)
-    staged_name = operation.id.hex
-    with open_regular(staging, staged_name) as source:
+    with open_regular(parent, source_name) as source:
         verify(source, operation.size_bytes, operation.sha256)
+        if source_ready is not None:
+            source_ready(file_identity(source))
         with directory(folders, parent=archive, create=True) as destination:
-            assert_identity(staging, staged_name, source)
+            assert_identity(parent, source_name, source)
             with suppress(FileExistsError):
                 os.link(
-                    staged_name, name, src_dir_fd=staging, dst_dir_fd=destination,
+                    source_name, name, src_dir_fd=parent, dst_dir_fd=destination,
                     follow_symlinks=False,
                 )
-            assert_identity(destination, name, source)
+            try:
+                assert_identity(destination, name, source)
+            except ArchiveError as exc:
+                raise ArchiveCollision("Целевой путь занят другим файлом.") from exc
             with open_regular(destination, name) as original:
-                assert_identity(staging, staged_name, original)
+                assert_identity(parent, source_name, original)
                 verify(original, operation.size_bytes, operation.sha256)
                 os.fsync(destination)
-                yield
+                yield file_identity(original)
+
+
+def published_original(archive, staging, operation):
+    return publish_link(archive, staging, operation.id.hex, operation)
+
+
+@contextmanager
+def moved_original(archive, operation, *, source_ready):
+    *folders, name = archive_parts(operation.source_path)
+    with (
+        directory(folders, parent=archive) as source,
+        publish_link(archive, source, name, operation, source_ready=source_ready) as identity,
+    ):
+        yield identity
+
+
+def file_identity(stream):
+    info = os.fstat(stream.fileno())
+    return [info.st_dev, info.st_ino]
+
+
+def clean_previous_path(archive, operation):
+    *folders, name = archive_parts(operation.target_path)
+    *previous_folders, previous_name = archive_parts(operation.source_path)
+    with directory(folders, parent=archive) as destination, open_regular(destination, name) as original:
+        verify(original, operation.size_bytes, operation.sha256)
+        if file_identity(original) != operation.payload["identity"]:
+            raise ArchiveError("Принадлежность целевого файла перемещению не подтверждена.")
+        with directory(previous_folders, parent=archive) as source:
+            try:
+                previous = open_regular(source, previous_name)
+            except FileNotFoundError:
+                pass  # The unlink may have succeeded before the DB operation finished.
+            else:
+                with previous:
+                    assert_identity(destination, name, previous)
+                    assert_identity(source, previous_name, original)
+                    os.unlink(previous_name, dir_fd=source)
+            os.fsync(source)
 
 
 def clean_staging(archive, staging, operation):
@@ -259,6 +312,20 @@ def clean_staging(archive, staging, operation):
         os.fsync(staging)
 
 
+def withdraw_uncommitted_publication(archive, staging, operation):
+    # The copy in private staging is retained for operator review and explicit re-registration.
+    with open_regular(staging, operation.pk.hex) as source:
+        verify(source, operation.size_bytes, operation.sha256)
+        if not archive_file_exists(archive, operation.target_path):
+            return
+        *folders, name = archive_parts(operation.target_path)
+        with directory(folders, parent=archive) as destination:
+            assert_identity(staging, operation.pk.hex, source)
+            assert_identity(destination, name, source)
+            os.unlink(name, dir_fd=destination)
+            os.fsync(destination)
+
+
 def archive_file_exists(archive, path):
     *folders, name = archive_parts(path)
     try:
@@ -275,6 +342,7 @@ def registered_file(document):
         stream = open_regular(parent, name)
         try:
             verify(stream, document.size_bytes, document.sha256)
+            assert_identity(parent, name, stream)
         except BaseException:
             stream.close()
             raise

@@ -2,7 +2,8 @@
 {% block title %}Регистрация оригинала — VEQTA{% endblock %}
 {% block content %}
 <p class="mb-3"><a href="{% url 'work:detail' work.pk %}">Работа №{{ work.pk }}</a></p>
-<h1 class="mb-3">Регистрация оригинала</h1>
+<h1 class="mb-3">{% if historical %}Добавление исторического оригинала{% else %}Регистрация оригинала{% endif %}</h1>
+{% if historical %}<p>Файл будет добавлен как исторический материал закрытой работы. Прежний результат и дата закрытия сохранятся.</p>{% endif %}
 <form class="veqta-panel p-3" method="post" enctype="multipart/form-data">
   {% csrf_token %}
   {% include "portal/components/form_errors.html" %}
@@ -10,7 +11,7 @@
   {% if duplicates %}
   <ul class="mb-3">
     {% for document in duplicates %}
-    <li><a href="{% url 'documents:attach' work.pk document.pk %}">Использовать №{{ document.pk }} · {{ document.title }}</a></li>
+    <li><a href="{% if historical %}{% url 'documents:historical_attach' work.pk document.pk %}{% else %}{% url 'documents:attach' work.pk document.pk %}{% endif %}">Использовать №{{ document.pk }} · {{ document.title }}</a></li>
     {% endfor %}
   </ul>
   <p>Для отдельной регистрации подтвердите выбор и укажите файл ещё раз.</p>

@@ -55,6 +55,11 @@ GRANT INSERT, DELETE ON work_work_organizations, work_work_sites, work_workident
 GRANT INSERT ON documents_document, documents_documentidentifier, documents_document_organizations,
     documents_document_sites, documents_archiveoperation, work_workdocument, work_workeventdocument
     TO veqta_clean_runtime;
+GRANT UPDATE (direction_id, period_start, period_end, document_type_id, subject, number,
+    document_date, revision, relative_path) ON documents_document TO veqta_clean_runtime;
+GRANT DELETE ON documents_documentidentifier, documents_document_organizations, documents_document_sites,
+    work_workdocument TO veqta_clean_runtime;
+GRANT INSERT ON documents_documentevent, documents_documentcorrectionreceipt TO veqta_clean_runtime;
 GRANT UPDATE (state, document_id, finished_at, reason, payload) ON documents_archiveoperation
     TO veqta_clean_runtime;
 GRANT INSERT ON documents_archivebatch, documents_attachmentreceipt TO veqta_clean_runtime;
@@ -87,12 +92,17 @@ for statement in (
     "DELETE FROM work_workevent WHERE false",
     "UPDATE documents_document SET original_filename = original_filename WHERE false",
     "DELETE FROM documents_document WHERE false",
-    "DELETE FROM documents_document_organizations WHERE false",
+    "UPDATE documents_document SET id = id, sha256 = sha256, size_bytes = size_bytes WHERE false",
+    "UPDATE documents_document SET registered_by_id = registered_by_id, registered_at = registered_at WHERE false",
+    "UPDATE documents_documentevent SET text = text WHERE false",
+    "DELETE FROM documents_documentevent WHERE false",
+    "UPDATE documents_documentcorrectionreceipt SET fingerprint = fingerprint WHERE false",
+    "DELETE FROM documents_documentcorrectionreceipt WHERE false",
     "UPDATE documents_documentidentifier SET value = value WHERE false",
     "UPDATE documents_archiveoperation SET target_path = target_path WHERE false",
+    "UPDATE documents_archiveoperation SET source_path = source_path, kind = kind WHERE false",
     "DELETE FROM documents_archiveoperation WHERE false",
     "UPDATE work_workdocument SET role = role WHERE false",
-    "DELETE FROM work_workdocument WHERE false",
     "DELETE FROM work_workeventdocument WHERE false",
     "DELETE FROM documents_archivebatch WHERE false",
     "UPDATE documents_archivebatch SET work_id = work_id WHERE false",
@@ -154,6 +164,50 @@ response = client.get(f"/archive/{document.pk}/download/")
 assert response.status_code == 200 and b"".join(response.streaming_content) == b"archive runtime check"
 response.close()
 print("Runtime archive publication, reuse and download: PASS")
+
+from pathlib import Path
+from unittest.mock import patch
+from django.conf import settings
+from documents import corrections, services
+from documents.models import DocumentEvent, DocumentEventKind
+from directories.models import Site
+
+old_path = document.relative_path
+data = corrections.current_values(document)
+site = Site.objects.create(code="runtime_correction", name="Контрольный участок")
+data.update(number="RT-001", sites=[site.pk], identifiers=["Сверка"])
+corrections.correct(user, document.pk, uuid4(), document.revision, data, "Проверка прав Runtime")
+document.refresh_from_db()
+assert document.number == "RT-001" and document.relative_path == old_path
+assert document.identifiers.get().value == "Сверка" and document.sites.get() == site
+assert DocumentEvent.objects.get(document=document).kind == DocumentEventKind.METADATA_CHANGED
+
+from datetime import date
+
+data.update(period_start=date(2025, 12, 31), period_end=date(2026, 1, 2), identifiers=[], sites=[])
+key = uuid4()
+target = corrections.proposed_path(document, key, data, corrections.classifiers(data))
+assert "/2026/" in target and "/2026/01/" not in target
+source_file = Path(settings.ARCHIVE_ROOT) / old_path
+target_file = Path(settings.ARCHIVE_ROOT) / target
+with patch("documents.storage.clean_previous_path", side_effect=OSError("test interrupted cleanup")):
+    corrections.correct(user, document.pk, key, document.revision, data, "Новый период", target=target)
+assert ArchiveOperation.objects.get(pk=key).state == "committed"
+assert source_file.samefile(target_file)
+assert services.recover(key) == "done"
+assert not source_file.exists() and target_file.read_bytes() == b"archive runtime check"
+document.refresh_from_db()
+assert document.relative_path == target and document.revision == 3
+assert document.sha256 and not document.identifiers.exists() and not document.sites.exists()
+assert document.events.filter(kind=DocumentEventKind.PATH_CHANGED).count() == 1
+
+from documents import links
+
+basis = WorkDocument.objects.get(document=document, work=work, role="basis")
+links.correct_link(user, work.pk, document.pk, basis.pk, work.pk, "material", uuid4(), "Исправление роли")
+assert WorkDocument.objects.filter(document=document, work=work).count() == 1
+assert WorkEventDocument.objects.filter(document=document, event__work=work).count() == 3
+print("Runtime archive metadata, physical movement, recovery and link correction: PASS")
 
 from django.urls import reverse
 from documents.models import ArchiveBatch

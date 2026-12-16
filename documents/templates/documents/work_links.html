@@ -10,6 +10,11 @@
       {% endif %}
       <a class="btn btn-outline-secondary" href="{% url 'documents:choose' work.pk %}">Использовать существующий документ</a>
     </div>
+    {% else %}
+    <div class="d-flex gap-2 flex-wrap">
+      <a class="btn btn-outline-secondary" href="{% url 'documents:historical_register' work.pk %}">Добавить исторический оригинал</a>
+      <a class="btn btn-outline-secondary" href="{% url 'documents:historical_choose' work.pk %}">Дополнить из архива</a>
+    </div>
     {% endif %}
   </div>
   {% if last_archive_batch and not archive_batch %}
@@ -23,7 +28,8 @@
         <tr>
           <td><a href="{% url 'documents:detail' link.document_id %}">{{ link.document.title }}</a></td>
           <td>{{ link.get_role_display }}</td>
-          <td><a href="{% url 'documents:download' link.document_id %}">Скачать <span class="visually-hidden">{{ link.document.original_filename }}</span></a></td>
+          <td><a href="{% url 'documents:download' link.document_id %}">Скачать <span class="visually-hidden">{{ link.document.original_filename }}</span></a>
+          {% if manageable %} · <a href="{% url 'documents:correct_link' work.pk link.pk link.document_id %}">Исправить связь</a>{% endif %}</td>
         </tr>
         {% empty %}
         <tr><td colspan="3" class="text-body-secondary">Документы не прикреплены.</td></tr>
