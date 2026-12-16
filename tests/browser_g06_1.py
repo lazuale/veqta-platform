@@ -849,7 +849,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         completed = register_task(**registration(
             actor, direction, status=TaskStatus.COMPLETED, title="Повторное завершение", result="Готово",
         ))
-        apply_command(task_id=completed.pk, actor=actor, kind=TaskEvent.Kind.REOPENED,
+        apply_command(task_id=completed.pk, actor=manager, kind=TaskEvent.Kind.REOPENED,
                       version=completed.version, command_key=uuid4(), text="Уточнить")
         completed.refresh_from_db()
         apply_command(task_id=completed.pk, actor=actor, kind=TaskEvent.Kind.COMPLETED,
@@ -886,7 +886,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             ):
                 for label, count in counts.items():
                     region = page.locator(f'[aria-labelledby="{section}"]')
-                    link = region.get_by_role("link", name=re.compile(r"^" + re.escape(label) + r"(?:\\s|$)"))
+                    link = region.get_by_role("link", name=re.compile(r"^" + re.escape(label) + r"(?:\s|$)"))
                     # Metric cards contain both label and count; list rows have a separate count.
                     item = link if section == "current-title" else link.locator("xpath=..")
                     expect(item.locator("strong")).to_have_text(str(count))
@@ -973,7 +973,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_text("Уведомлений пока нет.", exact=True)).to_be_visible()
             self.screenshot(page, "g064-06-notifications-empty-1366")
         notice.refresh_from_db()
-        self.assertEqual(notice.read_at.replace(microsecond=0), parse_datetime(read_time))
+        self.assertEqual(notice.read_at, parse_datetime(read_time))
         self.assertEqual(Notification.objects.filter(recipient=actor, read_at__isnull=True).count(), 0)
         foreign_notice.refresh_from_db()
         self.assertIsNone(foreign_notice.read_at)
@@ -1001,7 +1001,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             (404, "GET", missing_url), (500, "GET", synthetic_url),
         )) as page:
             page.goto(profile_url)
-            expect(page).to_have_url(re.compile(r"/login/\\?next="))
+            expect(page).to_have_url(re.compile(r"/login/\?next="))
             self.screenshot(page, "g064-07-login-1366")
             page.locator('[name="username"]').fill(actor.username)
             page.locator('[name="password"]').fill("incorrect-password")
@@ -1041,7 +1041,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.get_by_role("button", name="Выйти", exact=True).click()
             expect(page.get_by_role("heading", name="Вход в систему")).to_be_visible()
             page.goto(profile_url)
-            expect(page).to_have_url(re.compile(r"/login/\\?next="))
+            expect(page).to_have_url(re.compile(r"/login/\?next="))
             page.goto(login_url + "?next=https%3A%2F%2Fexample.invalid%2F")
             page.locator('[name="username"]').fill(actor.username)
             page.locator('[name="password"]').fill(password)
