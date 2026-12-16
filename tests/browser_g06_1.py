@@ -126,6 +126,9 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         actor.first_name = "Александр"
         actor.last_name = "Сотрудник " + "ДлиннаяФамилия" * 6
         actor.save(update_fields=["first_name", "last_name"])
+        manager.first_name = "Сергей"
+        manager.last_name = "Иванов"
+        manager.save(update_fields=["first_name", "last_name"])
         manager.user_permissions.add(Permission.objects.get(
             content_type__app_label="tasks", codename="change_task",
         ))
@@ -172,9 +175,29 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
                     page.set_viewport_size({"width": width, "height": height})
                     self.screenshot(page, f"02-workspace-{width}x{height}")
                     self.no_overflow(page)
+                    if width >= 1200:
+                        expect(page.locator(".vq-task-table")).to_be_visible()
+                    else:
+                        expect(page.locator(".vq-task-table")).to_be_hidden()
+                    identity = page.locator(".vq-workspace-identity span")
+                    expect(identity).to_have_text(actor.get_full_name())
+                    expect(identity).to_have_attribute("title", actor.get_full_name())
+                    if width >= 768:
+                        heading = page.locator(".vq-workspace-heading").bounding_box()
+                        action = page.get_by_role("link", name="Зарегистрировать").bounding_box()
+                        self.assertAlmostEqual(heading["y"], action["y"], delta=1)
+                    assignees = page.locator('[aria-labelledby="queue-title"] .text-truncate:visible')
+                    expect(assignees).to_have_count(2)
+                    for assignee in assignees.all():
+                        expect(assignee).to_have_text(actor.get_full_name())
+                        expect(assignee).to_have_attribute("title", f"{actor.get_full_name()} ({actor.username})")
                     self.assertTrue(page.get_by_role("link", name=long_title, exact=True).filter(
                         visible=True,
                     ).first.is_visible())
+                    if width == 320:
+                        self.assertTrue(page.locator(".vq-workspace-metrics .col").evaluate_all(
+                            "(cols) => cols.every(col => col.clientWidth === cols[0].parentElement.clientWidth)",
+                        ))
                     for scope, count in metrics.items():
                         expect(page.locator(f'.vq-metric[href$="scope={scope}"] strong')).to_have_text(str(count))
 
@@ -191,6 +214,11 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.locator('.vq-metric[href$="scope=overdue"]').click()
             expect(page.locator("nav[aria-label='Основная навигация'] a[aria-current='page']")).to_have_text("Задачи")
             expect(page.locator("nav[aria-label='Страницы задач']")).to_contain_text(f"из {metrics['overdue']}")
+            page.set_viewport_size({"width": 768, "height": 1024})
+            expect(page.locator("#task-registry .vq-task-table")).to_be_hidden()
+            expect(page.locator("#task-registry .vq-record-link:visible")).to_have_count(1)
+            page.set_viewport_size({"width": 1366, "height": 768})
+            expect(page.locator("#task-registry .vq-task-table")).to_be_visible()
             old_registry = page.locator("#task-registry").element_handle()
             page.locator("#id_q").fill("Сверка")
             with page.expect_response(lambda response: response.request.headers.get("hx-request") == "true") as swap:
@@ -224,14 +252,68 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             expect(nav).to_have_class(re.compile(r"\bshow\b"))
             page.wait_for_function("document.querySelector('#main').inert")
             self.screenshot(page, "03-mobile-offcanvas")
-            self.assertTrue(page.locator(".vq-header").evaluate("(el) => el.inert"))
-            for _ in range(8):
-                page.keyboard.press("Tab")
-                self.assertTrue(nav.evaluate("(el) => el.contains(document.activeElement)"))
+            expect(nav).to_have_attribute("aria-modal", "true")
+            background = page.locator(".vq-skip, .vq-header, #main")
+            self.assertTrue(background.evaluate_all("(els) => els.every(el => el.inert)"))
+            # Record actual document focus events and distinguish browser chrome from document escape.
+            page.evaluate("""() => {
+                window.g06Focus = [];
+                document.addEventListener('focusin', event => {
+                    window.g06Focus.push({
+                        target: event.target.id || event.target.className || event.target.tagName,
+                        inside: document.querySelector('#platform-navigation').contains(event.target)
+                    });
+                }, true);
+            }""")
+
+            def focus_step(key, step):
+                page.keyboard.press(key)
+                observed = nav.evaluate("""el => ({
+                    active: document.activeElement.id || document.activeElement.tagName,
+                    inside: el.contains(document.activeElement),
+                    documentFocus: document.hasFocus(),
+                    modal: el.getAttribute('aria-modal'),
+                    transition: el.className,
+                    events: window.g06Focus.splice(0)
+                })""")
+                print(f"focus {key} {step}: {observed}", flush=True)
+                self.assertEqual(observed["modal"], "true")
+                self.assertNotRegex(observed["transition"], r"\b(?:showing|hiding)\b")
+                return observed
+
+            # Reproduce the old isolation on the same real DOM, only for diagnostic comparison.
+            # The FocusTrap must redirect the skip link, but cannot see browser chrome.
+            page.locator(".vq-skip").evaluate("(el) => el.inert = false")
+            nav.focus()
+            baseline = [focus_step("Tab", i) for i in range(1, 7)]
+            print(f"baseline outside document: {any(not x['documentFocus'] for x in baseline)}", flush=True)
+            self.assertTrue(all(x["inside"] or (not x["documentFocus"] and x["active"] == "BODY")
+                                for x in baseline), baseline)
+            page.locator(".vq-skip").evaluate("(el) => el.inert = true")
+            nav.focus()
+            page.evaluate("window.g06Focus = []")
+
+            for key in ("Tab", "Shift+Tab"):
+                for step in range(1, 9):
+                    observed = focus_step(key, step)
+                    self.assertTrue(all(event["inside"] for event in observed["events"]), observed)
+                    if not observed["inside"]:
+                        # Only a real exit from the document is acceptable, never a focused background node.
+                        self.assertFalse(observed["documentFocus"], observed)
+                        self.assertEqual(observed["active"], "BODY", observed)
+                        observed = focus_step(key, f"{step}-return")
+                        self.assertTrue(observed["inside"] and observed["documentFocus"], observed)
+                        self.assertTrue(all(event["inside"] for event in observed["events"]), observed)
+            # Background focus attempts must fail even when focus is requested programmatically.
+            nav.focus()
+            for selector in (".vq-skip", ".vq-header button", "#main", "#main a"):
+                page.locator(selector).first.evaluate("(el) => el.focus()")
+                self.assertTrue(nav.evaluate("(el) => el.contains(document.activeElement)"), selector)
+            self.assertTrue(background.evaluate_all("(els) => els.every(el => el.inert)"))
             page.keyboard.press("Escape")
             expect(nav).not_to_have_class(re.compile(r"\b(?:show|showing|hiding)\b"))
             expect(opener).to_be_focused()
-            self.assertFalse(page.locator("#main").evaluate("(el) => el.inert"))
+            self.assertTrue(background.evaluate_all("(els) => els.every(el => !el.inert)"))
             page.locator("#main").evaluate("(el) => el.inert = true")
             opener.click()
             expect(nav).to_have_class(re.compile(r"\bshow\b"))
@@ -239,17 +321,22 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             nav.get_by_role("button", name="Закрыть навигацию").click()
             expect(nav).not_to_have_class(re.compile(r"\b(?:show|showing|hiding)\b"))
             self.assertTrue(page.locator("#main").evaluate("(el) => el.inert"))
+            self.assertFalse(page.locator(".vq-skip").evaluate("(el) => el.inert"))
+            expect(opener).to_be_focused()
             page.locator("#main").evaluate("(el) => el.inert = false")
             opener.click()
             page.wait_for_function("document.querySelector('#main').inert")
             page.set_viewport_size({"width": 1366, "height": 768})
             page.wait_for_function("!document.querySelector('#main').inert")
-            self.assertFalse(page.locator(".vq-header").evaluate("(el) => el.inert"))
+            self.assertTrue(background.evaluate_all("(els) => els.every(el => !el.inert)"))
             expect(nav).not_to_have_class(re.compile(r"\b(?:show|showing|hiding)\b"))
             expect(page.locator(".offcanvas-backdrop")).to_have_count(0)
 
             self.login(page, manager, password)
             self.screenshot(page, "04-manager-1366")
+            self.no_overflow(page)
+            expect(page.locator(".vq-workspace-identity")).to_contain_text("Сергей Иванов")
+            expect(page.get_by_role("link", name="Задача руководителя", exact=True)).to_be_visible()
             page.get_by_role("link", name="Сводка", exact=True).click()
             expect(page.locator("nav[aria-label='Основная навигация'] a[aria-current='page']")).to_have_text("Сводка")
             print("G06.1 browser scenarios: PASS", flush=True)

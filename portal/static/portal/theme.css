@@ -147,6 +147,11 @@ body { min-width: 320px; }
   --bs-card-border-color: var(--bs-border-color);
   --bs-card-cap-bg: var(--bs-body-bg);
 }
+.vq-workspace-heading { flex-basis: 16rem; min-width: 0; }
+.vq-workspace-identity { overflow-wrap: anywhere; }
+@media (max-width: 359.98px) {
+  .vq-workspace-metrics > .col { width: 100%; }
+}
 .vq-page-title { font-size: clamp(1.6rem, 2.3vw, 2rem); font-weight: 680; letter-spacing: -.035em; }
 .vq-metric:hover { background: var(--bs-primary-bg-subtle); }
 .vq-metric strong { font-size: 1.55rem; font-variant-numeric: tabular-nums; line-height: 1.18; }
@@ -157,7 +162,8 @@ body { min-width: 320px; }
 .vq-task-table th, .vq-task-table td { padding: .65rem .8rem; overflow-wrap: anywhere; }
 .vq-task-table th { font-size: .8125rem; color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); }
 .vq-task-table tbody tr:last-child td { border-bottom: 0; }
-.vq-task-table .vq-task-title { width: 44%; }
+.vq-task-table .vq-task-title { width: 40%; }
+.vq-task-table .vq-task-assignee { width: 22%; }
 .vq-task-status { white-space: normal; text-align: start; }
 .auth-card { width: min(100%, 28rem); }
 .error-panel { width: min(100%, 36rem); margin: 4rem auto; }
