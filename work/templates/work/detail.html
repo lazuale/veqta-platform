@@ -10,7 +10,7 @@
   <div class="p-3 border-bottom"><h2 id="context-title" class="mb-0">Контекст и ответственность</h2></div>
   <div class="p-3">
     <dl class="veqta-details row g-2 mb-0">
-      <dt class="col-sm-4">Ответственный</dt><dd class="col-sm-8">{{ work.assignee.get_full_name|default:work.assignee.username|default:"Не назначен" }}</dd>
+      <dt class="col-sm-4">Ответственный</dt><dd class="col-sm-8">{% include "work/assignee.html" with assignee=work.assignee only %}</dd>
       <dt class="col-sm-4">Срок</dt><dd class="col-sm-8">{% if work.due_on %}{{ work.due_on|date:"d.m.Y" }}{% if work.status == "open" and work.due_on < today %} <span class="text-danger">Просрочено</span>{% endif %}{% else %}Не установлен{% endif %}</dd>
       <dt class="col-sm-4">Приоритет</dt><dd class="col-sm-8">{{ work.get_priority_display }}</dd>
       {% if work.description %}<dt class="col-12 mt-3">Содержание и основание</dt><dd class="col-12">{{ work.description|linebreaksbr }}</dd>{% endif %}

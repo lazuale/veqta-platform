@@ -17,7 +17,7 @@
         {% for item in page %}
         <tr>
           <td><a class="fw-semibold text-decoration-none" href="{% url 'work:detail' item.pk %}">{{ item.title }}</a><div class="small text-body-secondary">№{{ item.pk }} · {{ item.created_at|date:"d.m.Y" }}{% if item.priority > 1 %} · {{ item.get_priority_display }} приоритет{% endif %}</div></td>
-          <td>{{ item.assignee.get_full_name|default:item.assignee.username|default:"Не назначен" }}</td>
+          <td>{% include "work/assignee.html" with assignee=item.assignee only %}</td>
           <td>{% if item.due_on %}<span{% if item.status == "open" and item.due_on < today %} class="text-danger fw-semibold"{% endif %}>{{ item.due_on|date:"d.m.Y" }}{% if item.status == "open" and item.due_on < today %}<br><small>Просрочено</small>{% endif %}</span>{% else %}—{% endif %}</td>
           <td>{{ item.get_status_display }}</td>
         </tr>
