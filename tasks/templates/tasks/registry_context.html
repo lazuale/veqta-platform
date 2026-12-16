@@ -1,4 +1,0 @@
-<div class="small text-body-secondary">
-    З-{{ task.pk }} · {{ task.direction }}{% if task.additional_direction %} + {{ task.additional_direction }}{% endif %}
-    {% if task.priority > 1 %} · {{ task.get_priority_display }}{% endif %}
-</div>

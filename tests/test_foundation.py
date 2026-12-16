@@ -1,127 +1,84 @@
-"""Предметные гарантии первого физического фундамента."""
-
-from django.apps import apps
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group, Permission
-from django.core.exceptions import ValidationError
+from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
-from django.db.models.deletion import ProtectedError
-from django.test import TestCase
+from django.test import Client, TestCase
+from django.urls import reverse
 
-from directories.models import Department, Direction, Organization
-
-User = get_user_model()
+from directories.models import Direction, DocumentType, Operation, Organization, Site
 
 
 class FoundationTests(TestCase):
-    def rejects(self, operation):
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            operation()
+    def test_classifiers(self):
+        self.assertEqual(Direction.objects.count(), 12)
+        self.assertEqual(Operation.objects.count(), 13)
+        self.assertEqual(DocumentType.objects.count(), 14)
+        self.assertEqual(Direction.objects.get(code="incidents").name, "Происшествия")
+        self.assertFalse(Organization.objects.exists())
+        self.assertFalse(Site.objects.exists())
 
-    def test_foundation_is_independent(self):
-        self.assertEqual(User._meta.label, "accounts.User")
-        self.assertFalse(apps.is_installed("workwear"))
-        self.assertTrue(apps.is_installed("documents"))
-        document = apps.get_model("documents", "Document")
-        # Documents не владеет ссылками на задачи; единственная обратная
-        # связь разрешена через принадлежащий Tasks TaskDocument.
-        task = apps.get_model("tasks", "Task")
-        link = apps.get_model("tasks", "TaskDocument")
-        relations = [
-            field for field in document._meta.get_fields()
-            if field.is_relation and field.related_model
-            and field.related_model._meta.app_label == "tasks"
-        ]
-        self.assertEqual(relations, [document._meta.get_field("task_links")])
-        relation = relations[0]
-        self.assertTrue(relation.auto_created)
-        self.assertFalse(relation.concrete)
-        self.assertIs(relation.related_model, link)
-        self.assertIs(link._meta.get_field("document").remote_field.model, document)
-        self.assertIs(link._meta.get_field("task").remote_field.model, task)
-        self.assertNotIn("requests_enabled", {field.name for field in Organization._meta.fields})
+    def test_database_rejects_invalid_directory_data(self):
+        for values in [
+            {"code": "UPPER", "name": "Valid"},
+            {"code": "test_invalid", "name": "   "},
+            {"code": "waybills", "name": "Duplicate"},
+        ]:
+            with self.subTest(values=values), self.assertRaises(IntegrityError):
+                with transaction.atomic():
+                    Direction.objects.create(**values)
 
-    def test_organization_identity_and_unknown_external_id(self):
-        first = Organization.objects.create(name="Организация", external_id="org-a")
-        other = Organization.objects.create(name=first.name, external_id="org-b")
-        self.assertNotEqual(first.pk, other.pk)
-        Organization.objects.create(name="Без 1С")
-        Organization.objects.create(name="Без 1С")
-        self.rejects(lambda: Organization.objects.create(name="Дубль", external_id="org-a"))
-        self.rejects(lambda: Organization.objects.create(name="Ошибка", external_id="UPPER"))
-        self.rejects(lambda: Organization.objects.create(name=" ", external_id="org-c"))
-        first.name = "Новое название"
-        first.save()
-        self.assertEqual(Organization.objects.get(pk=first.pk).external_id, "org-a")
-        self.rejects(lambda: Organization.objects.filter(pk=first.pk).update(external_id="org-c"))
-        self.rejects(lambda: Organization.objects.filter(pk=first.pk).update(external_id=None))
-        unknown = Organization.objects.filter(external_id__isnull=True).first()
-        Organization.objects.filter(pk=unknown.pk).update(external_id="org-c")
-        self.assertEqual(Organization.objects.get(pk=unknown.pk).external_id, "org-c")
+    def test_authenticated_home_and_logout(self):
+        user = get_user_model().objects.create_user(username="employee", password="test-password-42")
+        self.assertRedirects(self.client.get(reverse("home")), "/login/?next=/")
+        self.assertTrue(self.client.login(username=user.username, password="test-password-42"))
+        self.assertContains(self.client.get(reverse("home")), user.username)
+        self.assertEqual(self.client.get(reverse("logout")).status_code, 405)
+        self.assertRedirects(self.client.post(reverse("logout")), reverse("login"))
+        self.assertRedirects(self.client.get(reverse("home")), "/login/?next=/")
 
-    def test_directory_codes_and_deactivation(self):
-        for model in (Department, Direction):
-            model.objects.create(code="known", name="Наименование")
-            self.rejects(lambda model=model: model.objects.create(code="known", name="Дубль"))
-            self.rejects(lambda model=model: model.objects.create(code="Bad code", name="Ошибка"))
-            self.rejects(lambda model=model: model.objects.create(code="blank", name=" "))
-            model.objects.filter(code="known").update(is_active=False)
-            self.assertFalse(model.objects.get(code="known").is_active)
+    def test_inactive_user_cannot_log_in(self):
+        get_user_model().objects.create_user(
+            username="inactive", password="test-password-42", is_active=False
+        )
+        self.assertFalse(self.client.login(username="inactive", password="test-password-42"))
 
-    def test_native_permissions_are_independent_of_department(self):
-        department = Department.objects.create(code="analysis", name="Аналитики")
-        a = User.objects.create_user(username="a", department=department)
-        b = User.objects.create_user(username="b", department=department)
-        group = Group.objects.create(name="Координация")
-        group.permissions.add(Permission.objects.get(
-            content_type__app_label="directories", codename="view_direction"
-        ))
-        a.groups.add(group)
-        self.assertTrue(a.has_perm("directories.view_direction"))
-        self.assertFalse(b.has_perm("directories.view_direction"))
-        with self.assertRaises(ProtectedError):
-            department.delete()
-        department.is_active = False
-        department.save()
-        a.full_clean()
-        b.department = None
-        b.save()
-        b.department = department
-        with self.assertRaises(ValidationError):
-            b.full_clean()
+    def test_login_requires_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(client.post(reverse("login"), {}).status_code, 403)
 
-    def test_login_admin_and_inactive_account(self):
-        actor = User.objects.create_user(username="worker", password="synthetic-test-password")
-        self.assertTrue(self.client.login(username=actor.username, password="synthetic-test-password"))
-        self.assertEqual(self.client.get("/").status_code, 200)
-        self.assertEqual(self.client.get("/admin/accounts/user/add/").status_code, 302)
-        actor.is_staff = True
-        actor.save()
-        actor.user_permissions.add(Permission.objects.get(
-            content_type__app_label="accounts", codename="add_user"
-        ))
-        self.assertEqual(self.client.get("/admin/accounts/user/add/").status_code, 403)
-        actor.is_active = False
-        actor.save()
-        self.client.logout()
-        self.assertFalse(self.client.login(username=actor.username, password="synthetic-test-password"))
+    def test_employee_cannot_access_admin(self):
+        user = get_user_model().objects.create_user(username="employee")
+        self.client.force_login(user)
+        self.assertRedirects(
+            self.client.get(reverse("admin:index")), "/admin/login/?next=/admin/"
+        )
 
-    def test_native_admin_creates_and_edits_user(self):
-        root = User.objects.create_superuser(username="admin", password="synthetic-test-password")
-        department = Department.objects.create(code="analysis", name="Аналитики")
-        self.client.force_login(root)
-        url = "/admin/accounts/user/add/"
+    def test_directory_permission_and_no_delete(self):
+        user = get_user_model().objects.create_user(username="catalog_editor", is_staff=True)
+        user.user_permissions.add(
+            Permission.objects.get(codename="view_direction", content_type__app_label="directories"),
+            Permission.objects.get(codename="change_direction", content_type__app_label="directories"),
+        )
+        self.client.force_login(user)
+        direction = Direction.objects.get(code="waybills")
+        url = reverse("admin:directories_direction_change", args=[direction.pk])
         self.assertEqual(self.client.get(url).status_code, 200)
-        response = self.client.post(url, {
-            "username": "analyst",
-            "usable_password": "true",
-            "password1": "synthetic-analyst-password",
-            "password2": "synthetic-analyst-password",
-            "department": department.pk,
-            "_save": "Сохранить",
-        })
+        response = self.client.post(url, {"code": "wrong", "name": direction.name, "_save": "Save"})
         self.assertEqual(response.status_code, 302)
-        user = User.objects.get(username="analyst")
-        self.assertEqual(user.department_id, department.pk)
-        self.assertTrue(user.check_password("synthetic-analyst-password"))
-        self.assertEqual(self.client.get(f"/admin/accounts/user/{user.pk}/change/").status_code, 200)
+        direction.refresh_from_db()
+        self.assertEqual(direction.code, "waybills")
+        self.assertFalse(direction.is_active)
+        self.assertEqual(
+            self.client.get(reverse("admin:directories_direction_delete", args=[direction.pk]))
+            .status_code,
+            403,
+        )
+
+    def test_account_delete_not_available_even_for_admin(self):
+        admin_user = get_user_model().objects.create_superuser(username="root")
+        employee = get_user_model().objects.create_user(username="employee")
+        self.client.force_login(admin_user)
+        response = self.client.post(
+            reverse("admin:accounts_user_delete", args=[employee.pk]), {"post": "yes"}
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(get_user_model().objects.filter(pk=employee.pk).exists())

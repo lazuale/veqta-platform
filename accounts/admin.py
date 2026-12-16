@@ -19,11 +19,6 @@ class AccountChangeForm(UserChangeForm):
 class AccountAdmin(UserAdmin):
     form = AccountChangeForm
     add_form = AccountCreationForm
-    fieldsets = (*UserAdmin.fieldsets, ("Принадлежность", {"fields": ("department",)}))
-    add_fieldsets = (*UserAdmin.add_fieldsets, ("Принадлежность", {"fields": ("department",)}))
-    list_display = (*UserAdmin.list_display, "department", "is_active")
-    list_filter = (*UserAdmin.list_filter, "department")
-    list_select_related = ("department",)
 
     def has_add_permission(self, request):
         return request.user.is_superuser
