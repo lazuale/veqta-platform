@@ -1,39 +1,26 @@
-<table class="table table-hover vq-task-table align-middle d-none d-xl-table mb-0">
-    <caption class="visually-hidden">Задачи</caption>
-    <thead><tr>
-        <th scope="col" class="ps-3 vq-task-title">Задача</th>
-        <th scope="col" class="vq-task-assignee">Ответственный</th>
-        <th scope="col">Состояние</th>
-        <th scope="col" class="pe-3">Срок исполнения</th>
-    </tr></thead>
-    <tbody>
-        {% for row in rows %}
-            {% with task=row.task %}
-                <tr>
-                    <td class="ps-3 text-break">
-                        <a class="vq-record-link" href="{% url 'tasks:detail' task.pk %}{{ registry_query }}">{{ task.title }}</a>
-                        {% include "tasks/registry_context.html" %}
-                    </td>
-                    <td class="small text-break">{% if task.assignee %}<span class="d-block text-truncate" title="{{ task.assignee.get_full_name|default:task.assignee.username }} ({{ task.assignee.username }})">{{ task.assignee.get_full_name|default:task.assignee.username }}</span>{% else %}Не назначен{% endif %}</td>
-                    <td>{% include "tasks/status.html" %}</td>
-                    <td class="small pe-3">{% include "tasks/deadline.html" %}</td>
-                </tr>
-            {% endwith %}
-        {% endfor %}
-    </tbody>
-</table>
-<ul class="list-group list-group-flush d-xl-none">
-    {% for row in rows %}
-        {% with task=row.task %}
-            <li class="list-group-item py-3 text-break">
-                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                    <a class="vq-record-link" href="{% url 'tasks:detail' task.pk %}{{ registry_query }}">{{ task.title }}</a>
-                    {% include "tasks/status.html" %}
-                </div>
-                {% include "tasks/registry_context.html" %}
-                <div class="small mt-1">{% if task.assignee %}<span class="d-block text-truncate" title="{{ task.assignee.get_full_name|default:task.assignee.username }} ({{ task.assignee.username }})">{{ task.assignee.get_full_name|default:task.assignee.username }}</span>{% else %}Ответственный не назначен{% endif %}</div>
-                {% if task.due_at or task.wait_until %}<div class="small">{% include "tasks/deadline.html" %}</div>{% endif %}
-            </li>
-        {% endwith %}
-    {% endfor %}
-</ul>
+<div class="table-responsive" tabindex="0" role="region" aria-label="Таблица задач">
+    <table class="table table-hover vq-task-table align-middle mb-0">
+        <caption class="visually-hidden">Задачи</caption>
+        <thead><tr>
+            <th scope="col" class="ps-3 vq-task-title">Задача</th>
+            <th scope="col" class="vq-task-assignee">Ответственный</th>
+            <th scope="col">Состояние</th>
+            <th scope="col" class="pe-3">Срок исполнения</th>
+        </tr></thead>
+        <tbody>
+            {% for row in rows %}
+                {% with task=row.task %}
+                    <tr>
+                        <td class="ps-3 text-break">
+                            <a class="vq-record-link" href="{% url 'tasks:detail' task.pk %}{{ registry_query }}">{{ task.title }}</a>
+                            {% include "tasks/registry_context.html" %}
+                        </td>
+                        <td class="small text-break">{% if task.assignee %}<span class="d-block text-truncate" title="{{ task.assignee.get_full_name|default:task.assignee.username }} ({{ task.assignee.username }})">{{ task.assignee.get_full_name|default:task.assignee.username }}</span>{% else %}Не назначен{% endif %}</td>
+                        <td>{% include "tasks/status.html" %}</td>
+                        <td class="small pe-3">{% include "tasks/deadline.html" %}</td>
+                    </tr>
+                {% endwith %}
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ (inputs.perf_p4 || contains(github.event.head_commit.message || '', '[perf-p4-ci]')) && '0' || '1' }}
+          fetch-depth: ${{ (inputs.perf_p4 || contains(github.event.head_commit.message || '', '[perf-p4-ci]')) && '0' || (contains(github.event.head_commit.message || '', '[g06-d-baseline]') && '2' || '1') }}
       - name: Prepare locked Python
         run: |
           sudo apt-get update

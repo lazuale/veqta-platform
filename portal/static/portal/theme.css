@@ -126,21 +126,19 @@ body { min-width: 320px; }
 
 /* Единая оболочка VEQTA. Сетка и компоненты остаются штатными Bootstrap. */
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
-.vq-header > .container-fluid { min-height: 60px; }
+.vq-header > .container-fluid { min-height: 3.75rem; }
 .vq-header-actions { min-width: 0; }
 .vq-header .avatar { width: 24px; height: 24px; font-size: .75rem; }
 .vq-user-name { max-width: 12rem; }
 .vq-header .dropdown-toggle::after { flex-shrink: 0; }
 .vq-skip { z-index: 1040; }
-.vq-sidebar { --bs-offcanvas-width: 236px; width: 236px; flex: 0 0 236px; }
 .vq-sidebar .nav-link.active { font-weight: 600; }
 .vq-sidebar [data-vq-icon] { flex-shrink: 0; }
-.vq-sidebar .offcanvas-body { overflow-y: auto; }
 .workspace { min-width: 0; }
 .app-main-content { width: 100%; max-width: 1520px; margin-inline: auto; }
 @media (min-width: 992px) {
-  .vq-sidebar { position: sticky; top: 60px; height: calc(100vh - 60px); height: calc(100dvh - 60px); align-self: flex-start; }
-  .vq-sidebar .offcanvas-body { max-height: 100%; }
+  .vq-sidebar { width: 236px; flex: 0 0 236px; position: sticky; top: 3.75rem; max-height: calc(100dvh - 3.75rem); align-self: flex-start; overflow-y: auto; }
+  .vq-sidebar .nav-link { overflow-wrap: anywhere; }
 }
 /* Оформление штатных компонентов и плотность рабочих данных. */
 .card {
@@ -158,7 +156,7 @@ body { min-width: 320px; }
 .nav-underline { --bs-nav-underline-link-active-color: var(--bs-primary-text-emphasis); }
 .vq-record-link { color: var(--bs-body-color); font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
 .vq-record-link:hover { color: var(--bs-primary-text-emphasis); text-decoration: underline; }
-.vq-task-table { table-layout: fixed; --bs-table-hover-bg: var(--bs-tertiary-bg); }
+.vq-task-table { min-width: 38rem; table-layout: fixed; --bs-table-hover-bg: var(--bs-tertiary-bg); }
 .vq-task-table th, .vq-task-table td { padding: .65rem .8rem; overflow-wrap: anywhere; }
 .vq-task-table th { font-size: .8125rem; color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); }
 .vq-task-table tbody tr:last-child td { border-bottom: 0; }
@@ -182,16 +180,6 @@ html[data-vq-icons] .dropdown-toggle.show::after { transform: rotate(180deg); }
 html[data-vq-icons] .form-select { --bs-form-select-bg-img: var(--vq-select-chevron); }
 @media (prefers-reduced-motion: reduce) {
   html[data-vq-icons] .dropdown-toggle::after { transition: none; }
-}
-
-/* Сенсорные цели: сохраняем Bootstrap-компоненты, увеличиваем только их минимальный размер на touch-устройствах. */
-@media (pointer: coarse) {
-  .btn,
-  .form-control,
-  .form-select,
-  .nav-link {
-    min-height: 44px;
-  }
 }
 
 /* Карточка Tasks: переход к рабочему разделу под закреплённой шапкой. */
