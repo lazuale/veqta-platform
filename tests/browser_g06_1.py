@@ -38,20 +38,23 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
         external = []
         failures = []
         expected = list(expected_http)
+        observed_expected = []
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             print(f"G06.1 Chromium {browser.version}; {os.getenv('GITHUB_SHA', 'local')}", flush=True)
-            page = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ru-RU")
-            page.on("pageerror", lambda error: errors.append(str(error)))
-            page.on("request", lambda request: external.append(request.url)
+            context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ru-RU")
+            context.on("page", lambda tab: tab.on("pageerror", lambda error: errors.append(str(error))))
+            context.on("request", lambda request: external.append(request.url)
                     if not request.url.startswith(self.live_server_url + "/") else None)
             def observe_response(response):
                 key = (response.status, response.request.method, response.url.split("?", 1)[0])
                 if key in expected:
                     expected.remove(key)
+                    observed_expected.append(key)
                 elif response.status >= 400:
                     failures.append(f"{response.status} {response.url}")
-            page.on("response", observe_response)
+            context.on("response", observe_response)
+            page = context.new_page()
             try:
                 yield page
                 self.assertFalse(errors, errors)
@@ -64,9 +67,11 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             finally:
                 (self.output / f"observations-{scenario}.txt").write_text(
                     f"SHA: {os.getenv('GITHUB_SHA', 'local')}\nChromium: {browser.version}\n"
-                    f"Page errors: {errors}\nExternal requests: {external}\nHTTP errors: {failures}\n",
+                    f"Page errors: {errors}\nExternal requests: {external}\nHTTP errors: {failures}\n"
+                    f"Expected HTTP observed: {observed_expected}\nExpected HTTP missing: {expected}\n",
                     encoding="utf-8",
                 )
+                context.close()
                 browser.close()
 
     def goto(self, page, name, args=None):
@@ -409,8 +414,11 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_role("heading", name=title)).to_be_visible()
             self.assert_task_state(page, "В работе")
             task_id = int(re.search(r"/tasks/(\d+)/", page.url).group(1))
+            self.no_overflow(page)
             self.screenshot(page, "g062-03-in-progress-1366")
             page.get_by_role("link", name="Изменить сведения").click()
+            expect(page.get_by_role("heading", name=re.compile("Изменение задачи"))).to_be_visible()
+            self.screenshot(page, "g062-11-edit-1366")
             page.locator("#id_priority").select_option("2")
             page.get_by_role("button", name="Сохранить").click()
             expect(page.get_by_text("Высокий", exact=True)).to_be_visible()
@@ -430,6 +438,31 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.locator("#task-registry .vq-record-link:visible").click()
             for width, height in ((1920, 1080), (768, 1024), (390, 844), (320, 844)):
                 page.set_viewport_size({"width": width, "height": height})
+                if width == 320:
+                    actions = page.locator("main header > .flex-shrink-0")
+                    probe = """el => {
+                        const rect = el.getBoundingClientRect();
+                        const parent = el.parentElement.getBoundingClientRect();
+                        const style = getComputedStyle(el);
+                        return {left: rect.left, right: rect.right, width: rect.width,
+                            parentWidth: parent.width, parentRight: parent.right,
+                            clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,
+                            minWidth: style.minWidth, flexBasis: style.flexBasis,
+                            flexShrink: style.flexShrink, maxWidth: style.maxWidth,
+                            documentWidth: document.documentElement.scrollWidth,
+                            bodyWidth: document.body.scrollWidth};
+                    }"""
+                    # Reproduce the old class on the real page, then restore the published layout.
+                    actions.evaluate("el => el.classList.remove('mw-100')")
+                    before = actions.evaluate(probe)
+                    actions.evaluate("el => el.classList.add('mw-100')")
+                    after = actions.evaluate(probe)
+                    print(f"C02 before: {before}; after: {after}", flush=True)
+                    self.assertGreater(before["right"], before["parentRight"], before)
+                    self.assertGreater(before["documentWidth"], 320, before)
+                    self.assertLessEqual(after["right"], after["parentRight"] + 1, after)
+                    expect(actions.get_by_role("link", name="Изменить сведения")).to_be_visible()
+                    expect(actions.get_by_role("link", name="Завершение")).to_be_visible()
                 self.no_overflow(page)
                 expect(page.get_by_role("heading", name=title)).to_be_visible()
                 self.screenshot(page, f"g062-05-card-{width}x{height}")
@@ -531,11 +564,14 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             # Concurrent update through another real browser tab; same authenticated session.
             self.goto(page, "tasks:detail", [task.pk])
             second = page.context.new_page()
-            self.goto(second, "tasks:edit", [task.pk])
-            second.locator("#id_priority").select_option("2")
-            second.get_by_role("button", name="Сохранить").click()
-            expect(second).to_have_url(re.compile(r"/tasks/\d+/"))
-            second.close()
+            try:
+                self.goto(second, "tasks:edit", [task.pk])
+                second.locator("#id_priority").select_option("2")
+                second.get_by_role("button", name="Сохранить").click()
+                expect(second).to_have_url(self.live_server_url + reverse("tasks:detail", args=[task.pk]))
+                expect(second.get_by_text("Высокий", exact=True)).to_be_visible()
+            finally:
+                second.close()
             complete = self.open_command(page, task.pk, "completed")
             complete.locator("textarea").fill("Сохранить введённый результат")
             complete.get_by_role("button", name="Завершить", exact=True).click()
@@ -544,6 +580,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             self.screenshot(page, "g062-10-conflict-1366")
             self.open_command(page, task.pk, "completed").get_by_role("button", name="Завершить", exact=True).click()
             self.assert_task_state(page, "Завершена")
+            expect(page.get_by_text("Сохранить введённый результат", exact=True)).to_be_visible()
             form = self.open_command(page, task.pk, "reopened")
             form.locator("textarea").fill("Нужно уточнение")
             form.get_by_role("button", name="Возобновить", exact=True).click()
