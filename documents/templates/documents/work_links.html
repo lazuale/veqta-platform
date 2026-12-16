@@ -1,0 +1,27 @@
+<section class="veqta-panel mb-3" aria-labelledby="documents-title">
+  <div class="p-3 d-flex align-items-center justify-content-between gap-2 flex-wrap">
+    <h2 id="documents-title" class="mb-0">Документы</h2>
+    {% if work.status == "open" %}
+    <div class="d-flex gap-2 flex-wrap">
+      <a class="btn btn-outline-secondary" href="{% url 'documents:register' work.pk %}">Добавить оригинал</a>
+      <a class="btn btn-outline-secondary" href="{% url 'documents:choose' work.pk %}">Использовать существующий документ</a>
+    </div>
+    {% endif %}
+  </div>
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead><tr><th scope="col">Документ</th><th scope="col">Назначение</th><th scope="col">Оригинал</th></tr></thead>
+      <tbody>
+        {% for link in document_links %}
+        <tr>
+          <td><a href="{% url 'documents:detail' link.document_id %}">{{ link.document.title }}</a></td>
+          <td>{{ link.get_role_display }}</td>
+          <td><a href="{% url 'documents:download' link.document_id %}">Скачать <span class="visually-hidden">{{ link.document.original_filename }}</span></a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="3" class="text-body-secondary">Документы не прикреплены.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "directories.apps.DirectoriesConfig",
     "portal.apps.PortalConfig",
     "work.apps.WorkConfig",
+    "documents",
 ]
 AUTH_USER_MODEL = "accounts.User"
 MIDDLEWARE = [
@@ -82,6 +83,9 @@ LOGOUT_REDIRECT_URL = "login"
 SESSION_COOKIE_NAME = "veqta_clean_ci_session"
 CSRF_COOKIE_NAME = "veqta_clean_ci_csrf"
 X_FRAME_OPTIONS = "DENY"
+ARCHIVE_ROOT = os.environ.get("VEQTA_ARCHIVE_ROOT")
+ARCHIVE_STAGING_ROOT = os.environ.get("VEQTA_ARCHIVE_STAGING_ROOT")
+ARCHIVE_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
 
 def database_settings(*, migration=False):

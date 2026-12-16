@@ -31,6 +31,7 @@ class EventKind(models.TextChoices):
     CANCELLED = "cancelled", "Работа отменена"
     REOPENED = "reopened", "Работа возобновлена"
     COMMENT = "comment", "Комментарий"
+    DOCUMENT_ATTACHED = "document_attached", "Документ прикреплён"
 
 
 class ContextFields(models.Model):
@@ -117,11 +118,45 @@ class WorkEvent(models.Model):
     class Meta:
         default_permissions = ()
         constraints: ClassVar = [
-            models.CheckConstraint(condition=Q(kind__in=["registered", "edited", "assigned", "completed", "cancelled", "reopened", "comment"]), name="work_event_kind_ck"),
+            models.CheckConstraint(condition=Q(kind__in=EventKind.values), name="work_event_kind_ck"),
             models.CheckConstraint(condition=(Q(kind="completed", occurred_on__isnull=False) | (~Q(kind="completed") & Q(occurred_on__isnull=True))), name="work_event_date_ck"),
             models.CheckConstraint(condition=(~Q(kind__in=["completed", "cancelled", "reopened", "comment"]) | Q(text__regex=r"\S")), name="work_event_text_ck"),
             models.UniqueConstraint(fields=["work"], condition=Q(kind="registered"), name="work_registered_once_uq"),
         ]
         indexes: ClassVar = [
             models.Index(fields=["work", "recorded_at", "id"], name="work_event_order_idx"),
+        ]
+
+
+class DocumentRole(models.TextChoices):
+    BASIS = "basis", "Основание"
+    MATERIAL = "material", "Материал"
+    RESULT = "result", "Результат"
+
+
+class WorkDocument(models.Model):
+    work = models.ForeignKey(Work, on_delete=models.PROTECT, related_name="document_links")
+    document = models.ForeignKey(
+        "documents.document", on_delete=models.PROTECT, related_name="work_links",
+    )
+    role = models.CharField("Назначение", max_length=16, choices=DocumentRole.choices)
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["work", "document", "role"], name="work_document_role_uq"),
+            models.CheckConstraint(condition=Q(role__in=DocumentRole.values), name="work_document_role_ck"),
+        ]
+
+
+class WorkEventDocument(models.Model):
+    event = models.ForeignKey(WorkEvent, on_delete=models.PROTECT, related_name="document_links")
+    document = models.ForeignKey(
+        "documents.document", on_delete=models.PROTECT, related_name="work_event_links",
+    )
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["event", "document"], name="work_event_document_uq"),
         ]

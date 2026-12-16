@@ -72,9 +72,12 @@ def register(request):
 def detail(request, pk):
     work = get_object_or_404(works(), pk=pk)
     manageable = services.can_manage(request.user, work)
-    events = work.events.select_related("actor").order_by("-recorded_at", "-pk")
+    events = work.events.select_related("actor").prefetch_related("document_links").order_by("-recorded_at", "-pk")
     return render(request, "work/detail.html", {
         "work": work, "manageable": manageable,
+        "document_links": work.document_links.select_related(
+            "document", "document__document_type",
+        ).order_by("-document__registered_at", "document_id", "role"),
         "events": Paginator(events, 30).get_page(request.GET.get("page")),
         "result": events.filter(kind=EventKind.COMPLETED).first() if work.status == WorkStatus.COMPLETED else None,
         "comment_form": CommentForm(work=work),

@@ -1,0 +1,41 @@
+{% extends "portal/shell.html" %}
+{% block title %}Документ №{{ document.pk }} — VEQTA{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'documents:index' %}">Архив</a> / №{{ document.pk }}</p>
+<div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+  <h1>{{ document.title }}</h1>
+  <a class="btn btn-outline-secondary flex-shrink-0" href="{% url 'documents:download' document.pk %}">Скачать оригинал</a>
+</div>
+<section class="veqta-panel p-3 mb-3" aria-labelledby="document-context">
+  <h2 id="document-context">Архивные реквизиты</h2>
+  <dl class="veqta-details row g-2 mb-0">
+    <dt class="col-sm-4">Направление</dt><dd class="col-sm-8">{{ document.direction }}</dd>
+    <dt class="col-sm-4">Организации</dt><dd class="col-sm-8">{{ document.organizations.all|join:", "|default:"—" }}</dd>
+    <dt class="col-sm-4">Участки</dt><dd class="col-sm-8">{{ document.sites.all|join:", "|default:"—" }}</dd>
+    <dt class="col-sm-4">Отчётный период</dt><dd class="col-sm-8">{% if document.period_start %}{{ document.period_start|date:"d.m.Y" }}–{{ document.period_end|date:"d.m.Y" }}{% else %}—{% endif %}</dd>
+    <dt class="col-sm-4">Вид документа</dt><dd class="col-sm-8">{{ document.document_type }}</dd>
+    <dt class="col-sm-4">Номер и дата</dt><dd class="col-sm-8">{{ document.number|default:"—" }} · {{ document.document_date|date:"d.m.Y"|default:"—" }}</dd>
+    {% if document.subject %}<dt class="col-sm-4">Уточнение предмета</dt><dd class="col-sm-8">{{ document.subject }}</dd>{% endif %}
+    <dt class="col-sm-4">Поисковые идентификаторы</dt><dd class="col-sm-8">{% for item in document.identifiers.all %}{{ item.value }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</dd>
+    <dt class="col-sm-4">Исходное имя</dt><dd class="col-sm-8 text-break">{{ document.original_filename }}</dd>
+    <dt class="col-sm-4">Архивный путь</dt><dd class="col-sm-8 text-break">{{ document.relative_path }}</dd>
+    <dt class="col-sm-4">Размер</dt><dd class="col-sm-8">{{ document.size_bytes|filesizeformat }}</dd>
+    <dt class="col-sm-4">SHA-256</dt><dd class="col-sm-8 text-break"><code>{{ document.sha256 }}</code></dd>
+    <dt class="col-sm-4">Регистрация</dt><dd class="col-sm-8">{{ document.registered_at|date:"d.m.Y H:i" }} · {{ document.registered_by }}</dd>
+  </dl>
+</section>
+<section class="veqta-panel" aria-labelledby="document-works">
+  <h2 id="document-works" class="p-3 mb-0">Связанные работы</h2>
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead><tr><th scope="col">Работа</th><th scope="col">Назначение</th></tr></thead>
+      <tbody>
+        {% for link in links %}
+        <tr><td><a href="{% url 'work:detail' link.work_id %}">№{{ link.work_id }} · {{ link.work.title }}</a></td><td>{{ link.get_role_display }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "portal/components/pagination.html" with page=links %}
+</section>
+{% endblock %}

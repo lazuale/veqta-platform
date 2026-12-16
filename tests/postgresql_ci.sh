@@ -3,6 +3,9 @@ set -euo pipefail
 
 lab=$(mktemp -d)
 trap 'pg_ctl -D "$lab/data" -m fast stop >/dev/null 2>&1 || true; rm -rf -- "$lab"' EXIT
+mkdir -m 750 "$lab/archive"
+mkdir -m 700 "$lab/staging"
+export VEQTA_ARCHIVE_ROOT="$lab/archive" VEQTA_ARCHIVE_STAGING_ROOT="$lab/staging"
 export PGHOST="$lab" PGPORT=55432 PGUSER="$(id -un)"
 initdb -D "$lab/data" --auth-local=trust --auth-host=scram-sha-256 --encoding=UTF8 >/dev/null
 pg_ctl -D "$lab/data" -o "-h 127.0.0.1 -p $PGPORT -k $lab" -l "$lab/postgres.log" -w start
@@ -49,6 +52,11 @@ GRANT INSERT ON django_admin_log TO veqta_clean_runtime;
 GRANT INSERT, UPDATE ON work_work TO veqta_clean_runtime;
 GRANT INSERT ON work_workevent TO veqta_clean_runtime;
 GRANT INSERT, DELETE ON work_work_organizations, work_work_sites, work_workidentifier TO veqta_clean_runtime;
+GRANT INSERT ON documents_document, documents_documentidentifier, documents_document_organizations,
+    documents_document_sites, documents_archiveoperation, work_workdocument, work_workeventdocument
+    TO veqta_clean_runtime;
+GRANT UPDATE (state, document_id, finished_at, reason, payload) ON documents_archiveoperation
+    TO veqta_clean_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO veqta_clean_runtime;
 SQL
 
@@ -75,6 +83,15 @@ for statement in (
     "DELETE FROM work_work WHERE false",
     "UPDATE work_workevent SET text = text WHERE false",
     "DELETE FROM work_workevent WHERE false",
+    "UPDATE documents_document SET original_filename = original_filename WHERE false",
+    "DELETE FROM documents_document WHERE false",
+    "DELETE FROM documents_document_organizations WHERE false",
+    "UPDATE documents_documentidentifier SET value = value WHERE false",
+    "UPDATE documents_archiveoperation SET target_path = target_path WHERE false",
+    "DELETE FROM documents_archiveoperation WHERE false",
+    "UPDATE work_workdocument SET role = role WHERE false",
+    "DELETE FROM work_workdocument WHERE false",
+    "DELETE FROM work_workeventdocument WHERE false",
 ):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
@@ -106,4 +123,29 @@ work = Work.objects.get()
 assert WorkEvent.objects.filter(work=work, kind="registered").count() == 1
 assert work.identifiers.count() == 2
 print("Runtime isolation and authenticated work registration: PASS")
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from directories.models import DocumentType
+from documents.models import ArchiveOperation, Document
+from work.models import WorkDocument, WorkEventDocument
+
+response = client.post(f"/archive/work/{work.pk}/register/", {
+    "command_key": str(uuid4()), "direction": work.direction_id,
+    "document_type": DocumentType.objects.get(code="act").pk, "role": "basis",
+    "original": SimpleUploadedFile("runtime.pdf", b"archive runtime check"),
+})
+assert response.status_code == 302, response.content[:4000]
+document = Document.objects.get()
+assert ArchiveOperation.objects.get(document=document).state == "done"
+assert WorkDocument.objects.get(document=document).work_id == work.pk
+assert WorkEventDocument.objects.get(document=document).event.work_id == work.pk
+response = client.post(f"/archive/work/{work.pk}/attach/{document.pk}/", {
+    "command_key": str(uuid4()), "role": "material",
+})
+assert response.status_code == 302, response.content[:4000]
+assert WorkDocument.objects.filter(document=document, work=work).count() == 2
+response = client.get(f"/archive/{document.pk}/download/")
+assert response.status_code == 200 and b"".join(response.streaming_content) == b"archive runtime check"
+response.close()
+print("Runtime archive publication, reuse and download: PASS")
 PY

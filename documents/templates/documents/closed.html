@@ -1,0 +1,6 @@
+{% extends "portal/shell.html" %}
+{% block title %}Работа закрыта — VEQTA{% endblock %}
+{% block content %}
+<h1>Работа закрыта</h1>
+<p>Чтобы прикрепить оригинал, возобновите <a href="{% url 'work:detail' work.pk %}">работу №{{ work.pk }}</a>.</p>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "portal/shell.html" %}
+{% block title %}Использование документа — VEQTA{% endblock %}
+{% block content %}
+<p class="mb-3"><a href="{% url 'work:detail' work.pk %}">Работа №{{ work.pk }}</a> / <a href="{% url 'documents:choose' work.pk %}">Выбор документа</a></p>
+<h1 class="mb-3">Использование документа</h1>
+<form class="veqta-panel p-3" method="post">
+  <p><a href="{% url 'documents:detail' document.pk %}">{{ document.title }}</a> · {{ document.original_filename }}</p>
+  {% csrf_token %}
+  {% include "portal/components/form_fields.html" %}
+  <button class="btn btn-primary" type="submit">Прикрепить документ</button>
+</form>
+{% endblock %}

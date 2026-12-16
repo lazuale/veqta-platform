@@ -1,0 +1,33 @@
+{% extends "portal/shell.html" %}
+{% block title %}{% if work %}Выбор документа{% else %}Архив{% endif %} — VEQTA{% endblock %}
+{% block content %}
+  {% if work %}<p class="mb-3"><a href="{% url 'work:detail' work.pk %}">Работа №{{ work.pk }}</a></p>{% endif %}
+  <h1 class="mb-3">{% if work %}Выбор документа{% else %}Архив{% endif %}</h1>
+  <form method="get" class="d-flex align-items-end flex-wrap gap-3 mb-3">
+    {% for field in form %}{% include "portal/components/field.html" %}{% endfor %}
+    <button class="btn btn-outline-secondary" type="submit">Найти</button>
+  </form>
+  <div class="veqta-panel">
+    <div class="table-responsive">
+      <table class="table mb-0">
+        <thead>
+          <tr><th scope="col">Документ</th><th scope="col">Направление</th><th scope="col">Организации и участки</th><th scope="col">Регистрация</th><th scope="col">Действие</th></tr>
+        </thead>
+        <tbody>
+          {% for document in page %}
+          <tr>
+            <td><a href="{% url 'documents:detail' document.pk %}">{{ document.title }}</a><div class="text-body-secondary small text-break">{{ document.original_filename }}</div></td>
+            <td>{{ document.direction }}</td>
+            <td>{{ document.organizations.all|join:", "|default:"—" }}<div class="small">{{ document.sites.all|join:", " }}</div></td>
+            <td>{{ document.registered_at|date:"d.m.Y" }}</td>
+            <td>{% if work %}<a href="{% url 'documents:attach' work.pk document.pk %}">Использовать</a>{% else %}<a href="{% url 'documents:download' document.pk %}">Скачать</a>{% endif %}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="text-body-secondary">Документы не найдены.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% include "portal/components/pagination.html" %}
+  </div>
+{% endblock %}

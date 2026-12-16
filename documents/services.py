@@ -1,0 +1,263 @@
+"""Publish original bytes outside short, independent PostgreSQL transactions."""
+
+import logging
+from contextlib import contextmanager
+from datetime import date
+
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Value
+from django.db.models.functions import Lower
+from django.utils import timezone
+
+from common.context import lock_choices, locked_context
+from common.identifiers import normalized_identifier
+from directories.models import DocumentType
+from work import services as work_services
+from work.models import DocumentRole, EventKind, Work, WorkDocument, WorkEventDocument, WorkStatus
+
+from . import storage
+from .models import ArchiveOperation, ArchiveState, Document, DocumentIdentifier
+
+logger = logging.getLogger(__name__)
+
+
+class ArchiveConflict(ValidationError):
+    pass
+
+
+class DuplicateOriginal(ArchiveConflict):
+    def __init__(self, documents):
+        self.documents = documents
+        super().__init__("В архиве есть оригинал с тем же содержимым.")
+
+
+@contextmanager
+def operation_lock(key):
+    # A session lock survives the separate DB commits and is released on disconnect.
+    # A 64-bit collision only makes an unrelated operation briefly busy.
+    lock_id = int.from_bytes(key.bytes[:8], signed=True)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(%s::bigint)", [lock_id])
+        if not cursor.fetchone()[0]:
+            raise ArchiveConflict("Регистрация уже выполняется. Повторите отправку позже.")
+    try:
+        yield
+    finally:
+        if connection.connection is not None:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock(%s::bigint)", [lock_id])
+
+
+def check_work(work):
+    if work.status != WorkStatus.OPEN:
+        raise ArchiveConflict("Возобновите работу, чтобы прикрепить документ.")
+
+
+def check_role(role):
+    if role not in DocumentRole.values:
+        raise ValidationError("Выберите назначение документа.")
+
+
+def checked_classifiers(data):
+    check_role(data["role"])
+    choices = locked_context(data)
+    choices["document_type"] = lock_choices(DocumentType, [data["document_type_id"]])
+    return choices
+
+
+def record_link(work, document, actor, role, *, key=None, digest=None):
+    WorkDocument.objects.create(work=work, document=document, role=role)
+    entry = work_services.event(
+        work, actor, EventKind.DOCUMENT_ATTACHED, key=key, digest=digest,
+        details={
+            "role": role, "role_display": DocumentRole(role).label,
+            "document": {
+                "filename": document.original_filename, "number": document.number,
+                "type": document.document_type.name, "subject": document.subject,
+            },
+        },
+    )
+    WorkEventDocument.objects.create(event=entry, document=document)
+
+
+def validate_existing(operation, actor, work_id, digest):
+    if (
+        operation.actor_id != actor.pk or operation.work_id != work_id
+        or operation.payload["fingerprint"] != digest
+    ):
+        raise ArchiveConflict("Ключ регистрации уже использован для другого запроса.")
+    if operation.state == ArchiveState.ABORTED:
+        raise ArchiveConflict("Эта регистрация прервана. Откройте новую форму и загрузите файл.")
+
+
+def check_duplicates(data, sha256):
+    if ArchiveOperation.objects.filter(state=ArchiveState.PENDING, sha256=sha256).exists():
+        raise ArchiveConflict("Файл с тем же содержимым уже публикуется. Повторите попытку позже.")
+    if not data["confirm_duplicate"]:
+        matches = list(
+            Document.objects.filter(sha256=sha256).select_related("document_type")
+            .order_by("-registered_at", "-pk")[:10]
+        )
+        if matches:
+            raise DuplicateOriginal(matches)
+
+
+def snapshot(data):
+    return {
+        **data,
+        **{
+            name: data[name].isoformat() if data[name] is not None else None
+            for name in ("period_start", "period_end", "document_date")
+        },
+    }
+
+
+@transaction.atomic(durable=True)
+def reserve(actor, work_id, key, data, size, sha256, digest):
+    work = Work.objects.select_for_update().get(pk=work_id)
+    actor = work_services.locked_actor(actor)
+    check_work(work)
+    choices = checked_classifiers(data)
+    now = timezone.now()
+    path = storage.archive_path(key, data, choices, timezone.localdate(now))
+    # Separate advisory namespace from the per-intent session lock.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [867611, 1])
+    check_duplicates(data, sha256)
+    if Document.objects.alias(path_key=Lower("relative_path")).filter(path_key=Lower(Value(path))).exists():
+        raise ArchiveConflict("Архивный путь уже занят.")
+    if ArchiveOperation.objects.alias(path_key=Lower("target_path")).filter(
+        path_key=Lower(Value(path)), state__in=[ArchiveState.PENDING, ArchiveState.COMMITTED],
+    ).exists():
+        raise ArchiveConflict("Архивный путь уже зарезервирован.")
+    return ArchiveOperation.objects.create(
+        id=key, work=work, actor=actor, created_at=now, target_path=path,
+        size_bytes=size, sha256=sha256, payload={"data": snapshot(data), "fingerprint": digest},
+    )
+
+
+@transaction.atomic(durable=True)
+def commit_document(operation):
+    work = Work.objects.select_for_update().get(pk=operation.work_id)
+    actor = work_services.locked_actor(operation.actor)
+    operation = ArchiveOperation.objects.select_for_update().get(pk=operation.pk)
+    if operation.state != ArchiveState.PENDING:
+        raise ArchiveConflict("Состояние регистрации изменилось.")
+    check_work(work)
+    data = operation.payload["data"].copy()
+    for name in ("period_start", "period_end", "document_date"):
+        data[name] = date.fromisoformat(data[name]) if data[name] is not None else None
+    checked_classifiers(data)
+    document = Document.objects.create(
+        **{
+            name: data[name] for name in (
+                "direction_id", "period_start", "period_end", "subject",
+                "document_type_id", "number", "document_date", "original_filename",
+            )
+        },
+        registered_by=actor, registered_at=operation.created_at,
+        relative_path=operation.target_path, size_bytes=operation.size_bytes, sha256=operation.sha256,
+    )
+    document.organizations.set(data["organizations"])
+    document.sites.set(data["sites"])
+    DocumentIdentifier.objects.bulk_create([
+        DocumentIdentifier(document=document, value=value, normalized=normalized_identifier(value))
+        for value in data["identifiers"]
+    ])
+    record_link(work, document, actor, data["role"])
+    operation.document = document
+    operation.state = ArchiveState.COMMITTED
+    operation.save(update_fields=["document", "state"])
+    return operation
+
+
+def finish_operation(operation, archive, staging):
+    if operation.state == ArchiveState.PENDING:
+        with storage.published_original(archive, staging, operation):
+            operation = commit_document(operation)
+    if operation.state == ArchiveState.COMMITTED:
+        storage.clean_staging(archive, staging, operation)
+        ArchiveOperation.objects.filter(pk=operation.pk, state=ArchiveState.COMMITTED).update(
+            state=ArchiveState.DONE, finished_at=timezone.now(), payload={
+                "fingerprint": operation.payload["fingerprint"],
+            },
+        )
+    return operation.document
+
+
+def register(actor, work_id, key, data, upload):
+    if not actor.is_active:
+        raise PermissionDenied
+    size, sha256 = storage.inspect_upload(upload)
+    data = {**data, "original_filename": upload.name}
+    digest = work_services.fingerprint({"data": data, "size": size, "sha256": sha256})
+    with operation_lock(key):
+        operation = ArchiveOperation.objects.filter(pk=key).first()
+        if operation:
+            validate_existing(operation, actor, work_id, digest)
+            if operation.state == ArchiveState.DONE:
+                return operation.document
+        else:
+            check_work(Work.objects.only("status").get(pk=work_id))
+            check_duplicates(data, sha256)
+        with storage.storage_roots() as (archive, staging):
+            if operation is None:
+                created = storage.stage_upload(staging, key.hex, upload, size, sha256)
+                try:
+                    operation = reserve(actor, work_id, key, data, size, sha256, digest)
+                except ValidationError:
+                    if created:
+                        storage.discard_staged(staging, key.hex, size, sha256)
+                    raise
+            try:
+                return finish_operation(operation, archive, staging)
+            except (OSError, storage.ArchiveError):
+                # The business commit is final even when technical cleanup needs reconcile.
+                committed = ArchiveOperation.objects.get(pk=operation.pk)
+                if committed.state != ArchiveState.COMMITTED:
+                    raise
+                logger.exception("Archive cleanup pending for %s", operation.pk)
+                return committed.document
+
+
+def recover(key):
+    with operation_lock(key):
+        operation = ArchiveOperation.objects.get(pk=key)
+        if operation.state in (ArchiveState.DONE, ArchiveState.ABORTED):
+            return operation.state
+        with storage.storage_roots() as (archive, staging):
+            if operation.state == ArchiveState.PENDING:
+                try:
+                    with storage.open_regular(staging, key.hex):
+                        pass
+                except FileNotFoundError:
+                    if storage.archive_file_exists(archive, operation.target_path):
+                        raise storage.ArchiveError("Оригинал есть, принадлежность операции не подтверждена.")
+                    ArchiveOperation.objects.filter(pk=key, state=ArchiveState.PENDING).update(
+                        state=ArchiveState.ABORTED, finished_at=timezone.now(),
+                        reason="Файл отсутствует в staging и в архиве.",
+                        payload={"fingerprint": operation.payload["fingerprint"]},
+                    )
+                    return ArchiveState.ABORTED
+            finish_operation(operation, archive, staging)
+            return ArchiveState.DONE
+
+
+def attach(actor, work_id, document_id, key, role):
+    check_role(role)
+    kind = EventKind.DOCUMENT_ATTACHED
+    digest = work_services.fingerprint({"document": document_id, "role": role})
+    try:
+        with transaction.atomic():
+            work = Work.objects.select_for_update().get(pk=work_id)
+            actor = work_services.locked_actor(actor)
+            if work_services.replay(actor, key, kind, digest, work_id):
+                return
+            check_work(work)
+            document = Document.objects.select_related("document_type").get(pk=document_id)
+            if not WorkDocument.objects.filter(work=work, document=document, role=role).exists():
+                record_link(work, document, actor, role, key=key, digest=digest)
+    except IntegrityError:
+        if not work_services.replay(actor, key, kind, digest, work_id):
+            raise

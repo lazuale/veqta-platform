@@ -8,9 +8,10 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from directories.models import Direction, Operation, Organization, Site
+from common.context import lock_choices, locked_context
+from common.identifiers import normalized_identifier
+from directories.models import Operation
 
-from .forms import normalized_identifier
 from .models import CancellationKind, EventKind, Work, WorkEvent, WorkIdentifier, WorkStatus
 
 User = get_user_model()
@@ -61,22 +62,12 @@ def locked_actor(actor, assignee_id=None, previous_assignee=None):
 
 
 def validate_context(data, work=None):
-    for model, ids, previous in (
-        (Direction, [data["direction_id"]], [work.direction_id] if work else []),
-        (Operation, [data["operation_id"]], [work.operation_id] if work else []),
-        (Organization, data["organizations"], list(work.organizations.values_list("pk", flat=True)) if work else []),
-        (Site, data["sites"], list(work.sites.values_list("pk", flat=True)) if work else []),
-    ):
-        items = list(model.objects.select_for_update().filter(pk__in=ids).order_by("pk"))
-        if len(items) != len(set(ids)) or any(
-            not item.is_active and item.pk not in previous for item in items
-        ):
-            raise ValidationError("Выбранный реквизит справочника больше недоступен.")
-        if model is Operation and items[0].code == "other" and not data["subject"].strip():
-            raise ValidationError("Уточните предмет работы.")
-    start, end = data["period_start"], data["period_end"]
-    if (start is None) != (end is None) or (start and end and start > end):
-        raise ValidationError("Некорректный период.")
+    locked_context(data, work)
+    operation, = lock_choices(
+        Operation, [data["operation_id"]], [work.operation_id] if work else (),
+    )
+    if operation.code == "other" and not data["subject"].strip():
+        raise ValidationError("Уточните предмет работы.")
 
 
 def snapshot(work):

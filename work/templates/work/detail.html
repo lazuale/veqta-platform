@@ -27,6 +27,7 @@
 {% if result %}
 <section class="veqta-panel p-3 mb-3"><h2>Результат</h2><p>{{ result.text|linebreaksbr }}</p><p class="text-body-secondary mb-0">Выполнено {{ work.completed_on|date:"d.m.Y" }} · {{ work.closed_by }}</p></section>
 {% endif %}
+{% include "documents/work_links.html" %}
 <section class="veqta-panel" aria-labelledby="history-title">
   <div class="p-3 border-bottom"><h2 id="history-title" class="mb-0">Хронология</h2></div>
   <form class="p-3 border-bottom" method="post" action="{% url 'work:action' work.pk 'comment' %}">
@@ -38,9 +39,12 @@
     <div class="d-flex justify-content-between gap-2 flex-wrap"><strong>{{ item.get_kind_display }}</strong><span class="text-body-secondary small">{{ item.recorded_at|date:"d.m.Y H:i" }} · {{ item.actor }}</span></div>
     {% if item.occurred_on %}<div class="small text-body-secondary">Фактическая дата: {{ item.occurred_on|date:"d.m.Y" }}</div>{% endif %}
     {% if item.text %}<p class="mb-1 mt-2">{{ item.text|linebreaksbr }}</p>{% endif %}
+    {% for link in item.document_links.all %}
+    <p class="mb-1 mt-2"><a href="{% url 'documents:detail' link.document_id %}">{{ item.details.document.filename }}</a> · {{ item.details.role_display }}</p>
+    {% endfor %}
     {% if item.details.changes %}<details class="mt-2"><summary class="text-body-secondary">Изменённые реквизиты</summary><dl class="small mt-2 mb-0">{% for field, change in item.details.changes.items %}<dt>{{ field }}</dt><dd>{{ change.old|default_if_none:"—" }} → {{ change.new|default_if_none:"—" }}</dd>{% endfor %}</dl></details>{% endif %}
   </article>
   {% endfor %}
-  {% include "work/pagination.html" with page=events %}
+  {% include "portal/components/pagination.html" with page=events %}
 </section>
 {% endblock %}

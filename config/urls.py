@@ -28,5 +28,6 @@ urlpatterns = [
         name="password_done",
     ),
     path("work/", include("work.urls")),
+    path("archive/", include("documents.urls")),
     path("admin/", admin.site.urls),
 ]

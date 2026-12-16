@@ -1,0 +1,14 @@
+from django.urls import path
+
+from . import views
+
+app_name = "documents"
+
+urlpatterns = [
+    path("", views.index, name="index"),
+    path("<int:pk>/", views.detail, name="detail"),
+    path("<int:pk>/download/", views.download, name="download"),
+    path("work/<int:work_pk>/register/", views.register, name="register"),
+    path("work/<int:work_pk>/choose/", views.index, name="choose"),
+    path("work/<int:work_pk>/attach/<int:pk>/", views.attach, name="attach"),
+]
