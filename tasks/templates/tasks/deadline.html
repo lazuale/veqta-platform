@@ -1,9 +1,9 @@
 {% if task.due_at %}
     {% if row.overdue %}<span class="d-block text-danger-emphasis fw-semibold">Просрочено</span>{% endif %}
-    <time datetime="{{ task.due_at|date:'c' }}">{{ task.due_at|date:"d.m.Y H:i" }}</time>
+    <time class="text-nowrap" datetime="{{ task.due_at|date:'c' }}">{{ task.due_at|date:"d.m.Y H:i" }}</time>
 {% else %}
     <span class="text-body-secondary">Без срока</span>
 {% endif %}
 {% if task.wait_until %}
-    <div class="small mt-1 {% if row.wait_due %}text-danger-emphasis fw-semibold{% else %}text-body-secondary{% endif %}">Контроль: {{ task.wait_until|date:"d.m.Y H:i" }}{% if row.wait_due %} · Требует внимания{% endif %}</div>
+    <div class="small mt-1 {% if row.wait_due %}text-danger-emphasis fw-semibold{% else %}text-body-secondary{% endif %}">Контроль: <time class="text-nowrap" datetime="{{ task.wait_until|date:'c' }}">{{ task.wait_until|date:"d.m.Y H:i" }}</time>{% if row.wait_due %} · Требует внимания{% endif %}</div>
 {% endif %}

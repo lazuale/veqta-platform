@@ -61,10 +61,10 @@
                     <caption class="visually-hidden">Документы</caption>
                     <thead><tr>
                         <th scope="col" class="ps-3 vq-document-title">Документ</th>
-                        <th scope="col" class="vq-document-context">Направление / организация</th>
+                        <th scope="col">Направление / организация</th>
                         <th scope="col" class="vq-document-state">Состояние</th>
-                        <th scope="col">Дата / период</th>
-                        <th scope="col" class="pe-3 text-end vq-document-size">Размер</th>
+                        <th scope="col" class="vq-document-date">Дата / период</th>
+                        <th scope="col" class="pe-3 text-end text-nowrap vq-document-size">Размер</th>
                     </tr></thead>
                     <tbody>
                         {% for document in page %}
@@ -83,10 +83,10 @@
                                     {% if deleted %}<span class="badge text-bg-secondary">Удалён</span>{% elif document.replaced_by_id %}<span class="badge text-bg-secondary">Заменён</span>{% else %}<span class="badge text-success-emphasis bg-success-subtle">Актуален</span>{% endif %}
                                 </td>
                                 <td class="small">
-                                    {% if document.period_start %}{{ document.period_start|date:"d.m.Y" }} – {{ document.period_end|date:"d.m.Y" }}
-                                    {% else %}{{ document.document_date|date:"d.m.Y" }}{% endif %}
+                                    {% if document.period_start %}<time class="text-nowrap" datetime="{{ document.period_start|date:'Y-m-d' }}">{{ document.period_start|date:"d.m.Y" }}</time> – <time class="text-nowrap" datetime="{{ document.period_end|date:'Y-m-d' }}">{{ document.period_end|date:"d.m.Y" }}</time>
+                                    {% else %}<time class="text-nowrap" datetime="{{ document.document_date|date:'Y-m-d' }}">{{ document.document_date|date:"d.m.Y" }}</time>{% endif %}
                                 </td>
-                                <td class="small pe-3 text-end vq-document-size">{{ document.size_bytes|filesizeformat }}</td>
+                                <td class="small pe-3 text-end text-nowrap vq-document-size">{{ document.size_bytes|filesizeformat }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
