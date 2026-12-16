@@ -117,13 +117,17 @@ def apply_context(work, data):
     ])
 
 
-def event(work, actor, kind, *, key=None, digest=None, text="", occurred_on=None, details=None, request=None):
+def event(
+    work, actor, kind, *, key=None, digest=None, text="", occurred_on=None, details=None,
+    request=None, reminder=None, recorded_at=None,
+):
     details = dict(details or {})
     if key is not None:
         details["fingerprint"] = digest
     return WorkEvent.objects.create(
         work=work, actor=actor, kind=kind, command_key=key, text=text, request=request,
-        occurred_on=occurred_on, details=details,
+        occurred_on=occurred_on, details=details, reminder=reminder,
+        recorded_at=recorded_at if recorded_at is not None else timezone.now(),
     )
 
 
@@ -212,6 +216,10 @@ def finish(work, actor, result, completed_on, *, document_ids=(), registration_k
     work.closed_by = actor
     work.revision += 1
     work.save(update_fields=["status", "completed_on", "closed_at", "closed_by", "revision"])
+    from .reminder_services import stop_active
+
+    stop_active(work, actor, completed.recorded_at, "Работа завершена.")
+
 
 
 def register(actor, key, data, *, result="", completed_on=None):
@@ -316,9 +324,11 @@ def act(
         work.cancellation_kind = cancellation_kind
         work.closed_at = timezone.now()
         work.closed_by = actor
+        from .reminder_services import stop_active
         from .request_services import cancel_waiting
 
         cancel_waiting(work, actor, cancellation_kind, text, work.closed_at)
+        stop_active(work, actor, work.closed_at, "Работа отменена.")
         details["cancellation_kind"] = cancellation_kind
     elif kind == EventKind.REOPENED:
         check_archive_idle(work)

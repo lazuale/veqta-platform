@@ -39,12 +39,17 @@ class EventKind(models.TextChoices):
     REQUEST_CANCELLED = "request_cancelled", "Запрос отменён"
     REQUEST_CORRECTED = "request_corrected", "Исправлены реквизиты запроса"
     REQUEST_REOPENED = "request_reopened", "Контроль запроса возобновлён"
+    REMINDER_CREATED = "reminder_created", "Добавлено напоминание"
+    REMINDER_CHANGED = "reminder_changed", "Изменено напоминание"
+    REMINDER_RESOLVED = "reminder_resolved", "Обработано напоминание"
 
 
 REQUEST_EVENTS = (
     EventKind.REQUEST_DUE_CHANGED, EventKind.REQUEST_CANCELLED,
     EventKind.REQUEST_CORRECTED, EventKind.REQUEST_REOPENED,
 )
+
+REMINDER_EVENTS = (EventKind.REMINDER_CREATED, EventKind.REMINDER_CHANGED, EventKind.REMINDER_RESOLVED)
 
 
 class ContextFields(models.Model):
@@ -123,6 +128,9 @@ class WorkEvent(models.Model):
     request = models.ForeignKey(
         "Request", on_delete=models.PROTECT, null=True, blank=True, related_name="events",
     )
+    reminder = models.ForeignKey(
+        "Reminder", on_delete=models.PROTECT, null=True, blank=True, related_name="events",
+    )
     kind = models.CharField(max_length=32, choices=EventKind.choices)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="work_events")
     recorded_at = models.DateTimeField(default=timezone.now)
@@ -137,10 +145,12 @@ class WorkEvent(models.Model):
             models.CheckConstraint(condition=Q(kind__in=EventKind.values), name="work_event_kind_ck"),
             models.CheckConstraint(
                 condition=(
-                    Q(kind__in=REQUEST_EVENTS, request__isnull=False)
-                    | (~Q(kind__in=REQUEST_EVENTS) & Q(request__isnull=True))
+                    Q(kind__in=REQUEST_EVENTS, request__isnull=False, reminder__isnull=True)
+                    | Q(kind__in=REMINDER_EVENTS, reminder__isnull=False, request__isnull=True)
+                    | (~Q(kind__in=(*REQUEST_EVENTS, *REMINDER_EVENTS))
+                       & Q(request__isnull=True, reminder__isnull=True))
                 ),
-                name="work_event_request_ck",
+                name="work_event_scope_ck",
             ),
             models.CheckConstraint(condition=(Q(kind="completed", occurred_on__isnull=False) | (~Q(kind="completed") & Q(occurred_on__isnull=True))), name="work_event_date_ck"),
             models.CheckConstraint(condition=(~Q(kind__in=["cancelled", "reopened", "comment", "document_detached", "document_historical", *REQUEST_EVENTS]) | Q(text__regex=r"\S")), name="work_event_text_ck"),
@@ -285,4 +295,45 @@ class RequestEntryDocument(models.Model):
         default_permissions = ()
         constraints: ClassVar = [
             models.UniqueConstraint(fields=["entry", "document"], name="work_request_entry_document_uq"),
+        ]
+
+
+
+class ReminderResolution(models.TextChoices):
+    DONE = "done", "Выполнено"
+    CANCELLED = "cancelled", "Прекращено"
+
+
+class Reminder(models.Model):
+    work = models.ForeignKey(Work, on_delete=models.PROTECT, related_name="reminders")
+    request = models.ForeignKey(
+        Request, on_delete=models.PROTECT, null=True, blank=True, related_name="reminders",
+    )
+    text = models.CharField("Контрольное действие", max_length=255, blank=True, default="")
+    remind_at = models.DateTimeField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_reminders",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="resolved_reminders",
+    )
+    resolution = models.CharField(max_length=16, choices=ReminderResolution.choices, blank=True, default="")
+
+    class Meta:
+        default_permissions = ()
+        constraints: ClassVar = [
+            models.CheckConstraint(
+                condition=(
+                    Q(resolution="", resolved_at__isnull=True, resolved_by__isnull=True)
+                    | Q(resolution__in=ReminderResolution.values, resolved_at__isnull=False, resolved_by__isnull=False)
+                ),
+                name="work_reminder_resolution_ck",
+            ),
+        ]
+        indexes: ClassVar = [
+            models.Index(
+                fields=["remind_at"], condition=Q(resolved_at__isnull=True), name="work_reminder_active_at_idx",
+            ),
         ]

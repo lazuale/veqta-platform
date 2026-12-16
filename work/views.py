@@ -22,6 +22,7 @@ from .forms import (
     WorkFilterForm,
 )
 from .models import EventKind, RequestEntry, Work, WorkStatus
+from .reminder_forms import ReminderActionForm
 from .request_views import requests_with_sent
 
 
@@ -99,7 +100,15 @@ def timeline(work, events, number):
 def detail(request, pk):
     work = get_object_or_404(works(), pk=pk)
     manageable = services.can_manage(request.user, work)
-    events = work.events.select_related("actor", "request").prefetch_related("document_links").order_by("-recorded_at", "-pk")
+    now = timezone.now()
+    events = work.events.select_related("actor", "request", "reminder").prefetch_related("document_links").order_by(
+        "-recorded_at", "-pk",
+    )
+    reminders = work.reminders.filter(resolved_at__isnull=True).select_related("request").order_by("remind_at", "pk")
+    reminder_page = Paginator(reminders, 20).get_page(request.GET.get("reminders"))
+    for reminder in reminder_page:
+        reminder.manageable = manageable or reminder.created_by_id == request.user.pk
+        reminder.done_form = ReminderActionForm(reminder=reminder, auto_id=f"reminder_done_{reminder.pk}_%s")
     obligations = requests_with_sent(work.requests.all()).order_by("due_on", "pk")
     selected = None
     if target := request.GET.get("request"):
@@ -114,7 +123,7 @@ def detail(request, pk):
             .order_by("-recorded_at", "-pk"), 20,
         ).get_page(request.GET.get("contacts"))
     params = {}
-    for parameter in ("page", "requests", "contacts"):
+    for parameter in ("page", "requests", "contacts", "reminders"):
         preserved = request.GET.copy()
         preserved.pop(parameter, None)
         params[parameter] = preserved.urlencode()
@@ -130,7 +139,8 @@ def detail(request, pk):
         "comment_form": CommentForm(work=work),
         "take_form": ActionForm(work=work),
         "requests": request_page, "selected_request": selected, "request_contacts": contacts,
-        "pagination_params": params, "today": timezone.localdate(),
+        "reminders": reminder_page, "now": now,
+        "pagination_params": params, "today": timezone.localdate(now),
     })
 
 

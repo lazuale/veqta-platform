@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from . import services
+from . import reminder_services, services
 from .models import (
     CancellationKind,
     ContactKind,
@@ -140,6 +140,7 @@ def contact(actor, work_id, request_id, key, *, kind, occurred_on, response_kind
     entry = write_contact(request, actor, key, digest, kind, response_kind, occurred_on, now, text, documents)
     if response_kind == ResponseKind.SUFFICIENT:
         close_request(request, actor, now, RequestStatus.FULFILLED)
+        reminder_services.stop_active(work, actor, now, "Запрос исполнен.", request=request)
     return entry
 
 
@@ -153,6 +154,7 @@ def cancel(work, request, actor, now, cancellation_kind, reason, *, key=None, di
     if cancellation_kind not in CancellationKind.values:
         raise ValidationError("Укажите тип причины отмены.")
     close_request(request, actor, now, RequestStatus.CANCELLED, cancellation_kind)
+    reminder_services.stop_active(work, actor, now, "Запрос отменён.", request=request)
     services.event(
         work, actor, EventKind.REQUEST_CANCELLED, request=request, key=key, digest=digest, text=reason,
         details={"cancellation_kind": cancellation_kind, "via_work": via_work},

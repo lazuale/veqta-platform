@@ -57,6 +57,9 @@ GRANT INSERT ON work_workevent, work_request, work_requestentry, work_requestent
     TO veqta_clean_runtime;
 GRANT UPDATE (subject, recipient, due_on, status, closed_at, closed_by_id, cancellation_kind)
     ON work_request TO veqta_clean_runtime;
+GRANT INSERT ON work_reminder TO veqta_clean_runtime;
+GRANT UPDATE (text, remind_at, resolved_at, resolved_by_id, resolution)
+    ON work_reminder TO veqta_clean_runtime;
 GRANT INSERT, DELETE ON work_work_organizations, work_work_sites, work_workidentifier TO veqta_clean_runtime;
 GRANT INSERT ON documents_document, documents_documentidentifier, documents_document_organizations,
     documents_document_sites, documents_archiveoperation, work_workdocument, work_workeventdocument
@@ -108,6 +111,12 @@ for statement in (
     "DELETE FROM work_requestentry WHERE false",
     "UPDATE work_requestentrydocument SET document_id = document_id WHERE false",
     "DELETE FROM work_requestentrydocument WHERE false",
+    "UPDATE work_reminder SET id = id WHERE false",
+    "UPDATE work_reminder SET work_id = work_id WHERE false",
+    "UPDATE work_reminder SET request_id = request_id WHERE false",
+    "UPDATE work_reminder SET created_by_id = created_by_id WHERE false",
+    "UPDATE work_reminder SET created_at = created_at WHERE false",
+    "DELETE FROM work_reminder WHERE false",
     "UPDATE documents_document SET original_filename = original_filename WHERE false",
     "DELETE FROM documents_document WHERE false",
     "UPDATE documents_document SET id = id, sha256 = sha256, size_bytes = size_bytes WHERE false",
@@ -369,4 +378,53 @@ assert RequestEntry.objects.filter(request=obligation, kind="response").count() 
 assert obligation.entries.get(kind="response").document_links.get().document_id == document.pk
 assert WorkEvent.objects.filter(request=obligation).count() == 1
 print("Runtime request registration, due change, documentary response and replay: PASS")
+
+from datetime import UTC, datetime
+from work.models import Reminder, ReminderResolution
+
+new_request_form = {**request_form, "command_key": uuid4(), "subject": "Контроль ответа"}
+assert client.post(request_url, new_request_form).status_code == 302
+open_request = work.requests.get(status=RequestStatus.WAITING)
+reminder_form = {"command_key": uuid4(), "control_date": "2026-01-02", "control_time": "14:30"}
+linked_url = reverse("work:request_reminder_register", args=[work.pk, open_request.pk])
+for _ in range(2):
+    response = client.post(linked_url, reminder_form)
+    assert response.status_code == 302, response.content[:4000]
+linked = Reminder.objects.get(work=work, request=open_request)
+assert linked.remind_at == datetime(2026, 1, 2, 11, 30, tzinfo=UTC)
+assert client.get(response.url).status_code == 200
+
+work_url = reverse("work:reminder_register", args=[work.pk])
+response = client.post(work_url, {**reminder_form, "command_key": uuid4()})
+assert response.status_code == 302, response.content[:4000]
+standalone = work.reminders.get(request=None)
+same_due = work.due_on
+change_url = reverse("work:reminder_action", args=[work.pk, standalone.pk, "change"])
+change_form = {
+    "command_key": uuid4(), "expected_at": standalone.remind_at.isoformat(), "expected_text": "",
+    "control_date": "2026-01-02", "control_time": "15:31", "text": "Повторная сверка",
+}
+response = client.post(change_url, change_form)
+assert response.status_code == 302, response.content[:4000]
+standalone.refresh_from_db()
+done_url = reverse("work:reminder_action", args=[work.pk, standalone.pk, "done"])
+response = client.post(done_url, {
+    "command_key": uuid4(), "expected_at": standalone.remind_at.isoformat(), "expected_text": standalone.text,
+})
+assert response.status_code == 302, response.content[:4000]
+standalone.refresh_from_db()
+work.refresh_from_db()
+assert standalone.resolution == ReminderResolution.DONE and work.due_on == same_due and work.status == WorkStatus.OPEN
+open_request.refresh_from_db()
+assert open_request.status == RequestStatus.WAITING
+
+respond_url = reverse("work:request_action", args=[work.pk, open_request.pk, "respond"])
+response = client.post(respond_url, {
+    "command_key": uuid4(), "occurred_on": timezone.localdate(), "response_kind": "sufficient", "text": "Принято",
+})
+assert response.status_code == 302, response.content[:4000]
+linked.refresh_from_db()
+assert linked.resolution == ReminderResolution.CANCELLED
+assert WorkEvent.objects.get(reminder=linked, kind=EventKind.REMINDER_RESOLVED).text == "Запрос исполнен."
+print("Runtime reminder creation, reschedule, completion, replay and request closure: PASS")
 PY

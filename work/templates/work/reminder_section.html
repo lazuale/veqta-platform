@@ -1,0 +1,31 @@
+<section class="veqta-panel mb-3" aria-labelledby="reminders-title">
+  <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap p-3 border-bottom">
+    <h2 id="reminders-title" class="mb-0">Напоминания</h2>
+    {% if work.status == "open" %}
+    <a class="btn btn-outline-secondary" href="{% url 'work:reminder_register' work.pk %}">Добавить напоминание к работе</a>
+    {% endif %}
+  </div>
+  {% for reminder in reminders %}
+  <div class="p-3 border-bottom d-flex align-items-center justify-content-between gap-2 flex-wrap">
+    <div>
+      <div class="fw-semibold text-break">{% if reminder.text %}{{ reminder.text }}{% elif reminder.request_id %}Контроль ответа{% else %}Контроль по работе №{{ work.pk }}{% endif %}</div>
+      <time datetime="{{ reminder.remind_at|date:'c' }}">{{ reminder.remind_at|date:"d.m.Y H:i:s" }}</time>
+      {% if reminder.remind_at <= now %}<span class="text-danger small"> · Требует внимания</span>{% endif %}
+      {% if reminder.request_id %}<div class="small text-break"><a href="?request={{ reminder.request_id }}#request-{{ reminder.request_id }}">{{ reminder.request.subject }} · запрос №{{ reminder.request_id }}</a></div>{% endif %}
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+      <form method="post" action="{% url 'work:reminder_action' work.pk reminder.pk 'done' %}">
+        {% csrf_token %}{% for field in reminder.done_form.hidden_fields %}{{ field }}{% endfor %}
+        <button class="btn btn-outline-secondary btn-sm" type="submit" aria-label="Выполнено, напоминание №{{ reminder.pk }}">Выполнено</button>
+      </form>
+      {% if reminder.manageable %}
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'work:reminder_action' work.pk reminder.pk 'change' %}" aria-label="Перенести напоминание №{{ reminder.pk }}">Перенести</a>
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'work:reminder_action' work.pk reminder.pk 'stop' %}" aria-label="Прекратить напоминание №{{ reminder.pk }}">Прекратить</a>
+      {% endif %}
+    </div>
+  </div>
+  {% empty %}
+  <p class="p-3 mb-0 text-body-secondary">Активных напоминаний нет.</p>
+  {% endfor %}
+  {% include "portal/components/pagination.html" with page=reminders page_param="reminders" params=pagination_params.reminders %}
+</section>
