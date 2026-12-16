@@ -1,4 +1,1 @@
-<label class="form-label mb-1" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger" aria-hidden="true">*</span>{% endif %}</label>
-{{ field }}
-{% if field.help_text %}<div class="form-text" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}
-{% if field.errors %}<div class="small text-danger mt-1">{{ field.errors }}</div>{% endif %}
+{% include "portal/components/field.html" %}
