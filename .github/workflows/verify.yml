@@ -96,7 +96,7 @@ jobs:
           sudo bash tests/linux_permissions.sh
       - name: PostgreSQL cold start, permissions, Django and restore
         env:
-          VEQTA_BROWSER_G06: ${{ (inputs.browser_g06 || contains(github.event.head_commit.message || '', '[g06-browser]')) && '1' || '0' }}
+          VEQTA_BROWSER_G06: '1'
           BROWSER_ARTIFACT_DIR: ${{ runner.temp }}/veqta-g06-browser
           VEQTA_PERF_CI: ${{ (inputs.perf_ci || inputs.perf_p1 || inputs.perf_p2 || inputs.perf_p3 || inputs.perf_p4 || inputs.perf_p5 || inputs.perf_p6 || contains(github.event.head_commit.message || '', '[perf-p6-ci]') || contains(github.event.head_commit.message || '', '[perf-p5-ci]') || contains(github.event.head_commit.message || '', '[perf-p3-ci]') || contains(github.event.head_commit.message || '', '[perf-p4-ci]')) && '1' || '0' }}
           VEQTA_PERF_P1: ${{ inputs.perf_p1 && '1' || '0' }}
@@ -107,7 +107,7 @@ jobs:
           VEQTA_PERF_P6: ${{ (inputs.perf_p6 || contains(github.event.head_commit.message || '', '[perf-p6-ci]')) && '1' || '0' }}
         run: bash tests/postgresql_release.sh
       - name: Save G06.1 browser evidence
-        if: ${{ always() && (inputs.browser_g06 || contains(github.event.head_commit.message || '', '[g06-browser]')) }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v6
         with:
           name: g06-1-browser-${{ github.sha }}
