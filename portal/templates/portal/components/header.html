@@ -1,33 +1,32 @@
 <header class="navbar bg-body border-bottom sticky-top py-0 vq-header">
-    <div class="container-fluid px-3 px-xl-4">
-        <div class="d-flex align-items-center gap-3">
+    <div class="container-fluid flex-nowrap gap-2 px-3 px-lg-4">
+        <div class="d-flex align-items-center gap-2 flex-shrink-0">
             <button class="btn btn-outline-secondary d-lg-none" type="button"
                     data-bs-toggle="offcanvas" data-bs-target="#platform-navigation"
-                    aria-controls="platform-navigation" aria-label="Открыть навигацию">Меню</button>
+                    aria-controls="platform-navigation" aria-label="Открыть навигацию"><span data-vq-icon="menu" aria-hidden="true">Меню</span></button>
             <a class="navbar-brand d-flex align-items-center gap-2 me-0" href="{% url 'home' %}" aria-label="VEQTA — рабочее пространство">
-                <span class="brand-mark" aria-hidden="true">V</span><span class="brand-name">VEQTA</span>
+                <span class="brand-mark" aria-hidden="true">V</span><span class="brand-name d-none d-sm-inline">VEQTA</span>
             </a>
-            <span class="small text-body-secondary border-start ps-3 d-none d-xl-block">Корпоративная платформа</span>
         </div>
-        <div class="d-flex align-items-center gap-2 ms-auto">
+        <div class="d-flex align-items-center gap-2 ms-auto vq-header-actions">
             {% if user.is_authenticated %}
             {% if notifications_available %}
-                <a class="btn btn-outline-secondary d-flex align-items-center gap-1" href="{% url 'tasks:notifications' %}"
+                <a class="btn btn-outline-secondary d-flex align-items-center gap-1 flex-shrink-0" href="{% url 'tasks:notifications' %}"
                    aria-label="Уведомления, непрочитанных {{ unread_notifications }}">
-                    <span data-vq-icon="bell" aria-hidden="true"></span>
-                    <span>Уведомления</span>
+                    <span data-vq-icon="bell" aria-hidden="true">Увед.</span>
+                    <span class="d-none d-md-inline" aria-hidden="true">Уведомления</span>
                     {% if unread_notifications %}<span class="badge text-bg-primary">{{ unread_notifications }}</span>{% endif %}
                 </a>
             {% endif %}
-            <div class="dropdown">
-                <button class="btn p-1 d-flex align-items-center gap-2 dropdown-toggle" type="button"
+            <div class="dropdown vq-header-actions">
+                <button class="btn btn-outline-secondary d-flex align-items-center gap-2 dropdown-toggle mw-100" type="button"
                         data-bs-toggle="dropdown" aria-expanded="false"
                         aria-label="Меню пользователя {{ user.username }}">
-                    <span class="avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
-                    <span class="d-none d-sm-inline">{{ user.username }}</span>
+                    <span class="avatar flex-shrink-0" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
+                    <span class="d-none d-sm-inline text-truncate vq-user-name">{{ user.username }}</span>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end shadow-sm">
-                    <li><h2 class="dropdown-header">{{ user.username }}</h2></li>
+                    <li><h2 class="dropdown-header text-wrap text-break">{{ user.username }}</h2></li>
                     <li><a class="dropdown-item" href="{% url 'profile' %}">Профиль</a></li>
                     {% if user.is_staff %}<li><a class="dropdown-item" href="{% url 'admin:index' %}">Администрирование</a></li>{% endif %}
                     <li><a class="dropdown-item" href="{% url 'password_change' %}">Сменить пароль</a></li>

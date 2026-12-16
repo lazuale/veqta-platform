@@ -77,6 +77,30 @@
         "license": "ISC",
         "upstream_sha256": "08d26ab05aaf724222c4c0cd5a19d5eae753b2a5fff0eb2d81759dde11bac6b6",
         "sha256": "f07674f1f44efecbd4ff9c26e05b1042871d03baec1b1141e7c4baccd27897a8"
+      },
+      "bell": {
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/bell.svg",
+        "license": "ISC",
+        "upstream_sha256": "394889e9631fe3a9a63be9a479a95b451b708e432d895978d21d9130b5ee5dbe",
+        "sha256": "dadb25e33d2a4cfb22c5ead20b685765e4aae55c695fa910720a017c75408d20"
+      },
+      "menu": {
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/menu.svg",
+        "license": "ISC",
+        "upstream_sha256": "af6491988ac1ba30dc5414f485bc48713e957e1edb0fbef4a0dd8691c3c21598",
+        "sha256": "ca7be3329c57144b8c3421d4fb55659c713984aaadb47fec9e9e4bdca3f40daf"
+      },
+      "house": {
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/house.svg",
+        "license": "ISC",
+        "upstream_sha256": "28216c479005731ef5e382e7d8627eda2b129b019eb1f3d9de9f5915576d448e",
+        "sha256": "8a471b445495a751f5e59279ad0749033e347e721e5464a076a491f1aef2f401"
+      },
+      "chart-no-axes-column": {
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.91.0/icons/chart-no-axes-column.svg",
+        "license": "ISC",
+        "upstream_sha256": "5dfd8fc5b5417dad858991de4969c3fe1c4a466104d0880a15b691ff7c5b1f12",
+        "sha256": "7bae0fface99ec6b368def5b4d595840e6dbd0fccca8aa35aa76db6a7c36bcfd"
       }
     }
   }

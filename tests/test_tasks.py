@@ -84,6 +84,11 @@ class TaskTests(TestCase):
         self.client.force_login(self.actor)
         response = self.client.get(reverse("home"))
         self.assertContains(response, "Рабочий центр")
+        self.assertContains(response, 'aria-label="Уведомления, непрочитанных 0"')
+        self.assertContains(response, 'data-vq-icon="bell"')
+        self.assertContains(response, "Срок контроля истёк")
+        self.assertContains(response, f'href="{reverse("tasks:register")}"')
+        self.assertNotContains(response, f'href="{reverse("tasks:summary")}"')
         self.assertContains(response, own.title)
         self.assertNotContains(response, "Чужая открытая")
         self.assertNotContains(response, "Завершённая")
@@ -92,6 +97,8 @@ class TaskTests(TestCase):
             "attention": 1, "check": 1, "overdue": 1, "unassigned": 1,
         })
         for metric in response.context["metrics"]:
+            url = reverse("tasks:index") + "?scope=" + metric["scope"]
+            self.assertContains(response, f'href="{url}"')
             registry = self.client.get(reverse("tasks:index"), {"scope": metric["scope"]})
             self.assertEqual(registry.context["page"].paginator.count, metric["count"])
         with patch("tasks.views.timezone") as clock:
@@ -105,9 +112,26 @@ class TaskTests(TestCase):
             clock.now.assert_called_once_with()
         flow = self.client.get(reverse("home"), {"scope": "flow"})
         self.assertContains(flow, "Чужая открытая")
+        self.assertContains(flow, f'href="{reverse("tasks:detail", args=[own.pk])}?scope=flow"')
         denied = User.objects.create_user(username="without-tasks")
         self.client.force_login(denied)
-        self.assertNotContains(self.client.get(reverse("home")), own.title)
+        fallback = self.client.get(reverse("home"))
+        self.assertNotContains(fallback, own.title)
+        self.assertNotContains(fallback, 'data-vq-icon="bell"')
+        self.assertNotContains(fallback, f'href="{reverse("tasks:register")}"')
+
+    def test_workspace_empty_and_read_only(self):
+        self.actor.user_permissions.remove(Permission.objects.get(
+            content_type__app_label="tasks", codename="add_task",
+        ))
+        self.client.force_login(self.actor)
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(all(metric["count"] == 0 for metric in response.context["metrics"]))
+        self.assertContains(response, "В этой выборке нет открытых задач.")
+        self.assertContains(response, "Ожиданий пока нет.")
+        self.assertNotContains(response, "Можно принять")
+        self.assertNotContains(response, f'href="{reverse("tasks:register")}"')
 
     def test_registry_filters_historical_classifiers_and_period(self):
         additional = Direction.objects.create(code="timesheet", name="Табель")
