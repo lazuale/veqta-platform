@@ -28,23 +28,30 @@
                 <div><button type="submit" class="btn btn-outline-primary w-100">Применить</button></div>
             </div>
             <div class="vq-filter-secondary">
-            <details {% if form.errors or form.organization.value or form.date_from.value or form.date_to.value or form.task_id.value %}open{% endif %}>
-                <summary>Дополнительные фильтры</summary>
-                <div class="row g-2 mt-1">
-                    {% for field in form %}
-                        {% if field.name != 'q' and field.name != 'direction' and field.name != 'document_type' %}
-                            <div class="col-12 col-md-6 col-xl-4">{% include "documents/field.html" %}</div>
-                        {% endif %}
-                    {% endfor %}
-                    {% if form.non_field_errors %}<div class="col-12 text-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
-                    <div class="col-12"><button type="submit" class="btn btn-outline-primary">Применить фильтры</button></div>
+                <details {% if form.errors or form.organization.value or form.date_from.value or form.date_to.value or form.task_id.value %}open{% endif %}>
+                    <summary>Дополнительные фильтры</summary>
+                    <div class="row g-2 mt-1">
+                        {% for field in form %}
+                            {% if field.name != 'q' and field.name != 'direction' and field.name != 'document_type' %}
+                                <div class="col-12 col-md-6 col-xl-4">{% include "documents/field.html" %}</div>
+                            {% endif %}
+                        {% endfor %}
+                        {% if form.non_field_errors %}<div class="col-12 text-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+                        <div class="col-12"><button type="submit" class="btn btn-outline-primary">Применить фильтры</button></div>
+                    </div>
+                </details>
+                <div class="vq-filter-meta d-flex flex-wrap justify-content-end align-items-center gap-2">
+                <span role="status" class="small text-body-secondary">Найдено документов: {{ page.paginator.count }}{% if form.errors %} · Исправьте условия поиска{% endif %}</span>
+                {% if request.GET %}<a class="small" href="{% url registry_url %}">Сбросить фильтры</a>{% endif %}
                 </div>
-            </details>
-        <div class="vq-filter-meta d-flex flex-wrap justify-content-end align-items-center gap-2">
-            <span role="status" class="small text-body-secondary">Найдено документов: {{ page.paginator.count }}{% if form.errors %} · Исправьте условия поиска{% endif %}</span>
-            {% if request.GET %}<a class="small" href="{% url registry_url %}">Сбросить фильтры</a>{% endif %}
-        </div>
-            </div>
+                </div>
+            {% if form.q.value or form.direction.value or form.document_type.value %}
+                <div class="d-flex flex-wrap gap-3 mt-2" aria-label="Снять отдельное условие">
+                    {% if form.q.value %}<a class="small" href="{% querystring q=None page=None %}" aria-label="Снять условие: Поиск">Поиск ×</a>{% endif %}
+                    {% if form.direction.value %}<a class="small" href="{% querystring direction=None page=None %}" aria-label="Снять условие: Направление">Направление ×</a>{% endif %}
+                    {% if form.document_type.value %}<a class="small" href="{% querystring document_type=None page=None %}" aria-label="Снять условие: Вид документа">Вид документа ×</a>{% endif %}
+                </div>
+            {% endif %}
         </div>
     </form>
     <div class="card">

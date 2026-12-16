@@ -14,14 +14,15 @@
     {% for metric in metrics %}
         <div class="col">
             <a class="vq-metric d-flex flex-column justify-content-between gap-1 h-100 text-decoration-none text-body px-3 py-2" href="{% url 'tasks:index' %}?scope={{ metric.scope }}">
-                    <div class="small fw-semibold text-body-secondary">{{ metric.label }}</div>
-                    <strong class="{% if metric.scope == 'overdue' and metric.count %}text-danger-emphasis{% elif metric.scope == 'check' and metric.count %}text-warning-emphasis{% endif %}">{{ metric.count }}</strong>
+                <div class="small fw-semibold text-body-secondary">{{ metric.label }}</div>
+                <strong class="{% if metric.scope == 'overdue' and metric.count %}text-danger-emphasis{% elif metric.scope == 'check' and metric.count %}text-warning-emphasis{% endif %}">{{ metric.count }}</strong>
             </a>
         </div>
     {% endfor %}
 </section>
-<div class="vq-workspace-content"><div class="vq-workspace-body">
-    <section class="min-w-0" aria-labelledby="queue-title">
+<div class="vq-workspace-content">
+<div class="vq-workspace-body">
+    <section aria-labelledby="queue-title">
         <div class="card">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 pt-2 pb-2">
                 <h2 class="h5 fw-semibold mb-0" id="queue-title">Рабочий поток</h2>
@@ -71,5 +72,6 @@
             </section>
         {% endif %}
     </div>
-</div></div>
+</div>
+</div>
 {% endblock %}
