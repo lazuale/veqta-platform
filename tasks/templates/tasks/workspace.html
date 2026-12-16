@@ -1,7 +1,7 @@
 {% extends "portal/app_shell.html" %}
 {% block title %}Рабочий центр — VEQTA{% endblock %}
 {% block content %}
-<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 vq-page-heading">
     <div class="flex-grow-1 vq-workspace-heading">
         <h1 class="vq-page-title mb-1">Рабочий центр</h1>
         <p class="text-body-secondary mb-0 vq-workspace-identity"><span title="{{ user.get_full_name|default:user.username }}">{{ user.get_full_name|default:user.username }}</span>{% if user.department %} · {{ user.department }}{% endif %} · {{ today|date:"j E Y" }}</p>
@@ -10,23 +10,22 @@
         <a class="btn btn-primary flex-shrink-0" href="{% url 'tasks:register' %}"><span data-vq-icon="plus" aria-hidden="true"></span> Зарегистрировать</a>
     {% endif %}
 </header>
-<section class="row row-cols-2 row-cols-xl-4 g-2 mb-4 vq-workspace-metrics" aria-label="Состояние работы">
+<section class="vq-workspace-metrics border rounded mb-3" aria-label="Состояние работы">
     {% for metric in metrics %}
         <div class="col">
-            <a class="card vq-metric h-100 text-decoration-none text-body" href="{% url 'tasks:index' %}?scope={{ metric.scope }}">
-                <div class="card-body d-flex flex-column justify-content-between gap-1 p-2 p-sm-3">
-                    <div class="small fw-semibold text-body-secondary">{{ metric.label }}</div>
-                    <strong class="{% if metric.scope == 'overdue' and metric.count %}text-danger-emphasis{% elif metric.scope == 'check' and metric.count %}text-warning-emphasis{% endif %}">{{ metric.count }}</strong>
-                </div>
+            <a class="vq-metric d-flex flex-column justify-content-between gap-1 h-100 text-decoration-none text-body px-3 py-2" href="{% url 'tasks:index' %}?scope={{ metric.scope }}">
+                <div class="small text-body-secondary">{{ metric.label }}</div>
+                <strong class="{% if metric.scope == 'overdue' and metric.count %}text-danger-emphasis{% elif metric.scope == 'check' and metric.count %}text-warning-emphasis{% endif %}">{{ metric.count }}</strong>
             </a>
         </div>
     {% endfor %}
 </section>
-<div class="row g-3">
-    <section class="col-12 col-xl-8" aria-labelledby="queue-title">
+<div class="vq-workspace-content">
+<div class="vq-workspace-body">
+    <section aria-labelledby="queue-title">
         <div class="card">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 pt-3 pb-2">
-                <h2 class="h5 mb-0" id="queue-title">Рабочий поток</h2>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 pt-2 pb-2">
+                <h2 class="h5 fw-semibold mb-0" id="queue-title">Рабочий поток</h2>
                 <a class="small" href="{% url 'tasks:index' %}?scope={{ scope }}">Открыть реестр задач <span data-vq-icon="chevron-right" aria-hidden="true"></span></a>
             </div>
             <nav class="nav nav-underline border-bottom px-3 gap-3 small" aria-label="Рабочий поток">
@@ -40,16 +39,16 @@
             {% endif %}
         </div>
     </section>
-    <div class="col-12 col-xl-4 d-grid gap-3 align-content-start">
+    <div class="d-grid gap-3 align-content-start">
         <section class="card" aria-labelledby="waiting-title">
-            <h2 class="h6 card-header py-3 mb-0" id="waiting-title">Мои ожидания</h2>
+            <h2 class="h6 fw-semibold card-header py-2 mb-0" id="waiting-title">Мои ожидания</h2>
             <ul class="list-group list-group-flush">
                 {% for row in waiting %}
                     {% with task=row.task %}
-                        <li class="list-group-item small text-break">
+                        <li class="list-group-item text-break">
                             <a class="vq-record-link" href="{% url 'tasks:detail' task.pk %}?scope=mine&amp;state=waiting">{{ task.title }}</a>
-                            <p class="text-body-secondary my-1">{{ task.wait_reason }}</p>
-                            <time class="{% if row.wait_due %}text-danger-emphasis fw-semibold{% else %}text-body-secondary{% endif %}" datetime="{{ task.wait_until|date:'c' }}">{{ task.wait_until|date:"d.m.Y H:i" }}</time>{% if row.wait_due %}<span class="d-block text-danger-emphasis fw-semibold">Срок контроля истёк</span>{% endif %}
+                            <p class="small text-body-secondary my-1">{{ task.wait_reason }}</p>
+                            <time class="small {% if row.wait_due %}text-danger-emphasis fw-semibold{% else %}text-body-secondary{% endif %}" datetime="{{ task.wait_until|date:'c' }}">{{ task.wait_until|date:"d.m.Y H:i" }}</time>{% if row.wait_due %}<span class="d-block text-danger-emphasis fw-semibold">Срок контроля истёк</span>{% endif %}
                         </li>
                     {% endwith %}
                 {% empty %}
@@ -60,10 +59,10 @@
         </section>
         {% if available %}
             <section class="card" aria-labelledby="available-title">
-                <h2 class="h6 card-header py-3 mb-0" id="available-title">Можно принять</h2>
+                <h2 class="h6 fw-semibold card-header py-2 mb-0" id="available-title">Можно принять</h2>
                 <ul class="list-group list-group-flush">
                     {% for task in available %}
-                        <li class="list-group-item small text-break">
+                        <li class="list-group-item text-break">
                             <a class="vq-record-link" href="{% url 'tasks:detail' task.pk %}?scope=unassigned">{{ task.title }}</a>
                             {% include "tasks/registry_context.html" %}
                         </li>
@@ -73,5 +72,6 @@
             </section>
         {% endif %}
     </div>
+</div>
 </div>
 {% endblock %}

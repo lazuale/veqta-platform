@@ -1,4 +1,4 @@
-<aside class="vq-sidebar bg-body border-end px-3 py-3 py-lg-4" id="platform-navigation">
+<aside class="vq-sidebar bg-body border-end px-2 py-3" id="platform-navigation">
     <nav class="nav nav-pills flex-wrap flex-lg-column gap-1 w-100" aria-label="Основная навигация">
         <a class="nav-link d-flex align-items-center gap-2 px-3 py-2 {% if portal_is_home or request.resolver_match.url_name == 'applications' %}active{% endif %}"
            href="{% url 'home' %}" {% if portal_is_home or request.resolver_match.url_name == 'applications' %}aria-current="page"{% endif %}>

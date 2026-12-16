@@ -31,6 +31,8 @@
   --bs-link-hover-color-rgb: 53, 70, 161;
   --bs-body-font-size: .9375rem;
   --bs-body-line-height: 1.5;
+  --vq-header-height: 3.5rem;
+  --vq-sidebar-width: 13.5rem;
   --bs-border-radius: .5rem;
   --bs-border-radius-sm: .25rem;
   --bs-border-radius-lg: .75rem;
@@ -126,7 +128,10 @@ body { min-width: 320px; }
 
 /* Единая оболочка VEQTA. Сетка и компоненты остаются штатными Bootstrap. */
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
-.vq-header > .container-fluid { min-height: 3.75rem; }
+.vq-header > .container-fluid { min-height: var(--vq-header-height); }
+.vq-header .btn { --bs-btn-font-size: .875rem; --bs-btn-padding-y: .375rem; }
+.vq-sidebar .nav-link { font-size: .9375rem; }
+.vq-sidebar .nav-link.active { box-shadow: inset 3px 0 var(--bs-primary); }
 .vq-header-actions { min-width: 0; }
 .vq-header .avatar { width: 24px; height: 24px; font-size: .75rem; }
 .vq-user-name { max-width: 12rem; }
@@ -137,7 +142,7 @@ body { min-width: 320px; }
 .workspace { min-width: 0; }
 .app-main-content { width: 100%; max-width: 1520px; margin-inline: auto; }
 @media (min-width: 992px) {
-  .vq-sidebar { width: 236px; flex: 0 0 236px; position: sticky; top: 3.75rem; height: calc(100vh - 3.75rem); height: calc(100dvh - 3.75rem); align-self: flex-start; overflow-y: auto; }
+  .vq-sidebar { width: var(--vq-sidebar-width); flex: 0 0 var(--vq-sidebar-width); position: sticky; top: var(--vq-header-height); height: calc(100vh - var(--vq-header-height)); height: calc(100dvh - var(--vq-header-height)); align-self: flex-start; overflow-y: auto; }
   .vq-sidebar .nav-link { overflow-wrap: anywhere; }
 }
 /* Оформление штатных компонентов и плотность рабочих данных. */
@@ -147,21 +152,75 @@ body { min-width: 320px; }
 }
 .vq-workspace-heading { flex-basis: 16rem; min-width: 0; }
 .vq-workspace-identity { overflow-wrap: anywhere; }
-@media (max-width: 359.98px) {
-  .vq-workspace-metrics > .col { width: 100%; }
+.vq-page-title { font-size: clamp(1.5rem, 2.2vw, 1.75rem); font-weight: 600; line-height: 1.25; letter-spacing: -.025em; }
+.vq-page-heading { min-width: 0; margin-bottom: 1rem; }
+.form-label { font-weight: 600; }
+.badge { --bs-badge-font-size: .75rem; --bs-badge-font-weight: 600; }
+.small .small, small small, small .small, .small small { font-size: inherit; }
+.vq-workspace-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: 1px;
+  background: var(--bs-border-color);
 }
-.vq-page-title { font-size: clamp(1.6rem, 2.3vw, 2rem); font-weight: 680; letter-spacing: -.035em; }
+.vq-workspace-metrics > .col { min-width: 0; width: auto; background: var(--bs-body-bg); }
+@media (max-width: 359.98px) {
+  .vq-workspace-metrics { grid-template-columns: minmax(0, 1fr); }
+}
+.vq-metric { min-height: 5.25rem; }
 .vq-metric:hover { background: var(--bs-primary-bg-subtle); }
-.vq-metric strong { font-size: 1.55rem; font-variant-numeric: tabular-nums; line-height: 1.18; }
+.vq-metric:focus-visible { outline-offset: -3px; }
+.vq-metric strong { font-size: 1.625rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.vq-workspace-content { container-type: inline-size; }
+.vq-workspace-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+@container (min-width: 66rem) {
+  .vq-workspace-body { grid-template-columns: minmax(0, 2.15fr) minmax(17rem, 1fr); }
+}
+.vq-workspace-body > * { min-width: 0; }
+.vq-registry-page { max-width: 1680px; }
+.vq-registry-filters { padding: .75rem .875rem .5rem; }
+.vq-filter-main {
+  display: grid; grid-template-columns: minmax(12rem, 1.6fr) minmax(8rem, 1fr) minmax(8rem, 1fr) auto;
+  gap: .625rem; align-items: end;
+}
+.vq-filter-main > *, .vq-filter-secondary > * { min-width: 0; }
+.vq-registry-filters .form-label { font-size: .8125rem; font-weight: 400; color: var(--bs-secondary-color); }
+.vq-registry-filters .form-control, .vq-registry-filters .form-select, .vq-filter-main .btn {
+  font-size: .9375rem; line-height: 1.4; min-height: 2.125rem;
+}
+.vq-filter-secondary {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem 1rem;
+  align-items: start; padding-top: .5rem;
+}
+.vq-filter-secondary summary { width: fit-content; cursor: pointer; font-size: .875rem; color: var(--bs-link-color); font-weight: 600; }
+.vq-filter-secondary summary:hover { text-decoration: underline; }
+.vq-filter-meta { min-height: 1.5rem; }
+@media (max-width: 767.98px) {
+  .vq-filter-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vq-filter-main > :first-child { grid-column: 1 / -1; }
+  .vq-filter-secondary { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 479.98px) {
+  .vq-filter-main { grid-template-columns: minmax(0, 1fr); }
+}
 .nav-underline { --bs-nav-underline-link-active-color: var(--bs-primary-text-emphasis); }
-.vq-record-link { color: var(--bs-body-color); font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
-.vq-record-link:hover { color: var(--bs-primary-text-emphasis); text-decoration: underline; }
-.vq-task-table { min-width: 38rem; table-layout: fixed; --bs-table-hover-bg: var(--bs-tertiary-bg); }
-.vq-task-table th, .vq-task-table td { padding: .65rem .8rem; overflow-wrap: anywhere; }
-.vq-task-table th { font-size: .8125rem; color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); }
-.vq-task-table tbody tr:last-child td { border-bottom: 0; }
-.vq-task-table .vq-task-title { width: 40%; }
-.vq-task-table .vq-task-assignee { width: 22%; }
+.vq-record-link { color: var(--bs-primary-text-emphasis); font-size: .9375rem; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.vq-record-link:hover, .vq-record-link:focus-visible { text-decoration: underline; }
+.vq-registry-table { min-width: 42rem; table-layout: fixed; --bs-table-hover-bg: var(--bs-tertiary-bg); }
+.vq-registry-table th, .vq-registry-table td { padding: .4rem .625rem; }
+.vq-registry-table th { font-size: .8125rem; font-weight: 600; color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); }
+.vq-registry-table tbody tr:last-child td { border-bottom: 0; }
+.vq-registry-table .vq-task-title { width: 40%; }
+.vq-registry-table .vq-task-assignee { width: 21%; }
+.vq-registry-table .vq-task-state { width: 17%; }
+.vq-document-table { min-width: 47rem; }
+.vq-document-table .vq-document-title { width: 37%; }
+/* Короткие реквизиты получают место до распределения остатка между текстовыми колонками. */
+.vq-document-table .vq-document-state { width: 6.75rem; }
+.vq-document-table .vq-document-date { width: 7.5rem; }
+.vq-document-table .vq-document-size { width: 7rem; }
+.vq-registry-table time, .vq-document-size { font-variant-numeric: tabular-nums; }
+.vq-registry-table .badge { white-space: nowrap; }
 .vq-task-status { white-space: normal; text-align: start; }
 .auth-card { width: min(100%, 28rem); }
 .error-panel { width: min(100%, 36rem); margin: 4rem auto; }
