@@ -10,6 +10,7 @@
     <div class="col-md-4">{% include "portal/components/field.html" with field=row.document_type %}</div>
     <div class="col-md-3">{% include "portal/components/field.html" with field=row.role %}</div>
   </div>
+  {% if register %}{% include "portal/components/field.html" with field=row.includes_result %}{% endif %}
   <details {% if row.errors %}open{% endif %}>
     <summary class="mb-2">Уточнить архивные реквизиты</summary>
     <div class="row g-2">

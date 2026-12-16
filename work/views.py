@@ -136,7 +136,8 @@ def action(request, pk, action_name):
             return HttpResponseNotAllowed(["POST"])
         if not services.can_manage(request.user, work):
             raise PermissionDenied
-    form = form_class(request.POST if request.method == "POST" else None, work=work)
+    form_options = {"actor": request.user} if kind == EventKind.COMPLETED else {}
+    form = form_class(request.POST if request.method == "POST" else None, work=work, **form_options)
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
@@ -144,9 +145,12 @@ def action(request, pk, action_name):
                 request.user, pk, data["command_key"], data["revision"], kind,
                 text=data.get("text", ""), completed_on=data.get("completed_on"),
                 cancellation_kind=data.get("cancellation_kind", ""),
+                document_ids=[document.pk for document in data.get("documents", ())],
             )
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
             return redirect("work:detail", pk=pk)
-    return render(request, "work/action.html", {"work": work, "form": form, "title": title})
+    return render(request, "work/action.html", {
+        "work": work, "form": form, "title": title, "completion": kind == EventKind.COMPLETED,
+    })

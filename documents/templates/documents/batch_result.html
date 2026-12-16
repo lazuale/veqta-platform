@@ -4,13 +4,16 @@
 <p class="mb-3"><a href="{% url 'work:detail' registration.work_id %}">Работа №{{ registration.work_id }}</a></p>
 <h1 class="mb-3">Результат регистрации документов</h1>
 {% include "portal/components/form_errors.html" %}
-{% if registration.active and registration.payload.completed_on %}
-<p>Работа будет завершена после обработки всех выбранных файлов. Явное исключение подтверждает, что оригинал больше не требуется.</p>
+{% if pending and registration.active and registration.payload.completed_on %}
+<p>Работа остаётся открытой до обработки файлов и подтверждения результата.</p>
+{% elif registration.payload.completion_resolution.mode == "withdraw" %}
+<p>Регистрация документов завершена. Работу оставили открытой.</p>
 {% endif %}
 <div class="veqta-panel">
   {% for item in items %}
   <section class="p-3 {% if not forloop.last %}border-bottom{% endif %}">
     <h2 class="h6 text-break mb-1">{{ item.name }} <span class="text-body-secondary fw-normal">· {{ item.size|filesizeformat }}</span></h2>
+    {% if item.includes_result %}<div class="text-body-secondary small mb-1">Выбран для подтверждения выполнения</div>{% endif %}
     {% if item.state == "registered" %}
     <a href="{% url 'documents:detail' item.document_id %}">Зарегистрирован · №{{ item.document_id }}</a>
     {% elif item.state == "reused" %}
@@ -53,7 +56,32 @@
   </section>
   {% endfor %}
 </div>
-{% if actor_owns_batch and registration.active %}
+{% if resolution_needed %}
+<section class="veqta-panel p-3 mt-3">
+  <h2>Завершение работы</h2>
+  <p>Файлы обработаны. Для закрытия подтвердите действительный результат. Работу также можно оставить открытой.</p>
+  {% if completion %}
+  <form method="post">
+    {% csrf_token %}
+    {% include "work/completion_fields.html" with form=completion %}
+    <button class="btn btn-primary" type="submit" name="action" value="complete">Завершить работу</button>
+  </form>
+  {% else %}
+  <p>Завершить работу сейчас может ответственный или руководитель.</p>
+  {% endif %}
+  {% if withdrawal %}
+  <form method="post" class="mt-3">
+    {% csrf_token %}
+    {% include "portal/components/form_fields.html" with form=withdrawal %}
+    <button class="btn btn-outline-secondary" type="submit" name="action" value="withdraw">Оставить работу открытой</button>
+  </form>
+  {% endif %}
+</section>
+{% elif completion or withdrawal %}
+{% if completion %}{% include "portal/components/form_errors.html" with form=completion %}{% endif %}
+{% if withdrawal %}{% include "portal/components/form_errors.html" with form=withdrawal %}{% endif %}
+{% endif %}
+{% if actor_owns_batch and registration.active and pending %}
 <form method="post" class="mt-3">
   {% csrf_token %}
   <button class="btn btn-outline-secondary" type="submit">Сверить результат регистрации</button>

@@ -5,7 +5,8 @@
 <h1 class="mb-2">{{ title }}</h1>
 <p class="text-body-secondary mb-4">{{ work.title }}</p>
 <form method="post" class="veqta-panel p-4">
-  {% csrf_token %}{% include "portal/components/form_fields.html" %}
+  {% csrf_token %}
+  {% if completion %}{% include "work/completion_fields.html" %}{% else %}{% include "portal/components/form_fields.html" %}{% endif %}
   <div class="d-flex gap-2 flex-wrap"><button class="btn btn-primary" type="submit">Подтвердить</button><a class="btn btn-outline-secondary" href="{% url 'work:detail' work.pk %}">Отмена</a></div>
 </form>
 {% endblock %}

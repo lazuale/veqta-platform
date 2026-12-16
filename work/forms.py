@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -10,7 +10,8 @@ from common.identifiers import IdentifierField
 from directories.models import Direction
 from portal.forms import BootstrapFields
 
-from .models import CancellationKind, Work, WorkStatus
+from . import services
+from .models import CancellationKind, EventKind, Work, WorkEventDocument, WorkStatus
 
 User = get_user_model()
 
@@ -75,8 +76,6 @@ class RegistrationForm(WorkForm):
     def clean(self):
         data = super().clean()
         if data.get("already_completed"):
-            if not data.get("result"):
-                self.add_error("result", "Зафиксируйте фактический результат.")
             if not data.get("completed_on"):
                 data["completed_on"] = timezone.localdate()
             elif data["completed_on"] > timezone.localdate():
@@ -106,16 +105,44 @@ class ActionForm(BootstrapFields, forms.Form):
         self.initial["revision"] = work.revision
 
 
+class ResultOriginalField(forms.ModelMultipleChoiceField):
+    def label_from_instance(self, document):
+        return f"№{document.pk} · {document.title} · {document.original_filename}"
+
+
 class CompleteForm(ActionForm):
-    text = forms.CharField(label="Результат", widget=forms.Textarea(attrs={"rows": 4}))
+    text = forms.CharField(label="Текст результата", required=False, widget=forms.Textarea(attrs={"rows": 4}))
+    documents = ResultOriginalField(
+        label="Подтверждающие оригиналы", queryset=None, required=False, widget=forms.CheckboxSelectMultiple,
+        error_messages={"invalid_choice": "Выберите оригиналы этой работы с назначением «Результат»."},
+    )
     completed_on = forms.DateField(
         label="Дата выполнения", initial=timezone.localdate,
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
 
+    def __init__(self, *args, work, actor=None, **kwargs):
+        super().__init__(*args, work=work, **kwargs)
+        originals = services.result_originals(work)
+        choices = self.fields["documents"]
+        replay_key = None
+        if self.is_bound and actor is not None:
+            try:
+                replay_key = UUID(self.data.get("command_key", ""))
+            except ValueError:
+                pass
+        if replay_key is not None:
+            previous = WorkEventDocument.objects.filter(
+                event__work=work, event__actor=actor, event__kind=EventKind.COMPLETED,
+                event__command_key=replay_key,
+            ).values("document_id")
+            originals |= originals.model.objects.filter(pk__in=previous)
+        choices.queryset = originals.select_related("document_type").order_by("pk")
+        choices.widget.attrs["class"] = "form-check-input"
+
     def clean_completed_on(self):
         value = self.cleaned_data["completed_on"]
-        if value > timezone.localdate():
+        if value is not None and value > timezone.localdate():
             raise forms.ValidationError("Дата выполнения не может быть будущей.")
         return value
 

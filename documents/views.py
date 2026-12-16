@@ -11,6 +11,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from common.identifiers import normalized_identifier
 from work import services as work_services
+from work.forms import ActionForm, CompleteForm
 from work.models import Work, WorkDocument, WorkStatus
 
 from . import batch, corrections, links, services, storage
@@ -361,37 +362,75 @@ def register_batch(request, work_pk):
 @require_http_methods(["GET", "POST"])
 def batch_result(request, key):
     registration = get_object_or_404(ArchiveBatch.objects.select_related("work"), pk=key)
-    actor_owns_batch = registration.actor_id == request.user.pk
+    work = registration.work
+    actor = request.user
+    actor_owns_batch = registration.actor_id == actor.pk
     form = BatchItemForm()
+    completion = withdrawal = None
     status = 200
     if request.method == "POST":
-        if not actor_owns_batch:
-            raise PermissionDenied
-        try:
-            if "item" not in request.POST:
-                batch.resume(request.user, key)
+        action = request.POST.get("action")
+        if action in ("complete", "withdraw") and "item" not in request.POST:
+            if action == "complete":
+                completion = decision = CompleteForm(request.POST, work=work, actor=actor)
             else:
-                form = BatchItemForm(request.POST, request.FILES)
-                if not form.is_valid():
-                    raise ValidationError("Проверьте выбранное действие и файл.")
+                withdrawal = decision = ActionForm(request.POST, work=work, auto_id="withdraw_%s")
+            if decision.is_valid():
+                data = decision.cleaned_data
                 try:
-                    item_key = UUID(request.POST["item"])
-                except ValueError as exc:
-                    raise ValidationError("Недопустимый ключ файла.") from exc
-                data = form.cleaned_data
-                batch.resume(
-                    request.user, key, item_key,
-                    upload=data["original"] if data["action"] == "retry" else None,
-                    reuse=data["reuse"] if data["action"] == "reuse" else None,
-                    discard=data["action"] == "discard", confirm=data["confirm"],
-                )
-        except ValidationError as exc:
-            form.add_error(None, exc)
+                    batch.resolve(
+                        actor, key, data["command_key"], data["revision"], action,
+                        text=data.get("text", ""), completed_on=data.get("completed_on"),
+                        document_ids=[document.pk for document in data.get("documents", ())],
+                    )
+                except ValidationError as exc:
+                    decision.add_error(None, exc)
+                else:
+                    return redirect("documents:batch", key=key)
             status = 409
         else:
-            return redirect("documents:batch", key=key)
+            if not actor_owns_batch:
+                raise PermissionDenied
+            try:
+                if "item" not in request.POST:
+                    batch.resume(actor, key)
+                else:
+                    form = BatchItemForm(request.POST, request.FILES)
+                    if not form.is_valid():
+                        raise ValidationError("Проверьте выбранное действие и файл.")
+                    try:
+                        item_key = UUID(request.POST["item"])
+                    except ValueError as exc:
+                        raise ValidationError("Недопустимый ключ файла.") from exc
+                    data = form.cleaned_data
+                    batch.resume(
+                        actor, key, item_key, upload=data["original"] if data["action"] == "retry" else None,
+                        reuse=data["reuse"] if data["action"] == "reuse" else None,
+                        discard=data["action"] == "discard", confirm=data["confirm"],
+                    )
+            except ValidationError as exc:
+                form.add_error(None, exc)
+                status = 409
+            else:
+                return redirect("documents:batch", key=key)
         registration.refresh_from_db()
+
+    items = batch.item_states(registration, suggestions=actor_owns_batch)
+    pending = any(item["state"] == "pending" for item in items)
+    intended_date = registration.payload["completed_on"]
+    resolution_needed = registration.active and bool(intended_date) and not pending
+    if resolution_needed:
+        if completion is None and work_services.can_finish(actor, work, registration.pk):
+            completion = CompleteForm(
+                work=work, actor=actor, initial={
+                    "text": registration.payload["result"], "completed_on": intended_date,
+                    "documents": batch.result_ids(items),
+                },
+            )
+        if withdrawal is None and (actor_owns_batch or work_services.can_manage(actor, work)):
+            withdrawal = ActionForm(work=work, auto_id="withdraw_%s")
     return render(request, "documents/batch_result.html", {
-        "registration": registration, "items": batch.item_states(registration, suggestions=actor_owns_batch),
+        "registration": registration, "items": items, "pending": pending,
         "actor_owns_batch": actor_owns_batch, "form": form,
+        "resolution_needed": resolution_needed, "completion": completion, "withdrawal": withdrawal,
     }, status=status)

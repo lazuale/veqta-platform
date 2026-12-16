@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError
+from django.contrib.auth.models import Permission
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connections, transaction
 from django.test import TransactionTestCase
@@ -272,3 +273,146 @@ class ArchiveBatchTests(TransactionTestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             ArchiveBatch.objects.filter(work=work).update(active=True)
             ArchiveBatch.objects.create(id=uuid4(), work=work, actor=self.actor, payload={})
+
+    def test_document_only_registration_resolves_only_selected_rows_after_reuse(self):
+        old = (uuid4(), "existing.pdf", b"duplicate", {})
+        self.assertEqual(self.client.post(self.url, self.form([old], key=uuid4())).status_code, 302)
+        reused = Document.objects.get()
+        selected = (uuid4(), "reused.pdf", b"duplicate", {"role": "result", "includes_result": "on"})
+        extra = (uuid4(), "extra.pdf", b"independent", {"role": "result"})
+        replacement = get_user_model().objects.create_user(username="initial-assignee")
+        data = self.form([extra, selected], completed=True)
+        data.update(result="", assignee=replacement.pk)
+        self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        work = registration.work
+        self.assertEqual(work.status, WorkStatus.OPEN)
+        self.assertEqual(work.document_links.count(), 1)
+        self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
+        self.assertRedirects(self.item_action(selected, "reuse", reuse=reused.pk), self.result_url())
+        work.refresh_from_db()
+        completion = work.events.get(kind=EventKind.COMPLETED)
+        self.assertEqual(work.status, WorkStatus.COMPLETED)
+        self.assertEqual(completion.actor_id, self.actor.pk)
+        self.assertEqual(completion.document_links.get().document_id, reused.pk)
+        self.assertEqual(completion.text, "")
+        data = self.form([selected, extra], completed=True)
+        data.update(result="", assignee=replacement.pk)
+        self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        self.assertEqual(work.events.filter(kind=EventKind.COMPLETED).count(), 1)
+
+    def test_excluded_proof_leaves_open_work_and_supports_explicit_registered_result(self):
+        selected = (uuid4(), "proof.pdf", b"duplicate", {"role": "result", "includes_result": "on"})
+        self.assertEqual(self.client.post(self.url, self.form([selected], key=uuid4())).status_code, 200)
+        unselected = (uuid4(), "extra.pdf", b"duplicate", {"role": "result"})
+        self.assertEqual(self.client.post(self.url, self.form([unselected], key=uuid4())).status_code, 302)
+        extra = (uuid4(), "other.pdf", b"eligible", {"role": "result"})
+        data = self.form([selected, extra], completed=True)
+        data["result"] = ""
+        self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        self.assertRedirects(self.item_action(selected, "discard"), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        work = registration.work
+        self.assertTrue(registration.active)
+        self.assertEqual(work.status, WorkStatus.OPEN)
+        self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
+        self.assertContains(self.client.get(self.result_url()), "Подтверждающие оригиналы")
+        payload = {
+            "command_key": uuid4(), "revision": work.revision, "action": "complete",
+            "completed_on": timezone.localdate(),
+            "documents": [work.document_links.get().document_id],
+        }
+        self.assertRedirects(self.client.post(self.result_url(), payload), self.result_url())
+        self.assertRedirects(self.client.post(self.result_url(), payload), self.result_url())
+        self.assertContains(
+            self.client.post(self.result_url(), {**payload, "text": "Изменённый повтор"}),
+            "Решение о завершении этой регистрации уже зафиксировано.", status_code=409,
+        )
+        self.assertEqual(work.events.get(kind=EventKind.COMPLETED).document_links.count(), 1)
+
+    def test_excluded_only_proof_can_release_intent_without_false_completion(self):
+        original = (uuid4(), "existing.pdf", b"duplicate", {})
+        self.assertEqual(self.client.post(self.url, self.form([original], key=uuid4())).status_code, 302)
+        excluded = (uuid4(), "proof.pdf", b"duplicate", {"role": "result", "includes_result": "on"})
+        data = self.form([excluded], completed=True)
+        data["result"] = ""
+        self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        self.assertRedirects(self.item_action(excluded, "discard"), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        self.assertTrue(registration.active)
+        work = registration.work
+        withdrawal = {"command_key": uuid4(), "revision": work.revision, "action": "withdraw"}
+        for _ in range(2):
+            self.assertRedirects(self.client.post(self.result_url(), withdrawal), self.result_url())
+        work.refresh_from_db()
+        registration.refresh_from_db()
+        self.assertFalse(registration.active)
+        self.assertEqual(work.status, WorkStatus.OPEN)
+        self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
+        self.assertFalse(work.document_links.exists())
+
+    def test_deferred_completion_revalidates_current_authority_after_reassignment(self):
+        original = (uuid4(), "existing.pdf", b"duplicate", {})
+        self.assertEqual(self.client.post(self.url, self.form([original], key=uuid4())).status_code, 302)
+        proof = (uuid4(), "proof.pdf", b"duplicate", {"role": "result", "includes_result": "on"})
+        data = self.form([proof], completed=True)
+        data["result"] = ""
+        self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        work = registration.work
+        next_assignee = get_user_model().objects.create_user(username="new-assignee")
+        permission = Permission.objects.get(codename="manage_work")
+        self.actor.user_permissions.add(permission)
+        work_services.act(next_assignee, work.pk, uuid4(), work.revision, EventKind.ASSIGNED)
+        self.actor.user_permissions.remove(permission)
+        self.assertRedirects(self.item_action(proof, "reuse", reuse=Document.objects.get().pk), self.result_url())
+        work.refresh_from_db()
+        self.assertEqual(work.status, WorkStatus.OPEN)
+        document = work.document_links.get().document
+        options = {"completed_on": timezone.localdate(), "document_ids": [document.pk]}
+
+        with self.assertRaises(PermissionDenied):
+            batch.resolve(self.actor, self.key, uuid4(), work.revision, "complete", **options)
+        self.actor.is_active = False
+        self.actor.save(update_fields=["is_active"])
+        with self.assertRaises(PermissionDenied):
+            batch.resolve(self.actor, self.key, uuid4(), work.revision, "withdraw")
+        self.client.force_login(next_assignee)
+        self.assertRedirects(self.client.post(self.result_url(), {
+            "action": "complete", "command_key": uuid4(), "revision": work.revision,
+            "completed_on": timezone.localdate(), "documents": [document.pk],
+        }), self.result_url())
+        completed = work.events.get(kind=EventKind.COMPLETED)
+        self.assertEqual(completed.actor_id, next_assignee.pk)
+        self.assertEqual(completed.document_links.get().document_id, document.pk)
+
+    def test_manager_can_resolve_processed_batch_with_text_after_author_deactivation(self):
+        proof = (uuid4(), "proof.pdf", b"registered", {"role": "result", "includes_result": "on"})
+        data = self.form([proof], completed=True)
+        data["result"] = ""
+        with patch("documents.batch.try_finish"):
+            self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        work = registration.work
+        self.assertEqual(len(batch.result_ids(batch.item_states(registration))), 1)
+        self.actor.is_active = False
+        self.actor.save(update_fields=["is_active"])
+        # A stale User object from before deactivation cannot authorize finalization.
+        self.actor.is_active = True
+        batch.resume(self.actor, self.key)
+        registration.refresh_from_db()
+        self.assertTrue(registration.active)
+        self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
+
+        manager = get_user_model().objects.create_user(username="completion-manager")
+        manager.user_permissions.add(Permission.objects.get(codename="manage_work"))
+        self.client.force_login(manager)
+        self.assertRedirects(self.client.post(self.result_url(), {
+            "action": "complete", "command_key": uuid4(), "revision": work.revision,
+            "completed_on": timezone.localdate(), "text": "Результат сверки зафиксирован",
+        }), self.result_url())
+        completed = work.events.get(kind=EventKind.COMPLETED)
+        self.assertEqual(completed.text, "Результат сверки зафиксирован")
+        self.assertEqual(completed.actor_id, manager.pk)
+        self.assertFalse(completed.document_links.exists())
+        self.assertEqual(work.document_links.count(), 1)

@@ -6,13 +6,23 @@ import json
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from common.context import lock_choices, locked_context
 from common.identifiers import normalized_identifier
 from directories.models import Operation
 
-from .models import CancellationKind, EventKind, Work, WorkEvent, WorkIdentifier, WorkStatus
+from .models import (
+    CancellationKind,
+    DocumentRole,
+    EventKind,
+    Work,
+    WorkEvent,
+    WorkEventDocument,
+    WorkIdentifier,
+    WorkStatus,
+)
 
 User = get_user_model()
 CONTEXT_KEYS = (
@@ -33,14 +43,15 @@ def fingerprint(data):
     ).hexdigest()
 
 
-def replay(actor, key, kind, digest, work_id=None):
+def replay(actor, key, kind, digest, work_id=None, *, legacy_digest=None):
     event = WorkEvent.objects.filter(command_key=key).first()
     if event is None:
         return None
     if (
         event.actor_id != actor.pk or event.kind != kind
         or (work_id is not None and event.work_id != work_id)
-        or event.details.get("fingerprint") != digest
+        or (event.details.get("fingerprint") != digest
+            and (legacy_digest is None or event.details.get("fingerprint") != legacy_digest))
     ):
         raise ValidationError("Ключ операции уже использован для другого действия.")
     return event.work
@@ -124,20 +135,80 @@ def check_archive_idle(work):
         raise ValidationError("Сначала завершите регистрацию документов или выполните сверку архива.")
 
 
-def finish(work, actor, result, completed_on, *, key=None, digest=None):
+def can_finish(actor, work, registration_key=None):
+    if can_manage(actor, work):
+        return True
+    if not actor.is_active or registration_key is None:
+        return False
+    # The initial registration may record a completed fact even with a different assignee.
+    registration = work.events.filter(
+        kind=EventKind.REGISTERED, command_key=registration_key, actor=actor,
+    ).first()
+    if registration is None:
+        return False
+    assignee = registration.details["context"]["assignee"]
+    return work.assignee_id == (assignee["id"] if assignee else None) and not work.events.filter(
+        Q(kind=EventKind.ASSIGNED) | Q(kind=EventKind.EDITED, details__changes__has_key="assignee"),
+    ).exists()
+
+
+def result_originals(work):
+    from documents.models import Document
+
+    links = work.document_links.filter(role=DocumentRole.RESULT).values("document_id")
+    return Document.objects.filter(pk__in=links)
+
+
+def validate_completion(text, completed_on, has_documents):
+    if completed_on is None or completed_on > timezone.localdate():
+        raise ValidationError("Укажите действительную дату выполнения.")
+    if not text.strip() and not has_documents:
+        raise ValidationError("Укажите текст результата или выберите подтверждающий оригинал.")
+
+
+def result_snapshot(document):
+    context = [document.direction.name]
+    context.extend(item.name for item in document.organizations.all())
+    context.extend(item.name for item in document.sites.all())
+    if document.period_start:
+        context.append(f"{document.period_start:%d.%m.%Y}–{document.period_end:%d.%m.%Y}")
+    return {"title": document.title, "filename": document.original_filename, "context": " · ".join(context)}
+
+
+def finish(work, actor, result, completed_on, *, document_ids=(), registration_key=None, key=None, digest=None):
+    """Called within the transaction that locked Work and the current actor or created Work."""
+    if not can_finish(actor, work, registration_key):
+        raise PermissionDenied
+    if work.status != WorkStatus.OPEN:
+        raise ValidationError("Работа уже закрыта.")
     check_archive_idle(work)
-    if not result.strip() or completed_on is None or completed_on > timezone.localdate():
-        raise ValidationError("Укажите результат и действительную дату выполнения.")
+    result = result.strip()
+    wanted = set(document_ids)
+    validate_completion(result, completed_on, bool(wanted))
+    documents = list(
+        result_originals(work).filter(pk__in=wanted).order_by("pk")
+        .select_for_update().prefetch_related("document_type", "direction", "organizations", "sites")
+    )
+    if len(documents) != len(wanted):
+        raise ValidationError("Выберите зарегистрированные оригиналы этой работы с назначением «Результат».")
+    details = {}
+    if documents:
+        details["originals"] = {
+            str(document.pk): result_snapshot(document) for document in documents
+        }
+    completed = event(
+        work, actor, EventKind.COMPLETED, key=key, digest=digest,
+        text=result, occurred_on=completed_on, details=details,
+    )
+    WorkEventDocument.objects.bulk_create([
+        WorkEventDocument(event=completed, document=document) for document in documents
+    ])
     work.status = WorkStatus.COMPLETED
     work.completed_on = completed_on
-    work.closed_at = timezone.now()
+    work.closed_at = completed.recorded_at
     work.closed_by = actor
     work.revision += 1
     work.save(update_fields=["status", "completed_on", "closed_at", "closed_by", "revision"])
-    event(
-        work, actor, EventKind.COMPLETED, key=key, digest=digest,
-        text=result, occurred_on=completed_on,
-    )
 
 
 def register(actor, key, data, *, result="", completed_on=None):
@@ -154,7 +225,7 @@ def register(actor, key, data, *, result="", completed_on=None):
             event(work, actor, EventKind.REGISTERED, key=key, digest=digest,
                   details={"context": snapshot(work)})
             if completed_on is not None or result:
-                finish(work, actor, result, completed_on)
+                finish(work, actor, result, completed_on, registration_key=key)
             return work
     except IntegrityError:
         previous = replay(actor, key, EventKind.REGISTERED, digest)
@@ -201,14 +272,22 @@ def edit(actor, work_id, key, revision, data):
 
 
 @transaction.atomic
-def act(actor, work_id, key, revision, kind, *, text="", completed_on=None, cancellation_kind=""):
+def act(
+    actor, work_id, key, revision, kind, *, text="", completed_on=None, cancellation_kind="", document_ids=(),
+):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor = locked_actor(actor)
-    digest = fingerprint({
+    parameters = {
         "revision": revision, "text": text, "completed_on": completed_on,
         "cancellation_kind": cancellation_kind,
-    })
-    previous = replay(actor, key, kind, digest, work_id)
+    }
+    legacy_digest = None
+    if kind == EventKind.COMPLETED:
+        if not document_ids:
+            legacy_digest = fingerprint(parameters)
+        parameters.update(work=work_id, text=text.strip(), document_ids=sorted(set(document_ids)))
+    digest = fingerprint(parameters)
+    previous = replay(actor, key, kind, digest, work_id, legacy_digest=legacy_digest)
     if previous:
         return previous
     if kind not in (EventKind.COMMENT, EventKind.ASSIGNED) and not can_manage(actor, work):
@@ -216,14 +295,14 @@ def act(actor, work_id, key, revision, kind, *, text="", completed_on=None, canc
     if kind != EventKind.COMMENT:
         check_revision(work, revision)
     if (
-        kind in (EventKind.COMPLETED, EventKind.CANCELLED, EventKind.ASSIGNED)
+        kind in (EventKind.CANCELLED, EventKind.ASSIGNED)
         and work.status != WorkStatus.OPEN
     ):
         raise ValidationError("Работа уже закрыта.")
     if kind in (EventKind.COMMENT, EventKind.CANCELLED, EventKind.REOPENED) and not text.strip():
         raise ValidationError("Укажите содержание действия.")
     if kind == EventKind.COMPLETED:
-        finish(work, actor, text, completed_on, key=key, digest=digest)
+        finish(work, actor, text, completed_on, document_ids=document_ids, key=key, digest=digest)
         return work
     details = {}
     if kind == EventKind.CANCELLED:

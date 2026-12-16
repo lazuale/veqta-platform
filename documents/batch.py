@@ -10,7 +10,7 @@ from django.db import transaction
 
 from common.context import classifier_ids
 from work import services as work_services
-from work.models import Work, WorkEvent
+from work.models import DocumentRole, Work, WorkEvent
 
 from . import services, storage
 from .models import ArchiveBatch, ArchiveOperation, ArchiveState, AttachmentReceipt, Document
@@ -39,8 +39,9 @@ def prepare(originals):
             "key": str(key), "name": upload.name, "size": size, "sha256": digest,
             "overrides": {
                 name: value.isoformat() if isinstance(value, date) else value
-                for name, value in data.items()
+                for name, value in data.items() if name != "includes_result"
             },
+            **({"includes_result": True} if data.get("includes_result") else {}),
         })
     return items, uploads
 
@@ -68,6 +69,15 @@ def begin(actor, key, work_id, work_data, items, *, result, completed_on):
         if previous.actor_id != actor.pk or previous.payload["fingerprint"] != digest:
             raise services.ArchiveConflict("Ключ регистрации уже использован для другого запроса.")
         return previous, previous.work
+    selected = [item for item in items if item.get("includes_result")]
+    if work_id is not None and (completed_on is not None or result):
+        raise ValidationError("Завершите существующую работу из её карточки.")
+    if selected and (work_id is not None or completed_on is None):
+        raise ValidationError("Подтвердите, что работа уже выполнена, чтобы указать подтверждающие файлы.")
+    if any(item["overrides"]["role"] != DocumentRole.RESULT for item in selected):
+        raise ValidationError("Для подтверждающих файлов выберите назначение «Результат».")
+    if completed_on is not None or result:
+        work_services.validate_completion(result, completed_on, bool(selected))
     if work_id is None:
         if items and WorkEvent.objects.filter(command_key=key).exists():
             raise services.ArchiveConflict("Работа уже зарегистрирована по этому ключу без группы.")
@@ -139,19 +149,93 @@ def item_states(batch, *, suggestions=False):
     return results
 
 
-def finish(batch):
-    if not batch.active or any(item["state"] == "pending" for item in item_states(batch)):
+def result_ids(items):
+    return sorted({
+        item["document_id"] for item in items if item.get("includes_result") and item["document_id"] is not None
+    })
+
+
+@transaction.atomic(durable=True)
+def finish(batch, actor, *, resolution=None):
+    if resolution is None and not batch.active:
         return
-    with transaction.atomic(durable=True):
-        work = Work.objects.select_for_update().get(pk=batch.work_id)
-        actor = work_services.locked_actor(batch.actor)
-        services.check_work(work)
-        batch.active = False
-        batch.save(update_fields=["active"])
-        if batch.payload["completed_on"]:
-            work_services.finish(
-                work, actor, batch.payload["result"], date.fromisoformat(batch.payload["completed_on"]),
-            )
+    work = Work.objects.select_for_update().get(pk=batch.work_id)
+    actor = work_services.locked_actor(actor)
+    if resolution is not None:
+        previous = batch.payload.get("completion_resolution")
+        if previous is not None:
+            if (previous["key"], previous["actor"], previous["fingerprint"]) == (
+                str(resolution["key"]), actor.pk, resolution["fingerprint"],
+            ):
+                return
+            raise services.ArchiveConflict("Решение о завершении этой регистрации уже зафиксировано.")
+        if not batch.active:
+            raise services.ArchiveConflict("Регистрация уже обработана.")
+    services.check_work(work)
+    items = item_states(batch)
+    if any(item["state"] == "pending" for item in items):
+        if resolution is not None:
+            raise services.ArchiveConflict("Сначала обработайте оставшиеся файлы.")
+        return
+
+    intended_date = batch.payload["completed_on"]
+    if resolution is not None:
+        if not intended_date:
+            raise services.ArchiveConflict("Для этой регистрации завершение не запрашивалось.")
+        work_services.check_revision(work, resolution["revision"])
+        if resolution["mode"] == "withdraw" and actor.pk != batch.actor_id and not work_services.can_manage(actor, work):
+            raise PermissionDenied
+
+    # Release the batch guard within the same transaction as the outcome.
+    ArchiveBatch.objects.filter(pk=batch.pk).update(active=False)
+    if intended_date and (resolution is None or resolution["mode"] == "complete"):
+        if resolution is None:
+            text = batch.payload["result"]
+            completed_on = date.fromisoformat(intended_date)
+            originals = result_ids(items)
+            key = digest = None
+        else:
+            text, completed_on = resolution["text"], resolution["completed_on"]
+            originals = resolution["document_ids"]
+            key, digest = resolution["key"], resolution["fingerprint"]
+            if WorkEvent.objects.filter(command_key=key).exists():
+                raise services.ArchiveConflict("Ключ завершения уже использован для другого действия.")
+        work_services.finish(
+            work, actor, text, completed_on, document_ids=originals,
+            registration_key=batch.pk, key=key, digest=digest,
+        )
+    if resolution is not None:
+        batch.payload = {
+            **batch.payload,
+            "completion_resolution": {
+                "key": str(resolution["key"]), "actor": actor.pk,
+                "fingerprint": resolution["fingerprint"], "mode": resolution["mode"],
+            },
+        }
+        batch.save(update_fields=["payload"])
+    batch.active = False
+
+
+def try_finish(batch, actor):
+    try:
+        finish(batch, actor)
+    except (ValidationError, PermissionDenied):
+        if not batch.payload["completed_on"]:
+            raise
+        # The files are already durable. The remaining intent is resolved on the batch page.
+
+
+def resolve(actor, key, command_key, revision, mode, *, text="", completed_on=None, document_ids=()):
+    if mode not in ("complete", "withdraw"):
+        raise ValidationError("Выберите способ завершения регистрации.")
+    with services.operation_lock(key):
+        batch = ArchiveBatch.objects.get(pk=key)
+        resolution = {
+            "mode": mode, "work_id": batch.work_id, "revision": revision,
+            "text": text.strip(), "completed_on": completed_on, "document_ids": sorted(set(document_ids)),
+        }
+        digest = work_services.fingerprint(resolution)
+        finish(batch, actor, resolution={**resolution, "key": command_key, "fingerprint": digest})
 
 
 def registration_data(item):
@@ -231,7 +315,7 @@ def submit(actor, key, originals, *, work_id=None, work_data=None, result="", co
                 upload, size, sha256 = uploads[item["key"]]
                 if not item.get("discarded"):
                     process_item(batch, item, upload=upload, inspected=(size, sha256))
-            finish(batch)
+            try_finish(batch, actor)
         return batch, work
 
 
@@ -248,4 +332,4 @@ def resume(actor, key, item_key=None, **kwargs):
                 apply_item(batch, item, **kwargs)
                 return
             process_item(batch, item, **kwargs)
-        finish(batch)
+        try_finish(batch, actor)

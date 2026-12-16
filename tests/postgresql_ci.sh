@@ -104,6 +104,7 @@ for statement in (
     "DELETE FROM documents_archiveoperation WHERE false",
     "UPDATE work_workdocument SET role = role WHERE false",
     "DELETE FROM work_workeventdocument WHERE false",
+    "UPDATE work_workeventdocument SET document_id = document_id WHERE false",
     "DELETE FROM documents_archivebatch WHERE false",
     "UPDATE documents_archivebatch SET work_id = work_id WHERE false",
     "UPDATE documents_attachmentreceipt SET role = role WHERE false",
@@ -236,4 +237,37 @@ assert registration.work.document_links.count() == 2
 assert ArchiveOperation.objects.filter(work=registration.work, state="done").count() == 2
 assert client.get(response.url).status_code == 200
 print("Runtime batch registration and deferred completion: PASS")
+
+from django.utils import timezone
+from work.models import EventKind
+
+link = WorkDocument.objects.get(document=document, work=work)
+links.correct_link(user, work.pk, document.pk, link.pk, work.pk, "result", uuid4(), "Подтверждающий акт")
+work.refresh_from_db()
+completion_key = uuid4()
+complete_url = reverse("work:action", args=[work.pk, "complete"])
+form = {
+    "command_key": completion_key, "revision": work.revision,
+    "completed_on": timezone.localdate(), "documents": [document.pk],
+}
+for _ in range(2):
+    response = client.post(complete_url, form)
+    assert response.status_code == 302, response.content[:4000]
+work.refresh_from_db()
+event = work.events.get(kind=EventKind.COMPLETED)
+assert work.status == WorkStatus.COMPLETED and event.text == ""
+assert event.document_links.get().document_id == document.pk
+assert event.details["originals"][str(document.pk)]["filename"] == "runtime.pdf"
+for statement, value in (
+    ("UPDATE work_workevent SET text = 'changed' WHERE id = %s", event.pk),
+    ("DELETE FROM work_workeventdocument WHERE event_id = %s", event.pk),
+):
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(statement, [value])
+    except DatabaseError as exc:
+        assert exc.__cause__.sqlstate == "42501", str(exc)
+    else:
+        raise AssertionError(f"Runtime unexpectedly allowed: {statement}")
+print("Runtime documented completion, replay and historical protection: PASS")
 PY

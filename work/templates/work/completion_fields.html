@@ -1,0 +1,19 @@
+{% include "portal/components/form_errors.html" %}
+{% for field in form %}
+  {% if field.name == "documents" %}
+    <fieldset class="mb-3">
+      <legend class="fs-6">{{ field.label }}</legend>
+      {% for choice in field %}
+      <div class="form-check">
+        {{ choice.tag }}
+        <label class="form-check-label" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+      </div>
+      {% empty %}
+      <p class="text-body-secondary mb-0">В этой работе пока нет оригиналов с назначением «Результат». Укажите текст результата или исправьте назначение в карточке работы.</p>
+      {% endfor %}
+      {% if field.errors %}<div class="text-danger small mt-1" role="alert">{{ field.errors }}</div>{% endif %}
+    </fieldset>
+  {% else %}
+    {% include "portal/components/field.html" %}
+  {% endif %}
+{% endfor %}

@@ -147,6 +147,8 @@ class ArchiveFilterForm(BootstrapFields, forms.Form):
 
 
 class BatchOriginalForm(OriginalForm):
+    includes_result = forms.BooleanField(label="Включить в результат выполнения", required=False)
+
     own_organizations = forms.BooleanField(label="Уточнить организации", required=False)
     own_sites = forms.BooleanField(label="Уточнить участки", required=False)
     own_period = forms.BooleanField(label="Уточнить отчётный период", required=False)
@@ -167,6 +169,8 @@ class BatchOriginalForm(OriginalForm):
     def payload(self):
         data = self.cleaned_data
         values = self.document_payload()
+        if data["includes_result"]:
+            values["includes_result"] = True
         if data["direction"]:
             values["direction_id"] = data["direction"].pk
         for name in ("organizations", "sites"):

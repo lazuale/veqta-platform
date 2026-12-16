@@ -25,7 +25,12 @@
   </div>
 </section>
 {% if result %}
-<section class="veqta-panel p-3 mb-3"><h2>Результат</h2><p>{{ result.text|linebreaksbr }}</p><p class="text-body-secondary mb-0">Выполнено {{ work.completed_on|date:"d.m.Y" }} · {{ work.closed_by }}</p></section>
+<section class="veqta-panel p-3 mb-3">
+  <h2>Результат</h2>
+  <p class="text-body-secondary">Выполнено {{ result.occurred_on|date:"d.m.Y" }} · {{ result.actor }}</p>
+  {% if result.text %}<p>{{ result.text|linebreaksbr }}</p>{% endif %}
+  {% include "work/completion_originals.html" with completion=result only %}
+</section>
 {% endif %}
 {% include "documents/work_links.html" %}
 <section class="veqta-panel" aria-labelledby="history-title">
@@ -35,16 +40,20 @@
     <button class="btn btn-outline-secondary" type="submit">Добавить комментарий</button>
   </form>
   {% for item in events %}
-  <article class="p-3 border-bottom">
+  <article class="p-3 border-bottom{% if item.kind == "document_historical" %} bg-body-tertiary{% endif %}">
     <div class="d-flex justify-content-between gap-2 flex-wrap"><strong>{{ item.get_kind_display }}</strong><span class="text-body-secondary small">{{ item.recorded_at|date:"d.m.Y H:i" }} · {{ item.actor }}</span></div>
     {% if item.occurred_on %}<div class="small text-body-secondary">Фактическая дата: {{ item.occurred_on|date:"d.m.Y" }}</div>{% endif %}
     {% if item.text %}<p class="mb-1 mt-2">{{ item.text|linebreaksbr }}</p>{% endif %}
     {% if item.details.link_change %}
     <p class="mb-1">Было: работа №{{ item.details.link_change.old.work }}, {{ item.details.link_change.old.display }}. Стало: работа №{{ item.details.link_change.new.work }}, {{ item.details.link_change.new.display }}.</p>
     {% endif %}
-    {% for link in item.document_links.all %}
-    <p class="mb-1 mt-2"><a href="{% url 'documents:detail' link.document_id %}">{{ item.details.document.filename }}</a> · {{ item.details.role_display }}</p>
-    {% endfor %}
+    {% if item.kind == "completed" %}
+      {% include "work/completion_originals.html" with completion=item only %}
+    {% else %}
+      {% for link in item.document_links.all %}
+      <p class="mb-1 mt-2"><a href="{% url 'documents:detail' link.document_id %}">{{ item.details.document.filename }}</a> · {{ item.details.role_display }}</p>
+      {% endfor %}
+    {% endif %}
     {% if item.details.changes %}<details class="mt-2"><summary class="text-body-secondary">Изменённые реквизиты</summary><dl class="small mt-2 mb-0">{% for field, change in item.details.changes.items %}<dt>{{ field }}</dt><dd>{{ change.old|default_if_none:"—" }} → {{ change.new|default_if_none:"—" }}</dd>{% endfor %}</dl></details>{% endif %}
   </article>
   {% endfor %}
