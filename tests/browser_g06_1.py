@@ -120,7 +120,7 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             return
         if not page.evaluate("() => Boolean(window.axe)"):
             page.add_script_tag(path=path)
-        report = page.evaluate("""async () => {
+        report = page.evaluate(r"""async () => {
             const result = await axe.run(document, {
                 runOnly: {type: 'tag', values: [
                     'wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'
