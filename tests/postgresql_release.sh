@@ -661,3 +661,11 @@ for expected in \
 done
 printf '%s\n' "$drift"
 echo 'Проверка дрейфа физических гарантий: PASS'
+
+# Browser acceptance is opt-in and runs only after all mandatory backend checks.
+# Reuse the isolated test database; do not touch the deliberately drifted DEV schema.
+if [[ ${VEQTA_BROWSER_G06:-0} == 1 ]]; then
+    export DB_PASSWORD=$migrator_password DB_USER=svc_platform_dev_migrator
+    export DJANGO_SETTINGS_MODULE=config.migration
+    python manage.py test tests.browser_g06_1 --settings=tests.settings --keepdb --noinput --verbosity 2
+fi

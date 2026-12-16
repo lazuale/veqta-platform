@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      browser_g06:
+        description: Run isolated G06.1 browser acceptance
+        type: boolean
+        default: false
       perf_ci:
         description: Run isolated engineering performance diagnostics
         type: boolean
@@ -90,8 +94,16 @@ jobs:
           python -m compileall -q config accounts directories portal tasks documents scripts tests
           for script in scripts/*.sh tests/*.sh; do bash -n "$script"; done
           sudo bash tests/linux_permissions.sh
+      - name: Install isolated browser tools
+        if: ${{ inputs.browser_g06 || contains(github.event.head_commit.message || '', '[g06-browser]') }}
+        run: |
+          python -m pip install --no-deps playwright==1.57.0 pyee==13.0.1 greenlet==3.5.1
+          python -m pip check
+          python -m playwright install --with-deps chromium
       - name: PostgreSQL cold start, permissions, Django and restore
         env:
+          VEQTA_BROWSER_G06: ${{ (inputs.browser_g06 || contains(github.event.head_commit.message || '', '[g06-browser]')) && '1' || '0' }}
+          BROWSER_ARTIFACT_DIR: ${{ runner.temp }}/veqta-g06-browser
           VEQTA_PERF_CI: ${{ (inputs.perf_ci || inputs.perf_p1 || inputs.perf_p2 || inputs.perf_p3 || inputs.perf_p4 || inputs.perf_p5 || inputs.perf_p6 || contains(github.event.head_commit.message || '', '[perf-p6-ci]') || contains(github.event.head_commit.message || '', '[perf-p5-ci]') || contains(github.event.head_commit.message || '', '[perf-p3-ci]') || contains(github.event.head_commit.message || '', '[perf-p4-ci]')) && '1' || '0' }}
           VEQTA_PERF_P1: ${{ inputs.perf_p1 && '1' || '0' }}
           VEQTA_PERF_P2: ${{ inputs.perf_p2 && '1' || '0' }}
@@ -100,3 +112,11 @@ jobs:
           VEQTA_PERF_P5: ${{ (inputs.perf_p5 || contains(github.event.head_commit.message || '', '[perf-p5-ci]')) && '1' || '0' }}
           VEQTA_PERF_P6: ${{ (inputs.perf_p6 || contains(github.event.head_commit.message || '', '[perf-p6-ci]')) && '1' || '0' }}
         run: bash tests/postgresql_release.sh
+      - name: Save G06.1 browser evidence
+        if: ${{ always() && (inputs.browser_g06 || contains(github.event.head_commit.message || '', '[g06-browser]')) }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: g06-1-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/veqta-g06-browser
+          if-no-files-found: warn
+          retention-days: 14
