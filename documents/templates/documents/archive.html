@@ -3,7 +3,7 @@
 {% block content %}
 <section aria-labelledby="archive-title" hx-history="false">
     <header class="mb-4">
-        <h1 class="h3 mb-1" id="archive-title">Каталоги документов</h1>
+        <h1 class="vq-page-title mb-1" id="archive-title">Каталоги документов</h1>
         <p class="text-body-secondary mb-0">Зарегистрированные пути оригиналов. Наличие файлов на Samba здесь не проверяется.</p>
     </header>
     {% include "documents/archive_nav.html" with browsing=True %}
@@ -28,7 +28,7 @@
     {% endif %}
     {% if folder_links %}
         <section class="card mb-3" aria-labelledby="archive-folders">
-            <h2 class="card-header h6 mb-0" id="archive-folders">Каталоги</h2>
+            <h2 class="card-header h6 mb-0" id="archive-folders">Каталоги <span class="small text-body-secondary fw-normal">({{ folder_page.paginator.count }})</span></h2>
             <div class="list-group list-group-flush">
                 {% for name, url in folder_links %}
                     <a class="list-group-item list-group-item-action text-break" href="{{ url }}">{{ name }}</a>
@@ -47,10 +47,10 @@
     {% endif %}
     {% if page.object_list %}
         <section class="card" aria-labelledby="archive-originals">
-            <h2 class="card-header h6 mb-0" id="archive-originals">Документы</h2>
+            <h2 class="card-header h6 mb-0" id="archive-originals">Документы <span class="small text-body-secondary fw-normal">({{ page.paginator.count }})</span></h2>
             <div class="list-group list-group-flush">
                 {% for document in page %}
-                    <a class="list-group-item list-group-item-action text-break" href="{% url 'documents:detail' document.pk %}">
+                    <a class="list-group-item list-group-item-action text-break" href="{% url 'documents:detail' document.pk %}{% querystring origin="archive" %}">
                         <span class="fw-semibold">{{ document.entry_name }}</span>
                         {% if document.replaced_by_id %}<span class="badge text-bg-secondary">Заменён</span>{% endif %}
                         <div class="small text-body-secondary">№ {{ document.pk }} · {{ document.title }} · {{ document.size_bytes|filesizeformat }}</div>

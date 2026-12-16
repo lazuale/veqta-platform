@@ -3,7 +3,7 @@
 {% block content %}
 <header class="mb-3">
     <a class="small link-secondary" href="{% url 'documents:detail' document.pk %}">Документ № {{ document.pk }}</a>
-    <h1 class="h3 mt-2">{% if deleting %}Удалить документ{% else %}Восстановить документ{% endif %}</h1>
+    <h1 class="vq-page-title mt-2">{% if deleting %}Удалить документ{% else %}Восстановить документ{% endif %}</h1>
     <p class="fw-semibold text-break mb-1">{{ document.title }}</p>
     <p class="text-body-secondary">
         {% if deleting %}Документ будет исключён из рабочего архива. Оригинал и история сохранятся, документ можно восстановить.
@@ -17,9 +17,7 @@
         {% if form.version.errors or form.non_field_errors %}
             <div class="alert alert-danger" role="alert">{{ form.version.errors }}{{ form.non_field_errors }}</div>
         {% endif %}
-        <label class="form-label" for="{{ form.reason.id_for_label }}">{{ form.reason.label }}</label>
-        {{ form.reason }}
-        {% if form.reason.errors %}<div class="small text-danger">{{ form.reason.errors }}</div>{% endif %}
+        {% include "documents/field.html" with field=form.reason %}
     </div>
     <div class="card-footer d-flex flex-wrap justify-content-end gap-2">
         <a class="btn btn-outline-secondary" href="{% url 'documents:detail' document.pk %}">Отмена</a>

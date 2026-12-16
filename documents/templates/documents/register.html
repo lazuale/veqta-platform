@@ -4,16 +4,16 @@
 <header class="mb-3">
     {% if source %}
         <a class="small link-secondary" href="{% url 'documents:detail' source.pk %}">Документ № {{ source.pk }}</a>
-        <h1 class="h3 mt-2">Заменить оригинал</h1>
+        <h1 class="vq-page-title mt-2">Заменить оригинал</h1>
         <p class="fw-semibold text-break mb-1">{{ source.title }}</p>
         <p class="text-body-secondary">Прежний оригинал сохранится с отметкой «Заменён». Новый получит собственный номер.</p>
     {% elif task %}
         <a class="small link-secondary" href="{% url 'tasks:detail' task.pk %}">З-{{ task.pk }} — {{ task.title }}</a>
-        <h1 class="h3 mt-2">Добавить оригинал к задаче</h1>
+        <h1 class="vq-page-title mt-2">Добавить оригинал к задаче</h1>
         <p class="text-body-secondary">Известный контекст подставлен; уточните принадлежность и реквизиты оригинала при необходимости.</p>
     {% else %}
         <a class="small link-secondary" href="{% url 'documents:index' %}">К документам</a>
-        <h1 class="h3 mt-2">Добавить документ</h1>
+        <h1 class="vq-page-title mt-2">Добавить документ</h1>
     {% endif %}
 </header>
 <form method="post" enctype="multipart/form-data" class="card" hx-history="false">
@@ -40,16 +40,18 @@
                 </ul>
             </div>
         {% endif %}
-        {% for field in form.visible_fields %}
-            <div class="mb-3">
-                <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
-                {{ field }}
-                {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
-                {% if field.errors %}<div class="small text-danger">{{ field.errors }}</div>{% endif %}
-            </div>
-        {% endfor %}
+        <div class="row g-3">
+            <div class="col-12">{% include "documents/field.html" with field=form.original %}</div>
+            <div class="col-12">{% include "documents/field.html" with field=form.title %}</div>
+            {% for field in form.visible_fields %}
+                {% if field.name != 'title' and field.name != 'original' %}
+                    <div class="{% if field.name == 'organizations' or field.name == 'reason' %}col-12{% else %}col-12 col-md-6{% endif %}">{% include "documents/field.html" %}</div>
+                {% endif %}
+            {% endfor %}
+        </div>
+        <p class="small text-body-secondary mt-3 mb-0">* Обязательные поля. Укажите дату документа или обе границы отчётного периода. При ошибке повторно выберите локальный файл.</p>
     </div>
-    <div class="card-footer d-flex justify-content-end gap-2">
+    <div class="card-footer d-flex flex-wrap justify-content-end gap-2">
         {% if source %}
             <a class="btn btn-outline-secondary" href="{% url 'documents:detail' source.pk %}">Отмена</a>
         {% elif task %}

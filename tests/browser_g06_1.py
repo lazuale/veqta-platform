@@ -1,24 +1,30 @@
 """G06: desktop Django HTTP, PostgreSQL, Chromium and accessibility reflow."""
+import hashlib
 import os
 import re
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from directories.models import Direction
-from documents.models import Document, DocumentType
+from documents.models import ArchivePolicy, Document, DocumentEvent, DocumentType
+from documents.registration import register_employee_original
+from documents.storage import stage_upload
 from tasks.document_operations import change_task_document
 from tasks.models import DocumentRole, Task, TaskEvent, TaskStatus
 from tasks.notifications import available_notifications
 from tasks.queries import workspace_counts
 from tasks.services import apply_command, register_task
+from tests.test_document_views import PNG
 from tests.test_tasks import registration, worker
 
 
@@ -544,3 +550,260 @@ class WorkspaceBrowserTests(StaticLiveServerTestCase):
             page.locator("#id_q").fill("Нет такого поручения")
             page.locator("#task-filter-submit").click()
             expect(page.get_by_text("В этой выборке нет задач.", exact=True)).to_be_visible()
+
+    def document_fixture(self):
+        # The existing integration test convention: real files, isolated roots, no runtime CIFS fallback.
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        archive, staging = root / "archive", root / "staging"
+        for directory in (archive, staging, root / "trash"):
+            directory.mkdir()
+        config = override_settings(DOCUMENTS_UNC_ROOT=r"\\server\share\archive")
+        config.enable()
+        self.addCleanup(config.disable)
+        for module in ("views", "registration", "reclassification"):
+            guard = patch(f"documents.{module}.storage_roots", return_value=(archive, staging))
+            guard.start()
+            self.addCleanup(guard.stop)
+        actor, reader, password, direction = self.tasks_users(documents=True)
+        actor.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="documents", codename__in=("add_document", "change_document"),
+        ))
+        reader.user_permissions.remove(Permission.objects.get(
+            content_type__app_label="tasks", codename="add_task",
+        ))
+        kind = DocumentType.objects.create(code="report", name="Отчёт")
+        ArchivePolicy.objects.create(direction=direction, folder="01. Путевые листы", monthly=True)
+        return actor, reader, password, direction, kind, archive, staging
+
+    def seed_original(self, actor, direction, kind, staging, title, filename, content):
+        return register_employee_original(
+            actor=actor, document=Document(
+                title=title, document_type=kind, direction=direction, organization_scope="common",
+                document_date=date(2026, 12, 14), registered_by=actor, original_filename=filename,
+            ), staged=stage_upload(staging, [content]),
+        )
+
+    def fill_document(self, page, direction, kind, title):
+        page.locator("#id_document_type").select_option(str(kind.pk))
+        page.locator("#id_title").fill(title)
+        page.locator("#id_direction").select_option(str(direction.pk))
+        page.locator("#id_organization_scope").select_option("common")
+        page.locator("#id_document_date").fill("2026-12-14")
+
+    def upload_bytes(self, page, selector, name, content, mime="application/octet-stream"):
+        page.locator(selector).set_input_files({"name": name, "mimeType": mime, "buffer": content})
+
+    def assert_download(self, page, name, content):
+        with page.expect_download() as pending:
+            page.get_by_role("link", name=name, exact=True).click()
+        self.assertEqual(Path(pending.value.path()).read_bytes(), content)
+
+    def test_documents_registration_and_download(self):
+        from playwright.sync_api import expect
+
+        actor, _reader, password, direction, kind, archive, staging = self.document_fixture()
+        title = "Акт проверки оригинала"
+        url = self.live_server_url + reverse("documents:register")
+        with self.browser_page("documents-registration", expected_http=((400, "POST", url),)) as page:
+            self.login(page, actor, password)
+            self.goto(page, "documents:index")
+            page.get_by_role("link", name="Добавить документ", exact=True).click()
+            self.screenshot(page, "g063-01-register-1366")
+            self.fill_document(page, direction, kind, title)
+            page.locator("#id_document_date").fill("")
+            self.upload_bytes(page, "#id_original", "scan.png", PNG, "image/png")
+            page.get_by_role("button", name="Зарегистрировать", exact=True).click()
+            expect(page.get_by_text("Укажите дату документа или отчётный период.", exact=True)).to_be_visible()
+            expect(page.locator("#id_title")).to_have_value(title)
+            self.screenshot(page, "g063-02-validation-1366")
+            page.locator("#id_document_date").fill("2026-12-14")
+            self.upload_bytes(page, "#id_original", "scan.png", PNG, "image/png")
+            page.get_by_role("button", name="Зарегистрировать", exact=True).click()
+            expect(page.get_by_role("heading", name=title)).to_be_visible()
+            document_id = int(re.search(r"/documents/(\d+)/", page.url).group(1))
+            expect(page.get_by_text("scan.png", exact=True)).to_be_visible()
+            page.get_by_text("Контроль целостности · SHA-256").click()
+            expect(page.get_by_text(hashlib.sha256(PNG).hexdigest(), exact=True)).to_be_visible()
+            self.assert_download(page, "Скачать оригинал", PNG)
+            with page.expect_popup() as opened:
+                page.get_by_role("link", name="Просмотреть", exact=True).click()
+            preview = opened.value
+            try:
+                expect(preview.locator("img")).to_be_visible()
+                self.assertTrue(preview.locator("img").evaluate("(el) => el.complete && el.naturalWidth > 0"))
+            finally:
+                preview.close()
+            for width, height in ((1920, 1080), (1440, 900), (1366, 768), (1024, 768), (320, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.no_overflow(page)
+                self.screenshot(page, f"g063-03-detail-{width}x{height}")
+            page.set_viewport_size({"width": 1366, "height": 768})
+            page.get_by_role("link", name="К документам", exact=True).click()
+            expect(page.get_by_role("link", name=title, exact=True)).to_be_visible()
+        doc = Document.objects.get(pk=document_id)
+        self.assertEqual((archive / doc.relative_path).read_bytes(), PNG)
+        self.assertEqual(doc.sha256, hashlib.sha256(PNG).hexdigest())
+        self.assertFalse(list(staging.iterdir()))
+
+    def test_documents_search_and_archive(self):
+        from playwright.sync_api import expect
+
+        actor, _reader, password, direction, kind, archive, staging = self.document_fixture()
+        documents = [
+            self.seed_original(actor, direction, kind, staging, f"Сверка за смену {i:02}",
+                               f"report-{i:02}.txt", f"original {i}".encode())
+            for i in range(27)
+        ]
+        target = documents[0]
+        parts = target.relative_path.split("/")[:-1]
+        with self.browser_page("documents-search") as page:
+            self.login(page, actor, password)
+            self.goto(page, "documents:index")
+            expect(page.get_by_role("status").filter(has_text="Найдено документов")).to_have_text("Найдено документов: 27")
+            self.screenshot(page, "g063-04-registry-1366")
+            page.get_by_role("link", name="Следующая").click()
+            expect(page.get_by_role("navigation", name="Страницы документов")).to_contain_text("26–27 из 27")
+            page.get_by_role("link", name=target.title, exact=True).click()
+            page.get_by_role("link", name="К документам", exact=True).click()
+            expect(page.get_by_role("navigation", name="Страницы документов")).to_contain_text("26–27 из 27")
+            old = page.locator("#document-registry").element_handle()
+            page.locator("#id_q").fill(target.title)
+            page.locator("#id_direction").select_option(str(direction.pk))
+            with page.expect_response(lambda response: response.request.headers.get("hx-request") == "true") as swap:
+                page.get_by_role("button", name="Применить", exact=True).click()
+            self.assertEqual(swap.value.status, 200)
+            page.wait_for_function("(old) => !old.isConnected", arg=old)
+            expect(page.locator("#document-registry tbody tr")).to_have_count(1)
+            self.screenshot(page, "g063-05-filtered-1366")
+            page.get_by_role("link", name=target.title, exact=True).click()
+            page.get_by_role("link", name="К документам", exact=True).click()
+            expect(page.locator("#id_q")).to_have_value(target.title)
+            expect(page.locator("#id_direction")).to_have_value(str(direction.pk))
+            page.get_by_role("link", name="Каталоги", exact=True).click()
+            for part in parts:
+                page.get_by_role("link", name=part, exact=True).click()
+            self.screenshot(page, "g063-06-archive-1366")
+            # Original pages are independently paginated; choose a real listed original.
+            first = page.locator('[aria-labelledby="archive-originals"] .list-group-item').first
+            href = first.get_attribute("href")
+            first.click()
+            expect(page).to_have_url(self.live_server_url + href)
+            page.get_by_role("link", name="К каталогу", exact=True).click()
+            expect(page.get_by_role("navigation", name="Путь в архиве")).to_contain_text(parts[-1])
+            page.get_by_role("link", name="К родительскому каталогу").click()
+            expect(page.get_by_role("link", name=parts[-1], exact=True)).to_be_visible()
+            page.get_by_role("link", name="Реестр", exact=True).click()
+            page.locator("#id_q").fill("Нет такого оригинала")
+            page.get_by_role("button", name="Применить", exact=True).click()
+            expect(page.get_by_text("В этой выборке нет документов.", exact=True)).to_be_visible()
+        self.assertEqual(len([p for p in archive.rglob("*") if p.is_file()]), 27)
+        self.assertFalse(list(staging.iterdir()))
+
+    def test_documents_lifecycle(self):
+        from playwright.sync_api import expect
+
+        actor, _reader, password, direction, kind, archive, staging = self.document_fixture()
+        original = self.seed_original(actor, direction, kind, staging, "Исходный акт", "act.txt", b"original")
+        old_path = archive / original.relative_path
+        with self.browser_page("documents-lifecycle") as page:
+            self.login(page, actor, password)
+            self.goto(page, "documents:detail", [original.pk])
+            page.get_by_role("link", name="Изменить классификацию").click()
+            page.locator("#id_title").fill("Уточнённый акт")
+            page.get_by_role("button", name="Сохранить изменения").click()
+            expect(page.get_by_role("heading", name="Уточнённый акт")).to_be_visible()
+            expect(page.get_by_text("Классификация изменена", exact=True)).to_be_visible()
+            self.assert_download(page, "Скачать оригинал", b"original")
+            page.get_by_role("link", name="Заменить оригинал").click()
+            self.upload_bytes(page, "#id_original", "act-new.txt", b"corrected")
+            page.locator("#id_reason").fill("Уточнённый оригинал участка")
+            page.get_by_role("button", name="Заменить", exact=True).click()
+            expect(page.get_by_text("Взамен документа", exact=False)).to_be_visible()
+            replacement_id = int(re.search(r"/documents/(\d+)/", page.url).group(1))
+            self.assertNotEqual(replacement_id, original.pk)
+            self.assert_download(page, "Скачать оригинал", b"corrected")
+            self.goto(page, "documents:detail", [original.pk])
+            expect(page.get_by_text("Оригинал заменён.", exact=False)).to_be_visible()
+            self.screenshot(page, "g063-07-replaced-1366")
+            page.get_by_role("link", name=re.compile(f"№ {replacement_id} —")).click()
+            page.get_by_role("link", name="Удалить", exact=True).click()
+            page.locator("#id_reason").fill("Ошибочное размещение")
+            page.get_by_role("button", name="Удалить", exact=True).click()
+            expect(page.get_by_text("Документ удалён. Оригинал сохранён", exact=False)).to_be_visible()
+            self.screenshot(page, "g063-08-deleted-1366")
+            self.assert_download(page, "Скачать удалённый оригинал", b"corrected")
+            page.get_by_role("link", name="Восстановить", exact=True).click()
+            page.locator("#id_reason").fill("Возвращён для использования")
+            page.get_by_role("button", name="Восстановить", exact=True).click()
+            expect(page.get_by_text("Документ восстановлен", exact=True)).to_be_visible()
+            self.assert_download(page, "Скачать оригинал", b"corrected")
+        original.refresh_from_db()
+        replacement = Document.objects.get(pk=replacement_id)
+        self.assertEqual(original.replaced_by_id, replacement.pk)
+        self.assertFalse(old_path.exists())
+        self.assertEqual((archive / original.relative_path).read_bytes(), b"original")
+        self.assertEqual((archive / replacement.relative_path).read_bytes(), b"corrected")
+        self.assertFalse(replacement.is_deleted)
+        self.assertEqual(set(replacement.events.values_list("kind", flat=True)),
+                         {DocumentEvent.Kind.REGISTERED, DocumentEvent.Kind.DELETED, DocumentEvent.Kind.RESTORED})
+        self.assertFalse(list(staging.iterdir()))
+
+    def test_documents_batch_and_tasks(self):
+        from playwright.sync_api import expect
+
+        actor, reader, password, direction, kind, archive, staging = self.document_fixture()
+        task = register_task(**registration(actor, direction, status=TaskStatus.IN_PROGRESS,
+                                            title="Сверка комплекта оригиналов"))
+        batch_url = self.live_server_url + reverse("task_document_register_batch", args=[task.pk])
+        denied_url = self.live_server_url + reverse("documents:register")
+        with self.browser_page("documents-batch", expected_http=((409, "POST", batch_url), (403, "GET", denied_url))) as page:
+            self.login(page, actor, password)
+            self.goto(page, "tasks:detail", [task.pk])
+            page.get_by_role("link", name="Добавить несколько", exact=True).click()
+            self.fill_document(page, direction, kind, "Комплект сверки")
+            self.upload_bytes(page, "#id_form-0-original", "first.txt", b"same")
+            self.upload_bytes(page, "#id_form-1-original", "second.txt", b"same")
+            self.screenshot(page, "g063-09-batch-1366")
+            page.get_by_role("button", name="Зарегистрировать выбранные оригиналы").click()
+            expect(page.get_by_text("Совпадает содержимое.", exact=False)).to_be_visible()
+            first = page.locator("fieldset").filter(has=page.locator("#id_form-0-original"))
+            first_link = first.get_by_role("link", name=re.compile("документ №")).first
+            expect(first_link).to_be_visible()
+            first_href = first_link.get_attribute("href")
+            self.screenshot(page, "g063-10-batch-partial-1366")
+            self.upload_bytes(page, "#id_form-1-original", "second.txt", b"same")
+            page.get_by_role("button", name="Зарегистрировать выбранные оригиналы").click()
+            registered = page.get_by_role("link", name=re.compile("^документ №"))
+            expect(registered).to_have_count(2)
+            hrefs = registered.evaluate_all("(els) => els.map(el => el.getAttribute('href'))")
+            self.assertIn(first_href, hrefs)
+            self.upload_bytes(page, "#id_form-1-original", "second.txt", b"same")
+            page.get_by_role("button", name="Зарегистрировать выбранные оригиналы").click()
+            expect(registered).to_have_count(2)
+            self.assertEqual(registered.evaluate_all("(els) => els.map(el => el.getAttribute('href'))"), hrefs)
+            self.screenshot(page, "g063-11-batch-result-1366")
+            page.get_by_role("link", name="К задаче", exact=True).click()
+            expect(page.locator('[aria-labelledby="task-documents"] a').filter(has_text="Комплект сверки")).to_have_count(2)
+            page.locator('[aria-labelledby="task-documents"] a').filter(has_text="Комплект сверки").first.click()
+            expect(page.get_by_role("link", name=re.compile(f"З-{task.pk} —"))).to_be_visible()
+            self.screenshot(page, "g063-12-task-link-1366")
+            page.get_by_role("link", name="Создать задачу", exact=True).click()
+            expect(page.get_by_text("Основание:", exact=False)).to_be_visible()
+            page.locator("#id_title").fill("Работа из архивного оригинала")
+            page.locator("#id_description").fill("Проверить документальное основание.")
+            page.get_by_role("button", name="Зарегистрировать и взять в работу").click()
+            expect(page.get_by_role("heading", name="Работа из архивного оригинала")).to_be_visible()
+            self.login(page, reader, password)
+            page.goto(self.live_server_url + hrefs[0])
+            expect(page.get_by_role("link", name="Создать задачу")).to_have_count(0)
+            expect(page.get_by_role("link", name="Изменить классификацию")).to_have_count(0)
+            expect(page.get_by_role("link", name="Удалить", exact=True)).to_have_count(0)
+            self.assert_download(page, "Скачать оригинал", b"same")
+            self.assertEqual(page.goto(denied_url).status, 403)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertEqual(Document.objects.filter(task_links__task=task).count(), 2)
+        for doc in Document.objects.all():
+            self.assertEqual((archive / doc.relative_path).read_bytes(), b"same")
+        self.assertFalse(list(staging.iterdir()))

@@ -1,4 +1,4 @@
-<nav class="nav nav-tabs mb-3" aria-label="Раздел архива">
+<nav class="nav nav-underline border-bottom gap-3 mb-3" aria-label="Раздел архива">
     <a class="nav-link{% if not deleted and not browsing %} active{% endif %}" {% if not deleted and not browsing %}aria-current="page"{% endif %} href="{% url 'documents:index' %}">Реестр</a>
     <a class="nav-link{% if browsing %} active{% endif %}" {% if browsing %}aria-current="page"{% endif %} href="{% url 'documents:archive' %}">Каталоги</a>
     <a class="nav-link{% if deleted %} active{% endif %}" {% if deleted %}aria-current="page"{% endif %} href="{% url 'documents:trash' %}">Корзина</a>
