@@ -11,7 +11,7 @@ def run(sql,args=None):
         return c.fetchall() if c.description else None
 def write(name,data):
     (out/name).write_text(json.dumps(data,ensure_ascii=False,indent=2,default=str))
-env=run("select version(), current_setting('server_encoding'), current_setting('lc_collate'), current_setting('shared_buffers'), current_setting('work_mem'), current_setting('fsync'), current_setting('jit'), current_setting('max_parallel_workers_per_gather')")[0]
+env=run("select version(), current_setting('server_encoding'), (select datcollate from pg_database where datname=current_database()), current_setting('shared_buffers'), current_setting('work_mem'), current_setting('fsync'), current_setting('jit'), current_setting('max_parallel_workers_per_gather')")[0]
 write("environment.json",{"pg":env,"python":platform.python_version(),"machine":platform.machine(),"cpu":subprocess.check_output(["lscpu"],text=True),"seed":271828,"scope":"pilot; reduced fixtures; warm cache; server execution time EXPLAIN; 5 batches x 4 observations; no P95 claim"})
 queries=[]; results=[]; plans=[]; assertions=[]
 def check(name,actual,expected):
