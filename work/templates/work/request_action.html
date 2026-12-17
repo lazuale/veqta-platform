@@ -19,7 +19,7 @@
   {% endfor %}
   {% if show_archive %}
   <p class="small text-body-secondary">Чтобы использовать новый файл, зарегистрируйте его в работе и заново откройте форму контакта.</p>
-  <p><a href="{% if work.status == 'open' %}{% url 'documents:register_batch' work.pk %}{% else %}{% url 'documents:historical_register' work.pk %}{% endif %}">Зарегистрировать оригинал в работе</a></p>
+  <p><a href="{% if work.status == 'open' %}{% url 'documents:register_originals' work.pk %}{% else %}{% url 'documents:historical_register' work.pk %}{% endif %}">Зарегистрировать оригинал в работе</a></p>
   {% endif %}
   <button class="btn btn-primary" type="submit">Зафиксировать</button>
 </form>
