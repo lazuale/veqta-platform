@@ -3,6 +3,7 @@
 {% block content %}
 <h1 class="mb-3">Запросы</h1>
 <form method="get" class="veqta-panel p-3 mb-3">
+  {% include "portal/components/form_errors.html" %}
   <div class="row g-2">
     {% for field in form %}{% if field.name != 'organization' and field.name != 'site' and field.name != 'period_from' and field.name != 'period_to' %}
     <div class="col-md-3">{% include "portal/components/field.html" %}</div>

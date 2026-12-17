@@ -117,6 +117,45 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(self.client.post(url, {**data, "due_on": day}).status_code, 409)
         self.assertEqual(request.entries.count(), 1)
 
+    def test_noop_deadline_and_identity_keep_history_and_key(self):
+        obligation = self.register()
+        key = uuid4()
+        due = reverse("work:request_action", args=[self.work.pk, obligation.pk, "due"])
+        data = {
+            "command_key": key,
+            "reason": "Сверка",
+            "expected_due_on": obligation.due_on,
+            "due_on": obligation.due_on,
+        }
+        self.assertEqual(self.client.post(due, data).status_code, 302)
+        self.assertContains(self.client.post(due, data, follow=True), "Изменений нет.")
+        self.assertFalse(obligation.events.exists())
+        self.assertEqual(obligation.entries.count(), 1)
+        self.assertFalse(self.work.events.filter(command_key=key).exists())
+        correct = reverse("work:request_action", args=[self.work.pk, obligation.pk, "correct"])
+        values = {
+            "command_key": uuid4(),
+            "reason": "Сверка",
+            "expected_subject": obligation.subject,
+            "expected_recipient": obligation.recipient,
+            "subject": obligation.subject,
+            "recipient": obligation.recipient,
+        }
+        self.assertEqual(self.client.post(correct, values).status_code, 302)
+        self.assertFalse(obligation.events.exists())
+        self.assertEqual(
+            self.client.post(
+                due, {**data, "due_on": obligation.due_on + timedelta(days=1)}
+            ).status_code,
+            302,
+        )
+        self.assertEqual(obligation.events.count(), 1)
+        self.assertEqual(self.client.post(due, data).status_code, 409)
+        response = self.client.get(reverse("work:request_index"), {"status": "invalid"})
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.context["form"].errors)
+        self.assertEqual(response.context["page"].paginator.count, 0)
+
     def test_database_failure_rolls_back_request_and_sent(self):
         document = self.upload()
         manager = RequestEntryDocument.objects
@@ -170,8 +209,8 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
             "text": "Акт согласован",
         }
         self.assertEqual(self.client.post(url, values).status_code, 302)
-        self.assertEqual(self.client.post(url, values).status_code, 400)
-        self.assertEqual(self.client.post(url, {**values, "text": "Иной ответ"}).status_code, 400)
+        self.assertEqual(self.client.post(url, values).status_code, 409)
+        self.assertEqual(self.client.post(url, {**values, "text": "Иной ответ"}).status_code, 409)
         obligation.refresh_from_db()
         self.assertEqual(obligation.status, "fulfilled")
         first_response = obligation.entries.get(kind="response")
@@ -275,7 +314,7 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
                 },
             )
             self.assertContains(
-                response, "Дата позднего ответа не может быть раньше", status_code=409
+                response, "Дата позднего ответа не может быть раньше", status_code=400
             )
             for day in (4, 5):
                 self.contact(request, response_kind="late", occurred_on=date(2026, 12, day))

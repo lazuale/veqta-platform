@@ -1,9 +1,12 @@
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
+
+from common.errors import CommandConflict
 
 from . import reminder_services as commands
 from .models import Reminder, ReminderResolution, Request, RequestStatus, Work, WorkStatus
@@ -40,9 +43,11 @@ def register(request, pk, request_pk=None):
                     request_id=request_pk,
                     **form.payload(),
                 )
-            except ValidationError as exc:
+            except CommandConflict as exc:
                 form.add_error(None, exc)
                 status = 409
+            except ValidationError as exc:
+                form.add_error(None, exc)
             else:
                 return redirect(location(work, obligation))
     return render(
@@ -91,7 +96,8 @@ def action(request, pk, reminder_pk, action_name):
             try:
                 args = (request.user, pk, reminder_pk, form.cleaned_data["command_key"])
                 if action_name == "change":
-                    commands.change(*args, **form.payload())
+                    if commands.change(*args, **form.payload()) is False:
+                        messages.info(request, "Напоминание не изменилось. Изменений нет.")
                 else:
                     resolution = (
                         ReminderResolution.DONE
@@ -99,9 +105,11 @@ def action(request, pk, reminder_pk, action_name):
                         else ReminderResolution.CANCELLED
                     )
                     commands.resolve(*args, resolution=resolution, **form.payload())
-            except ValidationError as exc:
+            except CommandConflict as exc:
                 form.add_error(None, exc)
                 status = 409
+            except ValidationError as exc:
+                form.add_error(None, exc)
             else:
                 return redirect(location(work, obligation))
     return render(

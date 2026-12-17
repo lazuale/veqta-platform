@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_safe
 
 from common.context import filter_context
+from common.errors import CommandConflict
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, search_return, selected_id
 from work import services as work_services
@@ -85,6 +86,7 @@ def index(request, work_pk=None, historical=False):
             "work": work,
             "historical": historical,
         },
+        status=200 if form.is_valid() else 400,
     )
 
 
@@ -122,7 +124,7 @@ def register(request, work_pk, historical=False):
             duplicates = exc.documents
             form.add_error(None, exc)
             status = 409
-        except services.ArchiveConflict as exc:
+        except CommandConflict as exc:
             form.add_error(None, exc)
             status = 409
         except ValidationError as exc:
@@ -192,9 +194,12 @@ def attach(request, work_pk, pk, historical=False):
                         request,
                         "Этот оригинал уже прикреплён с выбранным назначением. Изменений нет.",
                     )
-        except ValidationError as exc:
+        except CommandConflict as exc:
             form.add_error(None, exc)
             status = 409
+        except ValidationError as exc:
+            form.add_error(None, exc)
+            status = 400
         else:
             return redirect("work:detail", pk=work.pk)
     elif post:
@@ -221,30 +226,26 @@ def correct(request, pk):
     post = request.method == "POST"
     form = CorrectionForm(request.POST if post else None, document=document)
     status = 400 if post else 200
-    if post:
-        if request.POST.get("revision") != str(document.revision):
-            form.add_error(None, "Реквизиты изменились. Откройте карточку заново.")
+    if post and form.is_valid():
+        values = form.cleaned_data
+        try:
+            changed = corrections.correct(
+                request.user,
+                pk,
+                values["command_key"],
+                values["revision"],
+                form.payload(),
+                values["reason"],
+            )
+        except CommandConflict as exc:
+            form.add_error(None, exc)
             status = 409
-        elif form.is_valid():
-            values = form.cleaned_data
-            try:
-                changed = corrections.correct(
-                    request.user,
-                    pk,
-                    values["command_key"],
-                    values["revision"],
-                    form.payload(),
-                    values["reason"],
-                )
-            except services.ArchiveConflict as exc:
-                form.add_error(None, exc)
-                status = 409
-            except ValidationError as exc:
-                form.add_error(None, exc)
-            else:
-                if not changed:
-                    messages.info(request, "Реквизиты не изменились. Изменений нет.")
-                return redirect("documents:detail", pk=pk)
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            if not changed:
+                messages.info(request, "Реквизиты не изменились. Изменений нет.")
+            return redirect("documents:detail", pk=pk)
     return render(
         request, "documents/correct.html", {"document": document, "form": form}, status=status
     )
@@ -279,9 +280,12 @@ def correct_link(request, work_pk, pk, link_pk):
                 values["command_key"],
                 values["reason"],
             )
-        except ValidationError as exc:
+        except CommandConflict as exc:
             form.add_error(None, exc)
             status = 409
+        except ValidationError as exc:
+            form.add_error(None, exc)
+            status = 400
         else:
             return redirect("work:detail", pk=work.pk)
     return render(
