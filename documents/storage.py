@@ -229,15 +229,16 @@ def discard_staged(staging, name, size, digest):
 
 
 @contextmanager
-def publish_link(archive, parent, source_name, operation):
+def published_original(archive, staging, operation):
+    source_name = operation.id.hex
     *folders, name = archive_parts(operation.target_path)
-    with open_regular(parent, source_name) as source:
+    with open_regular(staging, source_name) as source:
         verify(source, operation.size_bytes, operation.sha256)
         with directory(folders, parent=archive, create=True) as destination:
-            assert_identity(parent, source_name, source)
+            assert_identity(staging, source_name, source)
             with suppress(FileExistsError):
                 os.link(
-                    source_name, name, src_dir_fd=parent, dst_dir_fd=destination,
+                    source_name, name, src_dir_fd=staging, dst_dir_fd=destination,
                     follow_symlinks=False,
                 )
             try:
@@ -245,14 +246,10 @@ def publish_link(archive, parent, source_name, operation):
             except ArchiveError as exc:
                 raise ArchiveCollision("Целевой путь занят другим файлом.") from exc
             with open_regular(destination, name) as original:
-                assert_identity(parent, source_name, original)
+                assert_identity(staging, source_name, original)
                 verify(original, operation.size_bytes, operation.sha256)
                 os.fsync(destination)
                 yield
-
-
-def published_original(archive, staging, operation):
-    return publish_link(archive, staging, operation.id.hex, operation)
 
 
 def clean_staging(archive, staging, operation):
@@ -272,10 +269,11 @@ def clean_staging(archive, staging, operation):
         os.fsync(staging)
 
 
-def withdraw_uncommitted_link(archive, parent, source_name, operation):
+def withdraw_uncommitted_link(archive, staging, operation):
+    source_name = operation.id.hex
     # The source stays in place. Only a proven duplicate of the source may be unlinked.
     *folders, name = archive_parts(operation.target_path)
-    with open_regular(parent, source_name) as source, ExitStack() as stack:
+    with open_regular(staging, source_name) as source, ExitStack() as stack:
         verify(source, operation.size_bytes, operation.sha256)
         try:
             target = stack.enter_context(directory(folders, parent=archive))
@@ -286,7 +284,7 @@ def withdraw_uncommitted_link(archive, parent, source_name, operation):
         except FileNotFoundError:
             pass  # The previous abort may have unlinked the target before fsync.
         else:
-            assert_identity(parent, source_name, source)
+            assert_identity(staging, source_name, source)
             os.unlink(name, dir_fd=target)
         os.fsync(target)
 

@@ -208,7 +208,7 @@ def commit_document(operation, data, *, note=None):
     return operation
 
 
-def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
+def register(actor, work_id, key, data, upload, *, note=None):
     if not actor.is_active:
         raise PermissionDenied
     note = historical_note(note)
@@ -219,7 +219,7 @@ def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
         if operation:
             reject_used_key(operation, actor, work_id)
         check_publication(Work.objects.only("status").get(pk=work_id), note)
-        size, sha256 = inspected if inspected else storage.inspect_upload(upload)
+        size, sha256 = storage.inspect_upload(upload)
         data = {**data, "original_filename": upload.name}
         check_duplicates(data, sha256)
         with storage.storage_roots() as (archive, staging):
@@ -271,7 +271,7 @@ def abort_operation(operation, archive, staging, reason):
     ).filter(path_key=Lower(Value(operation.target_path))).exists():
         raise ArchiveConflict("Принадлежность незарегистрированного файла не подтверждена.")
     try:
-        storage.withdraw_uncommitted_link(archive, staging, operation.id.hex, operation)
+        storage.withdraw_uncommitted_link(archive, staging, operation)
     except FileNotFoundError:
         if storage.archive_file_exists(archive, operation.target_path):
             raise storage.ArchiveError("Оригинал есть, принадлежность операции не подтверждена.") from None

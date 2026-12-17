@@ -137,6 +137,8 @@ for statement in (
     "DELETE FROM documents_documentevent WHERE false",
     "UPDATE documents_documentidentifier SET value = value WHERE false",
     "UPDATE documents_archiveoperation SET target_path = target_path WHERE false",
+    "UPDATE documents_archiveoperation SET sha256 = sha256, size_bytes = size_bytes WHERE false",
+    "UPDATE documents_archiveoperation SET actor_id = actor_id, work_id = work_id WHERE false",
     "DELETE FROM documents_archiveoperation WHERE false",
     "UPDATE work_workdocument SET role = role WHERE false",
     "DELETE FROM work_workeventdocument WHERE false",
@@ -194,6 +196,13 @@ assert response.status_code == 302, response.content[:4000]
 document = Document.objects.get()
 assert ArchiveOperation.objects.get(document=document).state == "published"
 assert ArchiveOperation.objects.get(document=document).finished_at is not None
+try:
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("UPDATE documents_archiveoperation SET state = 'done' WHERE document_id = %s", [document.pk])
+except DatabaseError as exc:
+    assert exc.__cause__.sqlstate == "23514", str(exc)
+else:
+    raise AssertionError("Runtime accepted removed publication state")
 assert WorkDocument.objects.get(document=document).work_id == work.pk
 assert WorkEventDocument.objects.get(document=document).event.work_id == work.pk
 work.refresh_from_db()

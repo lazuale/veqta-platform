@@ -8,7 +8,6 @@ from django.core.management import call_command
 from django.test import TransactionTestCase
 from django.utils import timezone
 
-from documents import services
 from documents.models import ArchiveOperation, ArchiveState, Document
 from tests.test_documents import CONTENT, ArchiveFixture
 from work import services as work_services
