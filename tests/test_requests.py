@@ -210,16 +210,20 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
             late = self.contact(request, **earlier_late)
         with patch.object(timezone, "now", return_value=second_recorded_at - timedelta(days=1)):
             self.change(request, EventKind.REQUEST_REOPENED, expected_closed_at=first.recorded_at)
-            self.assertEqual(self.contact(request, **earlier_late).pk, late.pk)
+            with self.assertRaisesMessage(ValidationError, "Ключ контакта уже использован"):
+                self.contact(request, **earlier_late)
         with patch.object(timezone, "now", return_value=second_recorded_at):
             self.contact(request, response_kind="sufficient", occurred_on=date(2026, 12, 6))
             with self.assertRaisesMessage(ValidationError, "Дата позднего ответа не может быть раньше"):
                 self.contact(request, response_kind="late", occurred_on=date(2026, 12, 5))
-            self.assertEqual(self.contact(request, **earlier_late).pk, late.pk)
+            with self.assertRaisesMessage(ValidationError, "Ключ контакта уже использован"):
+                self.contact(request, **earlier_late)
             self.contact(request, response_kind="late", occurred_on=date(2026, 12, 6))
         request.refresh_from_db()
         first.refresh_from_db()
         self.assertEqual(first.occurred_on, date(2026, 12, 3))
+        late.refresh_from_db()
+        self.assertEqual(late.occurred_on, date(2026, 12, 4))
         self.assertEqual((request.status, request.closed_at), ("fulfilled", second_recorded_at))
         self.assertEqual(request.entries.filter(response_kind="sufficient").count(), 2)
         self.assertEqual(request.entries.filter(response_kind="late").count(), 2)

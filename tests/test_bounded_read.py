@@ -330,7 +330,7 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                     "occurred_on": timezone.localdate(), "due_on": timezone.localdate(),
                 }),
             ):
-                form = form_type(data, work=self.work, actor=self.actor)
+                form = form_type(data, work=self.work)
                 with CaptureQueriesContext(connection) as queries, count_materialized(Document) as loaded:
                     started = perf_counter()
                     self.assertTrue(form.is_valid(), form.errors)
