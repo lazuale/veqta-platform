@@ -17,7 +17,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - name: Prepare locked Python
@@ -52,5 +52,29 @@ jobs:
           ruff check
           python tests/check_assets.py
           bash -n tests/postgresql_ci.sh
+      - name: Diagnostic browser installation (test environment only)
+        continue-on-error: true
+        run: |
+          python -m pip install playwright==1.58.0
+          python -m playwright install --with-deps chromium
       - name: Fresh migrations, Django tests and runtime permissions
-        run: bash tests/postgresql_ci.sh
+        env:
+          VEQTA_EVIDENCE: ${{ runner.temp }}/veqta-evidence
+        run: |
+          mkdir -p "$VEQTA_EVIDENCE"
+          set -o pipefail
+          bash tests/postgresql_ci.sh 2>&1 | tee "$VEQTA_EVIDENCE/ci.log"
+      - name: Evidence checksums
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/veqta-evidence"
+          cd "$RUNNER_TEMP/veqta-evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Publish C09.3 primary evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: c09-3-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/veqta-evidence
+          retention-days: 30
+          if-no-files-found: error

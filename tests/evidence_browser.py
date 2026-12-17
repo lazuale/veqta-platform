@@ -1,0 +1,184 @@
+"""Small, real Chromium smoke and interaction matrix for C09.3, using synthetic data."""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.request import urlopen
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.urls import reverse
+from django.utils import timezone
+from playwright.sync_api import sync_playwright
+
+from directories.models import Direction, DocumentType, Operation
+from documents import services as archive
+from documents.models import Document
+from work import services
+from work.models import EventKind, Work, WorkDocument
+
+root=Path(os.environ["VEQTA_EVIDENCE"])
+shots=root/"browser"
+shots.mkdir(exist_ok=True)
+password=uuid4().hex+uuid4().hex
+actor=get_user_model().objects.create_user(username="browser-evidence",password=password)
+actor.user_permissions.add(Permission.objects.get(content_type__app_label="work",codename="manage_work"))
+direction=Direction.objects.filter(is_active=True).first()
+operation=Operation.objects.filter(is_active=True).exclude(code="other").first()
+dtype=DocumentType.objects.filter(is_active=True).first()
+day=timezone.localdate()
+data={"direction_id":direction.pk,"operation_id":operation.pk,"subject":"Browser evidence",
+      "description":"","period_start":None,"period_end":None,"organizations":[],"sites":[],
+      "identifiers":["BROWSER0001"],"assignee_id":actor.pk,"priority":1,"due_on":None}
+work=services.register(actor,uuid4(),data)
+services.act(actor,work.pk,uuid4(),work.revision,EventKind.COMMENT,text="Browser historical evidence")
+doc=archive.register(actor,work.pk,uuid4(),{
+    "direction_id":direction.pk,"document_type_id":dtype.pk,"organizations":[],"sites":[],
+    "period_start":None,"period_end":None,"document_date":None,"subject":"Browser file",
+    "number":"BROWSER-DOC","role":"result","identifiers":["BROWSER0001"],"confirm_duplicate":False,
+},SimpleUploadedFile("browser-evidence.pdf",b"synthetic browser original"))
+docs=Document.objects.bulk_create([
+    Document(direction=direction,document_type=dtype,subject=f"Browser candidate {i:03d}",
+             original_filename=f"candidate-{i:03d}.pdf",relative_path=f"synthetic-browser/{i:03d}.pdf",
+             size_bytes=1,sha256="c"*64,registered_by=actor)
+    for i in range(60)
+])
+WorkDocument.objects.bulk_create([WorkDocument(work=work,document=d,role="result") for d in docs])
+server=subprocess.Popen([sys.executable,"manage.py","runserver","127.0.0.1:8765","--noreload","--insecure"],
+                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+base="http://127.0.0.1:8765"
+matrix=[]
+revision=os.getenv("GITHUB_SHA")
+try:
+    for _ in range(100):
+        try:
+            with urlopen(base+"/login/",timeout=1) as response:
+                if response.status==200:
+                    break
+        except OSError:
+            time.sleep(.1)
+    else:
+        raise RuntimeError("Django browser server did not start")
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=True)
+        page=browser.new_page(viewport={"width":1440,"height":900},accept_downloads=True)
+        page.set_default_timeout(10000)
+        page.goto(base+"/login/")
+        page.locator("#id_username").fill(actor.username)
+        page.locator("#id_password").fill(password)
+        page.locator("form button[type=submit]").click()
+        page.wait_for_url(base+"/")
+        print("C09_BROWSER version",browser.version,flush=True)
+
+        def record(name,expected,fn):
+            error=""
+            try:
+                fn()
+            except Exception as exc:
+                error=type(exc).__name__+": "+str(exc).split("\n")[0][:200]
+            viewport=page.viewport_size
+            path=f"{name}-{viewport['width']}x{viewport['height']}.png"
+            page.screenshot(path=str(shots/path),full_page=False)
+            row={"scenario":name,"viewport":viewport,"revision":revision,"browser":browser.version,
+                 "expected":expected,"actual":error or "PASS","screenshot":path}
+            matrix.append(row)
+            (root/"browser-matrix.json").write_text(json.dumps(matrix,ensure_ascii=False,indent=2))
+            print("C09_BROWSER",json.dumps(row,ensure_ascii=False),flush=True)
+
+        def goto(path):
+            result=page.goto(base+path)
+            assert result.status==200,(path,result.status)
+            assert page.locator("main h1").count()==1
+
+        def layout(path):
+            goto(path)
+            assert page.locator("nav[aria-label='Основная навигация']").is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"), "horizontal overflow"
+            assert page.evaluate("Array.from(document.styleSheets).some(s=>s.href&&s.href.includes('theme.css'))")
+        for width,height in ((1024,768),(1366,768),(1440,900),(1920,1080),(320,900)):
+            page.set_viewport_size({"width":width,"height":height})
+            for name,path in (
+                ("workspace","/"),("work-card",reverse("work:detail",args=[work.pk])),
+                ("work-form",reverse("work:register")),("archive",reverse("documents:index")),
+                ("search-history",reverse("search",query={"q":"Browser historical evidence"})),
+                ("control",reverse("control")),
+            ):
+                record(name,"HTTP 200, desktop navigation, no page overflow",lambda path=path:layout(path))
+        page.set_viewport_size({"width":1440,"height":900})
+
+        def keyboard():
+            goto("/")
+            page.keyboard.press("Tab")
+            assert page.evaluate("document.activeElement.getAttribute('href')")=="#main-content"
+            page.keyboard.press("Enter")
+            assert page.evaluate("document.activeElement.id")=="main-content"
+            page.keyboard.press("Tab")
+            page.keyboard.press("Shift+Tab")
+            assert page.evaluate("document.activeElement !== document.body")
+        record("keyboard","skip link, Tab and Shift+Tab",keyboard)
+
+        def complete_picker():
+            goto(reverse("work:action",args=[work.pk,"complete"]))
+            form=page.locator("main form")
+            form.locator("[name=text]").fill("Browser result")
+            form.locator("[name=completed_on]").fill(day.isoformat())
+            key=form.locator("[name=command_key]").input_value()
+            before=work.events.count()
+            first=form.locator("input[name=documents]").first
+            first_value=first.input_value()
+            first.focus()
+            page.keyboard.press("Space")
+            assert first.is_checked()
+            form.get_by_role("button",name="Далее").click()
+            assert form.locator(f"input[name=documents][value='{first_value}']").is_checked()
+            second=form.locator("input[id*='_candidate_']").first
+            second_value=second.input_value()
+            second.check()
+            form.locator("[name=originals_q]").fill("Browser candidate")
+            form.get_by_role("button",name="Найти").click()
+            assert form.locator(f"input[name=documents][value='{second_value}']").is_checked()
+            form.locator(f"input[name=documents][value='{first_value}']").uncheck()
+            form.get_by_role("button",name="Найти").click()
+            assert form.locator("[name=text]").input_value()=="Browser result"
+            assert form.locator("[name=completed_on]").input_value()==day.isoformat()
+            assert form.locator("[name=command_key]").input_value()==key
+            assert work.events.count()==before
+            # Server-side error, not merely browser's required-field check.
+            form.locator("[name=completed_on]").fill((day.replace(year=day.year+1)).isoformat())
+            form.get_by_role("button",name="Подтвердить").click()
+            assert form.locator(f"input[name=documents][value='{second_value}']").is_checked()
+            assert form.locator("[name=text]").input_value()=="Browser result"
+            form.locator("[name=completed_on]").fill(day.isoformat())
+            form.get_by_role("button",name="Подтвердить").click()
+            work.refresh_from_db()
+            assert work.status=="completed"
+            event=work.events.get(kind="completed")
+            assert list(event.document_links.values_list("document_id",flat=True))==[int(second_value)]
+        record("completion-picker","select on two pages, search, remove, preserve text/date/key, error, submit",complete_picker)
+
+        def download():
+            goto(reverse("documents:detail",args=[doc.pk]))
+            with page.expect_download() as info:
+                page.get_by_role("link",name="Скачать оригинал").click()
+            assert info.value.path().read_bytes()==b"synthetic browser original"
+        record("download","registered original downloads with original bytes",download)
+
+        def register_work():
+            goto(reverse("work:register"))
+            form=page.locator("main form")
+            form.locator("[name=direction]").select_option(str(direction.pk))
+            form.locator("[name=operation]").select_option(str(operation.pk))
+            form.locator("[name=subject]").fill("Browser submitted work")
+            form.get_by_role("button",name="Зарегистрировать").click()
+            assert Work.objects.filter(subject="Browser submitted work",created_by=actor).count()==1
+        record("work-register","actual registration via browser",register_work)
+        browser.close()
+finally:
+    server.terminate()
+    server.wait(timeout=10)
+print("C09_BROWSER_TOTAL",len(matrix),"PASS",sum(row["actual"]=="PASS" for row in matrix),flush=True)
+assert all(row["actual"]=="PASS" for row in matrix),"Browser matrix contains failed scenarios"

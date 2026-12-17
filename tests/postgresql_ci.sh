@@ -79,6 +79,13 @@ SQL
 export DB_USER=veqta_clean_runtime DB_PASSWORD="$runtime_password"
 export DJANGO_SETTINGS_MODULE=config.settings
 python manage.py check
+if [[ -n "${VEQTA_EVIDENCE:-}" ]]; then
+    python tests/evidence_cleanliness.py
+    pg_dump --schema-only -d veqta_clean_ci > "$VEQTA_EVIDENCE/schema.sql"
+    python manage.py showmigrations --list > "$VEQTA_EVIDENCE/migrations.txt"
+    python -m pip list --format=json > "$VEQTA_EVIDENCE/packages.json"
+    python manage.py shell < tests/evidence_schema.py
+fi
 python manage.py shell <<'PY'
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, connection, transaction
@@ -496,3 +503,10 @@ with transaction.atomic(), connection.cursor() as cursor:
     assert picker.status_code == 200, picker.content[:4000]
 print("Runtime R2 document page and completion/contact picker navigation in READ ONLY: PASS")
 PY
+
+if [[ -n "${VEQTA_EVIDENCE:-}" ]]; then
+    result=0
+    python manage.py shell < tests/evidence_performance.py || result=1
+    python manage.py shell < tests/evidence_browser.py || result=1
+    exit "$result"
+fi
