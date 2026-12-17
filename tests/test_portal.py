@@ -15,6 +15,10 @@ class PortalTests(TestCase):
             username="employee", password="original-password-42"
         )
         self.client.force_login(user)
+        account_link = f'href="{reverse("account")}"'
+        page = self.client.get(reverse("password_change"))
+        self.assertContains(page, f'{account_link}>Учётная запись</a>')
+        self.assertContains(page, f'{account_link}>Отмена</a>')
         response = self.client.post(
             reverse("password_change"),
             {
@@ -24,6 +28,10 @@ class PortalTests(TestCase):
             },
         )
         self.assertRedirects(response, reverse("password_done"))
+        self.assertContains(
+            self.client.get(reverse("password_done")),
+            f'{account_link}>Вернуться к учётной записи</a>',
+        )
         user.refresh_from_db()
         self.assertTrue(user.check_password("replacement-password-73"))
         self.assertContains(self.client.get(reverse("home")), user.username)

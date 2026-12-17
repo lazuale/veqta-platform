@@ -277,11 +277,17 @@ class WorkEvent(models.Model):
 
     @property
     def completion_originals(self):
-        snapshots = self.details.get("originals", {})
-        return [
-            (link.document_id, snapshots.get(str(link.document_id)))
-            for link in self.document_links.all()
-        ]
+        snapshots = self.details.get("originals") if isinstance(self.details, dict) else None
+        originals = []
+        for link in self.document_links.all():
+            snapshot = snapshots.get(str(link.document_id)) if isinstance(snapshots, dict) else None
+            if not isinstance(snapshot, dict) or not all(
+                isinstance(snapshot.get(name), str) and snapshot[name].strip()
+                for name in ("title", "filename", "context")
+            ):
+                snapshot = None
+            originals.append((link.document_id, snapshot))
+        return originals
 
 
 class DocumentRole(models.TextChoices):

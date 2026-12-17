@@ -329,12 +329,37 @@ try:
 
                     assert db(check_native) == int(with_file)
                 native_page.screenshot(path=str(shots / "work-register-no-js.png"))
+                native_work_pk = db(
+                    lambda: Work.objects.get(subject="Browser native work without originals").pk
+                )
+                response = native_page.goto(
+                    base + reverse("documents:register_originals", args=[native_work_pk])
+                )
+                assert response.status == 200
+                native_form = native_page.locator("main form")
+                native_form.locator("[name=originals-0-original]").set_input_files(
+                    {
+                        "name": "native-existing.pdf",
+                        "mimeType": "application/pdf",
+                        "buffer": b"native single original for an existing work",
+                    }
+                )
+                native_form.locator("[name=originals-0-document_type]").select_option(
+                    str(dtype.pk)
+                )
+                native_form.get_by_role("button", name="Зарегистрировать оригиналы").click()
+                assert db(
+                    lambda: Work.objects.get(pk=native_work_pk).document_links.filter(
+                        document__original_filename="native-existing.pdf"
+                    ).count()
+                ) == 1
+                native_page.screenshot(path=str(shots / "existing-work-original-no-js.png"))
             finally:
                 context.close()
 
         record(
             "work-register",
-            "actual registration; native ManagementForm without JavaScript, zero and one file",
+            "actual registration; native zero/one file and existing Work original without JavaScript",
             register_work,
         )
 

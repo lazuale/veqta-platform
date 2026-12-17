@@ -41,7 +41,8 @@ def register(request, pk, request_pk=None):
                     pk,
                     form.cleaned_data["command_key"],
                     request_id=request_pk,
-                    **form.payload(),
+                    remind_at=form.cleaned_data["remind_at"],
+                    text=form.cleaned_data["text"],
                 )
             except CommandConflict as exc:
                 form.add_error(None, exc)
@@ -94,9 +95,16 @@ def action(request, pk, reminder_pk, action_name):
         status = 400
         if form.is_valid():
             try:
-                args = (request.user, pk, reminder_pk, form.cleaned_data["command_key"])
+                data = form.cleaned_data
+                args = (request.user, pk, reminder_pk, data["command_key"])
                 if action_name == "change":
-                    if commands.change(*args, **form.payload()) is False:
+                    if commands.change(
+                        *args,
+                        expected_at=data["expected_at"],
+                        expected_text=data["expected_text"],
+                        remind_at=data["remind_at"],
+                        text=data["text"],
+                    ) is False:
                         messages.info(request, "Напоминание не изменилось. Изменений нет.")
                 else:
                     resolution = (
@@ -104,7 +112,13 @@ def action(request, pk, reminder_pk, action_name):
                         if action_name == "done"
                         else ReminderResolution.CANCELLED
                     )
-                    commands.resolve(*args, resolution=resolution, **form.payload())
+                    commands.resolve(
+                        *args,
+                        expected_at=data["expected_at"],
+                        expected_text=data["expected_text"],
+                        resolution=resolution,
+                        reason=data["reason"] if action_name == "stop" else "",
+                    )
             except CommandConflict as exc:
                 form.add_error(None, exc)
                 status = 409

@@ -252,7 +252,12 @@ def detail(request, pk):
                 request.GET.get("documents"),
             ),
             "events": timeline(work, events, request.GET.get("page"), request.GET.get("fact")),
-            "result": events.filter(kind=EventKind.COMPLETED).first()
+            "result": events.filter(
+                kind=EventKind.COMPLETED,
+                recorded_at=work.closed_at,
+                actor_id=work.closed_by_id,
+                occurred_on=work.completed_on,
+            ).first()
             if work.status == WorkStatus.COMPLETED
             else None,
             "comment_form": CommentForm(work=work),
