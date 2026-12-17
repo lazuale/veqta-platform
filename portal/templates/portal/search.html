@@ -75,12 +75,17 @@
   <h2 class="px-3 py-2 mb-0 border-bottom" id="results-title">Результаты <span class="text-body-secondary">{{ page.paginator.count }}</span></h2>
   {% for row in page %}
   <article class="px-3 py-2 border-bottom search-result" id="search-{{ row.id }}">
-    <div class="small text-body-secondary">{{ row.label }} · {{ row.context }}{% if row.state %} · {{ row.state }}{% endif %}</div>
+    <div class="small text-body-secondary">{{ row.label }}{% if not row.historical %} · {{ row.context }}{% if row.state %} · {{ row.state }}{% endif %}{% endif %}</div>
     <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2">
       <a class="fw-semibold text-break" href="{{ row.url }}"{% if batch %} target="_blank" rel="noopener"{% endif %}>{{ row.name }}</a>
       <span class="small">{{ row.date_label }} {{ row.day|date:"d.m.Y" }} · {{ row.match }}{% if row.basis %} {{ row.basis }}{% endif %}{% if row.historical %} · исторический факт{% endif %}</span>
     </div>
     {% if row.snippet %}<div class="text-body-secondary small text-break">{{ row.snippet|truncatechars:180 }}</div>{% endif %}
+    {% if row.historical %}
+      {% if row.historical_fragment %}<div class="small text-break">Сохранённое значение: {{ row.historical_fragment|truncatechars:220 }}</div>{% endif %}
+      <div class="small text-body-secondary">Зафиксировано {{ row.recorded_at|date:"d.m.Y H:i" }} · Автор: {{ row.actor }}</div>
+      <div class="small text-body-secondary text-break">Текущий контекст: {{ row.current_parent }} · {{ row.context }}{% if row.state %} · Текущее состояние: {{ row.state }}{% endif %}</div>
+    {% endif %}
   </article>
   {% empty %}<p class="text-body-secondary p-3 mb-0">Совпадений нет.</p>{% endfor %}
   {% if batch and page.has_other_pages %}
@@ -92,5 +97,5 @@
   {% elif not batch %}{% include "portal/components/pagination.html" %}{% endif %}
 </section>
 {% endif %}
-<p class="text-body-secondary small mt-3">Поиск использует зарегистрированные реквизиты и историю. Идентификатор, указанный только внутри PDF или Excel, появится в поиске после его регистрации.</p>
+<p class="text-body-secondary small mt-3">Поиск использует зарегистрированные реквизиты и историю. Контекстные фильтры исторических фактов применяются к текущим реквизитам. Текущий контекст не является историческим снимком; отсутствующие сведения на дату события не восстанавливаются. Идентификатор, указанный только внутри PDF или Excel, появится в поиске после его регистрации.</p>
 {% endblock %}

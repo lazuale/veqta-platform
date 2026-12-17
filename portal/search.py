@@ -10,6 +10,7 @@ from common.identifiers import identifier_condition, normalized_identifier, plat
 from documents.models import Document, DocumentEvent, DocumentIdentifier
 from work.models import (
     ContactKind,
+    EventKind,
     Request,
     RequestEntry,
     RequestEntryDocument,
@@ -250,14 +251,53 @@ def reconcile(batch, works, documents, keys):
             for key, value in originals.items()]
 
 
+def historical_fragment(item, source):
+    """Show only selected saved business values, not a reconstruction of parent history."""
+    if source == "contact":
+        return ""
+    details = item.details
+    if source == "work_event" and item.kind == EventKind.REGISTERED:
+        context = details.get("context", {})
+        direction = (context.get("direction") or {}).get("name")
+        subject = context.get("subject")
+        values = [value[:100] for value in (direction, subject) if isinstance(value, str) and value]
+        if values:
+            return "При регистрации: " + " · ".join(values)
+    changes = details.get("changes", {})
+    # A compact excerpt; the exact event link retains the full saved change record.
+    for key, label in (
+        ("subject", "Предмет"), ("Предмет", "Предмет запроса"),
+        ("Адресат", "Адресат"), ("number", "Номер документа"),
+        ("direction", "Направление"), ("assignee", "Ответственный"),
+        ("document_type", "Вид документа"), ("Срок ответа", "Срок ответа"),
+    ):
+        change = changes.get(key)
+        if not isinstance(change, dict) or not {"old", "new"} <= change.keys():
+            continue
+        old, new = change["old"], change["new"]
+        if key in ("direction", "assignee", "document_type"):
+            old = old.get("name") if isinstance(old, dict) else old
+            new = new.get("name") if isinstance(new, dict) else new
+        if all(value is None or isinstance(value, str) for value in (old, new)):
+            return f"{label}: было — {(old or '—')[:90]}; стало — {(new or '—')[:90]}"
+    if source == "work_event":
+        document = details.get("document", {})
+        filename = document.get("filename")
+        if isinstance(filename, str) and filename:
+            return "Оригинал в записи события: " + filename[:180]
+    return ""
+
+
 def hydrate(rows, return_params):
     sources = {
         "work": Work.objects.select_related("direction", "operation").prefetch_related("organizations", "sites"),
         "document": Document.objects.select_related("document_type", "direction").prefetch_related("organizations", "sites"),
         "request": Request.objects.select_related("work", "work__direction"),
-        "contact": RequestEntry.objects.select_related("request", "request__work", "request__work__direction"),
-        "work_event": WorkEvent.objects.select_related("work", "work__direction", "request"),
-        "document_event": DocumentEvent.objects.select_related("document", "document__direction", "document__document_type"),
+        "contact": RequestEntry.objects.select_related("request", "request__work", "request__work__direction", "actor"),
+        "work_event": WorkEvent.objects.select_related("work", "work__direction", "request", "actor"),
+        "document_event": DocumentEvent.objects.select_related(
+            "document", "document__direction", "document__document_type", "actor",
+        ),
     }
     objects = {source: queryset.in_bulk([pk for _, _, kind, pk in rows if source == kind])
                for source, queryset in sources.items()}
@@ -268,6 +308,8 @@ def hydrate(rows, return_params):
         if item is None:
             continue
         date_label = "Регистрация"
+        historical = source.endswith("_event") or source == "contact"
+        current_parent = ""
         if source == "work":
             parent, name, state, snippet = item, item.title, item.get_status_display(), item.description
             if item.cancellation_kind:
@@ -277,7 +319,7 @@ def hydrate(rows, return_params):
             parent = item if source == "document" else item.document
             name, state, snippet = parent.title, "", parent.original_filename if source == "document" else item.text
             if source == "document_event":
-                name = f"{item.get_kind_display()} · {name}"
+                current_parent, name = name, item.get_kind_display()
                 date_label = "Запись события"
             elif parent.document_date:
                 date_label = "Дата документа"
@@ -288,7 +330,10 @@ def hydrate(rows, return_params):
             obligation = item if source == "request" else item.request
             parent, name, state = obligation.work, obligation.subject, obligation.get_status_display()
             if source == "contact":
-                name = f"{item.get_kind_display()} · {name}"
+                current_parent = f"{name} · Текущий адресат: {obligation.recipient}"
+                name = item.get_kind_display()
+                if item.response_kind:
+                    name += f" · {item.get_response_kind_display()}"
                 date_label = "Дата контакта"
             snippet = obligation.recipient if source == "request" else item.text
             url = request_location(parent.pk, obligation.pk, query={**query, "contact": pk}, contact=pk) if source == "contact" else request_location(parent.pk, pk, query=query)
@@ -296,6 +341,8 @@ def hydrate(rows, return_params):
             parent, name, state, snippet = item.work, item.get_kind_display(), item.work.get_status_display(), item.text
             date_label = "Фактическая дата" if item.occurred_on else "Запись события"
             url = reverse("work:detail", args=[parent.pk], query={**query, "fact": pk}, fragment=f"work-event-{pk}")
+        if source == "work_event":
+            current_parent = f"Работа №{parent.pk}"
         context = [parent.direction.name]
         if source == "document":
             context.extend(str(item) for item in parent.organizations.all())
@@ -307,5 +354,8 @@ def hydrate(rows, return_params):
         items.append({"id": f"{source}-{pk}", "label": LABELS[source], "name": name, "state": state,
                       "snippet": snippet, "day": day, "date_label": date_label, "context": " · ".join(context),
                       "match": MATCHES[relevance], "basis": basis,
-                      "historical": source.endswith("_event") or source == "contact", "url": url})
+                      "historical": historical, "url": url, "current_parent": current_parent,
+                      "historical_fragment": historical_fragment(item, source) if historical else "",
+                      "recorded_at": item.recorded_at if historical else None,
+                      "actor": item.actor if historical else None})
     return items

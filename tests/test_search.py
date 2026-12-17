@@ -1,9 +1,9 @@
-from datetime import date
+from datetime import date, timedelta
 from html import escape
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from django.db import connection
+from django.db import connection, transaction
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -11,9 +11,10 @@ from django.utils import timezone
 
 from common.identifiers import normalized_identifier
 from directories.models import Direction
+from documents import corrections
 from documents.models import DocumentEvent
 from tests.test_documents import ArchiveFixture
-from work import request_services
+from work import request_services, services
 from work.models import EventKind, WorkDocument, WorkEvent, WorkEventDocument
 
 
@@ -163,3 +164,145 @@ class SearchTests(ArchiveFixture, TestCase):
                         [sql[-100:] for sql in sql_statements])
         self.assertLessEqual(len(many), len(few) + 2)
         self.assertContains(self.client.get(reverse("work:index"), {"identifier": "000873"}), "Проверка оригинала")
+
+    def test_registered_work_history_does_not_inherit_changed_context_or_state(self):
+        day = timezone.localdate() - timedelta(days=1)
+        data = {
+            "direction_id": self.direction.pk, "operation_id": self.operation.pk,
+            "subject": "Первоначальный предмет", "description": "", "period_start": None,
+            "period_end": None, "organizations": [], "sites": [], "identifiers": [],
+            "assignee_id": self.actor.pk, "priority": 1, "due_on": None,
+        }
+        work = services.register(self.actor, uuid4(), data)
+        registered = work.events.get(kind=EventKind.REGISTERED)
+        direction = Direction.objects.exclude(pk=self.direction.pk).filter(is_active=True).first()
+        services.edit(self.actor, work.pk, uuid4(), work.revision, {
+            **data, "direction_id": direction.pk, "subject": "Актуальный предмет",
+        })
+        work.refresh_from_db()
+        edited = work.events.get(kind=EventKind.EDITED)
+        services.act(self.actor, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
+                     text="Историческое завершение", completed_on=day)
+        work.refresh_from_db()
+        completed = work.events.get(kind=EventKind.COMPLETED)
+        services.act(self.actor, work.pk, uuid4(), work.revision, EventKind.REOPENED, text="Уточнение")
+        result = self.get(q="Первоначальный предмет", direction=direction.pk, tab="work")
+        rows = self.rows(result)
+        row = rows[f"work_event-{registered.pk}"]
+        self.assertEqual(row["name"], registered.get_kind_display())
+        self.assertEqual(row["context"], f"{direction.name} · Актуальный предмет")
+        self.assertEqual(row["historical_fragment"], "При регистрации: Архив · Первоначальный предмет")
+        self.assertEqual(row["state"], "Открыта")
+        self.assertEqual(row["actor"], self.actor)
+        self.assertEqual(row["recorded_at"], registered.recorded_at)
+        self.assertContains(result, "Сохранённое значение: При регистрации: Архив · Первоначальный предмет")
+        self.assertContains(result, f"Текущий контекст: Работа №{work.pk} · {direction.name} · Актуальный предмет")
+        self.assertContains(result, "Предмет: было — Первоначальный предмет; стало — Актуальный предмет")
+        self.assertIn(f"work_event-{edited.pk}", rows)
+        self.assertNotIn(f"work-{work.pk}", rows)
+        self.assertNotIn(f"work_event-{registered.pk}", self.rows(self.get(
+            q="Первоначальный предмет", direction=self.direction.pk, tab="work",
+        )))
+        result = self.get(q="Историческое завершение", tab="work")
+        row = self.rows(result)[f"work_event-{completed.pk}"]
+        self.assertEqual(row["name"], "Работа завершена")
+        self.assertEqual(row["state"], "Открыта")
+        self.assertEqual(row["day"], day)
+        self.assertEqual(row["date_label"], "Фактическая дата")
+        self.assertEqual(row["historical_fragment"], "")
+        self.assertContains(result, "Текущее состояние: Открыта")
+        self.assertContains(result, "Работа завершена")
+        self.assertContains(result, "Фактическая дата " + day.strftime("%d.%m.%Y"))
+        self.assertContains(result, "Зафиксировано " + timezone.localtime(completed.recorded_at).strftime("%d.%m.%Y %H:%M"))
+        self.assertContains(self.client.get(row["url"].split("#")[0]), f'id="work-event-{completed.pk}"')
+        current = self.get(q="Актуальный предмет", tab="work")
+        row = self.rows(current)[f"work-{work.pk}"]
+        self.assertFalse(row["historical"])
+        self.assertEqual(row["current_parent"], "")
+        self.assertEqual(row["historical_fragment"], "")
+        self.assertIn("Актуальный предмет", row["name"])
+
+    def test_contact_fact_retains_response_kind_after_closure_and_correction(self):
+        obligation = self.obligation()
+        day = timezone.localdate()
+        def contact(kind, text):
+            return request_services.contact(
+                self.actor, self.work.pk, obligation.pk, uuid4(), kind="response",
+                response_kind=kind, occurred_on=day, text=text,
+            )
+        partial = contact("partial", "Контактный исторический фрагмент")
+        sufficient = contact("sufficient", "Достаточное подтверждение")
+        request_services.change(
+            self.actor, self.work.pk, obligation.pk, uuid4(), EventKind.REQUEST_CORRECTED,
+            reason="Уточнение реквизитов", expected_subject=obligation.subject,
+            expected_recipient=obligation.recipient, subject="Новый предмет запроса", recipient="Новый адресат",
+        )
+        late = contact("late", "Позднее подтверждение")
+        for entry, label in ((partial, "Частичный"), (sufficient, "Достаточный"), (late, "Поздний")):
+            with self.subTest(label=label), transaction.atomic():
+                # Actual PostgreSQL read-only is also checked in the runtime CI shell.
+                result = self.get(q=entry.text, tab="request", request_status="fulfilled")
+                row = self.rows(result)[f"contact-{entry.pk}"]
+                self.assertEqual(row["name"], f"Получен ответ · {label}")
+                self.assertEqual(row["current_parent"], "Новый предмет запроса · Текущий адресат: Новый адресат")
+                self.assertEqual(row["state"], "Исполнен")
+                self.assertEqual(row["historical_fragment"], "")
+                self.assertEqual(row["day"], entry.occurred_on)
+                self.assertEqual(row["recorded_at"], entry.recorded_at)
+                self.assertEqual(row["snippet"], entry.text)
+                self.assertContains(result, f"Получен ответ · {label}")
+                self.assertContains(result, "Текущее состояние: Исполнен")
+                self.assertContains(result, "Текущий контекст: Новый предмет запроса · Текущий адресат: Новый адресат")
+                self.assertNotContains(result, "Сохранённое значение:")
+                self.assertContains(self.client.get(row["url"].split("#")[0]), f'id="contact-{entry.pk}"')
+
+    def test_document_event_retains_saved_change_after_later_correction(self):
+        document = self.upload(subject="Исходный предмет оригинала")
+        first_key = uuid4()
+        data = corrections.current_values(document)
+        corrections.correct(self.actor, document.pk, first_key, document.revision,
+                            {**data, "subject": "Промежуточный предмет оригинала"}, "Первое исправление")
+        document.refresh_from_db()
+        event = document.events.get(command_key=first_key)
+        corrections.correct(self.actor, document.pk, uuid4(), document.revision,
+                            {**data, "subject": "Текущий предмет оригинала"}, "Второе исправление")
+        document.refresh_from_db()
+        result = self.get(q="Исходный предмет оригинала", tab="document")
+        row = self.rows(result)[f"document_event-{event.pk}"]
+        self.assertEqual(row["name"], event.get_kind_display())
+        self.assertEqual(row["current_parent"], document.title)
+        self.assertEqual(row["historical_fragment"],
+                         "Предмет: было — Исходный предмет оригинала; стало — Промежуточный предмет оригинала")
+        self.assertContains(result, "Сохранённое значение: " + row["historical_fragment"])
+        self.assertContains(result, "Текущий контекст: " + document.title)
+        self.assertNotContains(result, str(first_key))
+        self.assertNotContains(result, event.details["fingerprint"])
+        self.assertNotContains(result, document.relative_path)
+        self.assertContains(self.client.get(row["url"].split("#")[0]), f'id="document-event-{event.pk}"')
+        current = self.rows(self.get(q="Текущий предмет оригинала", tab="document"))[f"document-{document.pk}"]
+        self.assertFalse(current["historical"])
+        self.assertEqual(current["name"], document.title)
+
+    def test_historical_only_page_has_bounded_hydration(self):
+        def record():
+            services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMMENT,
+                         text="Уникальная историческая заметка")
+        record()
+        self.get(q="Уникальная историческая заметка", tab="work")
+        with CaptureQueriesContext(connection) as few:
+            self.get(q="Уникальная историческая заметка", tab="work")
+        for _ in range(30):
+            record()
+        params = {"q": "Уникальная историческая заметка", "tab": "work", "direction": self.direction.pk}
+        self.get(**params)
+        with CaptureQueriesContext(connection) as many:
+            first = self.get(**params)
+        second = self.get(**params, page=2)
+        self.assertEqual(len(self.rows(first)), 25)
+        self.assertEqual(len(self.rows(second)), 6)
+        self.assertFalse(self.rows(first).keys() & self.rows(second).keys())
+        self.assertEqual(len(few), len(many))
+        self.assertTrue(all(row["historical"] for row in self.rows(first).values()))
+        self.assertTrue(all(not row["historical_fragment"] for row in self.rows(first).values()))
+        self.assertIn("direction=", first.context["params"])
+        self.assertIn("direction=", second.context["params"])

@@ -156,6 +156,7 @@ class ControlTests(TestCase):
                            assignee=work.assignee_id)
         self.assertEqual([row["item"].pk for row in detail.context["page"]], [second.pk, first.pk])
         self.assertContains(detail, "28.11.2026")
+        self.assertContains(detail, f"Текущий контекст Work: {work.direction} · {work.subject}")
         self.assertContains(detail, self.manager.username)
         target = detail.context["page"].object_list[-1]["url"].split("#")[0]
         response = self.client.get(target)

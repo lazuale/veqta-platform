@@ -24,7 +24,7 @@
           {% for row in page %}
           <tr id="control-event-{{ row.item.pk }}">
             <td><a href="{{ row.url }}">{{ row.item.get_kind_display }} · работа №{{ row.item.work_id }}</a>
-              <div class="small text-body-secondary">{{ row.item.work.direction }}{% if row.item.work.subject %} · {{ row.item.work.subject }}{% endif %}</div></td>
+              <div class="small text-body-secondary">Текущий контекст Work: {{ row.item.work.direction }}{% if row.item.work.subject %} · {{ row.item.work.subject }}{% endif %}</div></td>
             <td><time datetime="{{ row.item.recorded_at|date:'c' }}">{{ row.item.recorded_at|date:"d.m.Y H:i" }}</time></td>
             <td>{% if row.item.occurred_on %}<time datetime="{{ row.item.occurred_on|date:'Y-m-d' }}">{{ row.item.occurred_on|date:"d.m.Y" }}</time>{% else %}—{% endif %}</td>
             <td>{{ row.item.actor.get_full_name|default:row.item.actor.username }}</td>

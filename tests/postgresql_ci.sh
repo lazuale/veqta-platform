@@ -411,6 +411,16 @@ with transaction.atomic(), connection.cursor() as cursor:
     assert response.status_code == 200 and "Принято 2 · найдено 1 · не найдено 1".encode() in response.content
 print("Runtime global and batch searches in READ ONLY: PASS")
 
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    response = client.get(reverse("search"), {"q": "Достаточный", "tab": "request"})
+    assert response.status_code == 200
+    assert "Получен ответ · Достаточный".encode() in response.content
+    assert "Текущий контекст:".encode() in response.content
+    assert "Текущее состояние:".encode() in response.content
+    assert "Зафиксировано".encode() in response.content
+print("Runtime R3 historical search in READ ONLY: PASS")
+
 work_url = reverse("work:reminder_register", args=[work.pk])
 response = client.post(work_url, {**reminder_form, "command_key": uuid4()})
 assert response.status_code == 302, response.content[:4000]
