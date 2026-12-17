@@ -24,10 +24,10 @@ class EvidenceSecurity(ArchiveFixture, TransactionTestCase):
         before = self.work.events.count()
         data = {"command_key": uuid4(), "revision": self.work.revision, "text": "No mutation"}
         self.assertEqual(client.post(target, data).status_code, 403)
-        client.get(target)
+        client.get(reverse("work:detail", args=[self.work.pk]))
         data["csrfmiddlewaretoken"] = "x" * 64
         self.assertEqual(client.post(target, data).status_code, 403)
-        self.assertEqual(client.get(target).status_code, 200)
+        self.assertEqual(client.get(target).status_code, 405)
         self.assertEqual(self.work.events.count(), before)
         day = timezone.localdate()
         request = request_services.register(self.actor, self.work.pk, uuid4(), subject="Evidence",

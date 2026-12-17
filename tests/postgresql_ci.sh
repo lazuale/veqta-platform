@@ -507,6 +507,6 @@ PY
 if [[ -n "${VEQTA_EVIDENCE:-}" ]]; then
     result=0
     python manage.py shell < tests/evidence_performance.py || result=1
-    python manage.py shell < tests/evidence_browser.py || result=1
+    PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 python manage.py shell < tests/evidence_browser.py || result=1
     exit "$result"
 fi
