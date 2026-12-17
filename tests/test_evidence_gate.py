@@ -116,14 +116,15 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
         ):
             key = uuid4()
             data = self.form_data(key, subject=f"ENOSPC {point}", role="result")
-            data["original"].write(point.encode())
-            data["original"].seek(0)
+            data["originals-0-original"].write(point.encode())
+            data["originals-0-original"].seek(0)
             if point == "directory":
                 # A new period forces creation of a new directory.
-                data["period_start"], data["period_end"] = "2027-01-01", "2027-01-31"
+                data["originals-0-period_start"] = "2027-01-01"
+                data["originals-0-period_end"] = "2027-01-31"
             with patcher, self.assertLogs("documents.views", level="ERROR"):
                 response = self.client.post(self.upload_url(), data)
-            self.assertContains(response, "Архив не подтвердил публикацию", status_code=503)
+            self.assertContains(response, "Результат публикации не подтверждён", status_code=503)
             self.work.refresh_from_db()
             self.assertEqual(self.work.status, WorkStatus.OPEN)
             self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())

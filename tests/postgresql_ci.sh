@@ -189,10 +189,12 @@ from directories.models import DocumentType
 from documents.models import ArchiveOperation, Document
 from work.models import WorkDocument, WorkEventDocument
 
-response = client.post(f"/archive/work/{work.pk}/register/", {
-    "command_key": str(uuid4()), "direction": work.direction_id,
-    "document_type": DocumentType.objects.get(code="act").pk, "role": "basis",
-    "original": SimpleUploadedFile("runtime.pdf", b"archive runtime check"),
+response = client.post(f"/archive/work/{work.pk}/originals/", {
+    "originals-TOTAL_FORMS": 1, "originals-INITIAL_FORMS": 0,
+    "originals-0-command_key": str(uuid4()),
+    "originals-0-document_type": DocumentType.objects.get(code="act").pk,
+    "originals-0-role": "basis",
+    "originals-0-original": SimpleUploadedFile("runtime.pdf", b"archive runtime check"),
 })
 assert response.status_code == 302, response.content[:4000]
 document = Document.objects.get()

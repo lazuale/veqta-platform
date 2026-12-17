@@ -107,6 +107,28 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertFalse(Document.objects.exists())
         self.assertFalse(ArchiveOperation.objects.exists())
 
+    def test_existing_work_multiple_originals_preserve_independent_results(self):
+        self.assertEqual(self.client.post(self.url, self.form()).status_code, 302)
+        work = Work.objects.get()
+        url = reverse("documents:register_originals", args=[work.pk])
+        first = (uuid4(), "one.pdf", b"existing first", {"role": "basis"})
+        second = (uuid4(), "two.pdf", b"existing second", {"role": "result"})
+        duplicate = (uuid4(), "copy.pdf", first[2], {"role": "material"})
+        response = self.client.post(url, self.form([first, second, duplicate]))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(Document.objects.count(), 2)
+        for key, name, content, overrides in (first, second):
+            operation = ArchiveOperation.objects.get(pk=key)
+            self.assertEqual(operation.state, ArchiveState.PUBLISHED)
+            self.assertEqual(operation.document.original_filename, name)
+            self.assertEqual((self.archive / operation.document.relative_path).read_bytes(), content)
+            self.assertEqual(work.document_links.get(document=operation.document).role, overrides["role"])
+        self.assertFalse(ArchiveOperation.objects.filter(pk=duplicate[0]).exists())
+        self.assertEqual(work.document_links.count(), 2)
+        work.refresh_from_db()
+        self.assertEqual(work.status, WorkStatus.OPEN)
+        self.assertEqual(work.revision, 3)
+
     def test_completed_work_without_files(self):
         response = self.client.post(self.url, self.form(completed=True))
         work = Work.objects.get()

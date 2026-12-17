@@ -13,7 +13,7 @@ from documents import corrections, links
 from documents import services as archive_services
 from tests.test_documents import ArchiveFixture
 from work import services
-from work.models import EventKind, Work, WorkEventDocument, WorkStatus
+from work.models import EventKind, Work, WorkEvent, WorkEventDocument, WorkStatus
 
 
 class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
@@ -62,6 +62,52 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(self.work.completed_on, event.occurred_on)
         page = self.client.get(reverse("work:detail", args=[self.work.pk]))
         self.assertContains(page, f"{proof.title} · {proof.original_filename}", count=2)
+
+    def test_missing_and_invalid_snapshots_are_not_reconstructed(self):
+        proof = self.upload(role="result")
+        valid = self.upload(role="result", content=b"valid proof", subject="Достоверный оригинал")
+        self.complete((proof, valid), text="Сохранённый результат")
+        fact = self.result()
+        good = fact.details["originals"][str(valid.pk)]
+        warning = "Исторические реквизиты оригинала не подтверждены"
+        url = reverse("work:detail", args=[self.work.pk])
+        for bad in (None, {}, {"title": "Неполный"}, {"title": 7, "filename": "x", "context": "y"},
+                    {"title": "x", "filename": "y", "context": ""}, "invalid"):
+            with self.subTest(snapshot=bad):
+                details = {"originals": {str(valid.pk): good}}
+                if bad is not None:
+                    details["originals"][str(proof.pk)] = bad
+                WorkEvent.objects.filter(pk=fact.pk).update(details=details)
+                response = self.client.get(url)
+                self.assertContains(response, warning, count=2)
+                self.assertContains(response, f"Оригинал №{proof.pk}", count=2)
+                self.assertContains(response, f"{good['title']} · {good['filename']}", count=2)
+                self.assertContains(response, "Сохранённый результат")
+                self.assertNotContains(response, "Неполный")
+                fact.refresh_from_db()
+                self.assertEqual(fact.details, details)
+        for details in ({}, {"originals": None}, {"originals": []}, []):
+            with self.subTest(details=details):
+                WorkEvent.objects.filter(pk=fact.pk).update(details=details)
+                response = self.client.get(url)
+                self.assertContains(response, warning, count=4)
+                self.assertContains(response, f"Оригинал №{proof.pk}", count=2)
+                self.assertContains(response, f"Оригинал №{valid.pk}", count=2)
+                fact.refresh_from_db()
+                self.assertEqual(fact.details, details)
+
+    def test_completed_work_without_event_exposes_missing_history(self):
+        self.complete(text="Сохранённый результат")
+        fact = self.result()
+        WorkEvent.objects.filter(pk=fact.pk).delete()
+        self.work.refresh_from_db()
+        revision = self.work.revision
+        url = reverse("work:detail", args=[self.work.pk])
+        self.assertContains(self.client.get(url), "событие завершения работы отсутствует")
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.status, WorkStatus.COMPLETED)
+        self.assertEqual(self.work.revision, revision)
+        self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
 
     def test_empty_ineligible_foreign_and_unauthorized_completion_is_rejected(self):
         self.upload(role="result", subject="Не выбрано")
