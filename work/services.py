@@ -158,10 +158,10 @@ def command_event(work, actor, kind, *, key, digest, text="", occurred_on=None, 
 
 
 def check_archive_idle(work):
-    from documents.models import ArchiveKind, ArchiveOperation, ArchiveState
+    from documents.models import ArchiveOperation, ArchiveState
 
     if ArchiveOperation.objects.filter(
-        kind=ArchiveKind.PUBLISH, work=work, state=ArchiveState.PENDING,
+        work=work, state=ArchiveState.PENDING,
     ).exists():
         raise ValidationError("Сначала завершите регистрацию документов или выполните сверку архива.")
 

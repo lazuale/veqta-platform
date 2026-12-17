@@ -25,7 +25,6 @@ from documents import services as archive_services
 from documents.models import (
     ArchiveOperation,
     Document,
-    DocumentCorrectionReceipt,
     DocumentEvent,
     DocumentIdentifier,
 )
@@ -72,7 +71,7 @@ def profile():
     counts = {}
     for model in (Work, Document, Request, Reminder, WorkEvent, RequestEntry, WorkIdentifier,
                   DocumentIdentifier, WorkDocument, DocumentEvent, RequestEntryDocument,
-                  ArchiveOperation, DocumentCorrectionReceipt):
+                  ArchiveOperation):
         counts[model.__name__] = model.objects.count()
     counts.update(open=Work.objects.filter(status="open").count(), waiting=Request.objects.filter(status="waiting").count(),
                   active_reminders=Reminder.objects.filter(resolved_at__isnull=True).count())

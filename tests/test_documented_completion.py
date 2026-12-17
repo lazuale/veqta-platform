@@ -117,42 +117,22 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(WorkEventDocument.objects.count(), linked_before)
         self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
 
-    def test_move_during_completion_preserves_snapshot_and_historical_addition_is_separate(self):
+    def test_correction_after_completion_preserves_snapshot_and_historical_addition_is_separate(self):
         proof = self.upload(role="result", number="ИСХ-001")
-        entered, release = Event(), Event()
-        commit = corrections.commit_move
         before = proof.title
-
-        def pause(operation, identity):
-            entered.set()
-            if not release.wait(10):
-                raise TimeoutError("completion did not finish during move")
-            return commit(operation, identity)
-
-        def move():
-            try:
-                key = uuid4()
-                data = {**corrections.current_values(proof), "organizations": [], "number": "УТОЧ-002"}
-                target = corrections.proposed_path(proof, key, data, corrections.classifiers(data))
-                corrections.correct(self.actor, proof.pk, key, proof.revision, data, "Уточнение", target=target)
-            finally:
-                connections.close_all()
-
-        with ThreadPoolExecutor(max_workers=1) as pool, patch("documents.corrections.commit_move", side_effect=pause):
-            future = pool.submit(move)
-            try:
-                self.assertTrue(entered.wait(10))
-                self.complete((proof,))
-            finally:
-                release.set()
-            future.result(timeout=10)
+        original_path = proof.relative_path
+        self.complete((proof,))
         fact = self.result()
         self.assertEqual(fact.details["originals"][str(proof.pk)]["title"], before)
-        original_path = proof.relative_path
+        corrections.correct(self.actor, proof.pk, uuid4(), proof.revision,
+                            {**corrections.current_values(proof), "organizations": [], "number": "УТОЧ-002"},
+                            "Уточнение")
         proof.refresh_from_db()
         self.assertEqual(proof.number, "УТОЧ-002")
-        self.assertNotEqual(proof.relative_path, original_path)
+        self.assertEqual(proof.relative_path, original_path)
         links.add_historical(self.actor, self.work.pk, proof.pk, uuid4(), "Поздняя сверка")
+        fact.refresh_from_db()
+        self.assertEqual(fact.details["originals"][str(proof.pk)]["title"], before)
         self.assertEqual(fact.document_links.get().document_id, proof.pk)
         self.assertEqual(self.work.events.get(kind=EventKind.DOCUMENT_HISTORICAL).document_links.count(), 1)
         self.assertContains(self.client.get(reverse("work:detail", args=[self.work.pk])), before, count=2)

@@ -232,12 +232,10 @@ def discard_staged(staging, name, size, digest):
 
 
 @contextmanager
-def publish_link(archive, parent, source_name, operation, *, source_ready=None):
+def publish_link(archive, parent, source_name, operation):
     *folders, name = archive_parts(operation.target_path)
     with open_regular(parent, source_name) as source:
         verify(source, operation.size_bytes, operation.sha256)
-        if source_ready is not None:
-            source_ready(file_identity(source))
         with directory(folders, parent=archive, create=True) as destination:
             assert_identity(parent, source_name, source)
             with suppress(FileExistsError):
@@ -253,46 +251,11 @@ def publish_link(archive, parent, source_name, operation, *, source_ready=None):
                 assert_identity(parent, source_name, original)
                 verify(original, operation.size_bytes, operation.sha256)
                 os.fsync(destination)
-                yield file_identity(original)
+                yield
 
 
 def published_original(archive, staging, operation):
     return publish_link(archive, staging, operation.id.hex, operation)
-
-
-@contextmanager
-def moved_original(archive, operation, *, source_ready):
-    *folders, name = archive_parts(operation.source_path)
-    with (
-        directory(folders, parent=archive) as source,
-        publish_link(archive, source, name, operation, source_ready=source_ready) as identity,
-    ):
-        yield identity
-
-
-def file_identity(stream):
-    info = os.fstat(stream.fileno())
-    return [info.st_dev, info.st_ino]
-
-
-def clean_previous_path(archive, operation):
-    *folders, name = archive_parts(operation.target_path)
-    *previous_folders, previous_name = archive_parts(operation.source_path)
-    with directory(folders, parent=archive) as destination, open_regular(destination, name) as original:
-        verify(original, operation.size_bytes, operation.sha256)
-        if file_identity(original) != operation.payload["identity"]:
-            raise ArchiveError("Принадлежность целевого файла перемещению не подтверждена.")
-        with directory(previous_folders, parent=archive) as source:
-            try:
-                previous = open_regular(source, previous_name)
-            except FileNotFoundError:
-                pass  # The unlink may have succeeded before the DB operation finished.
-            else:
-                with previous:
-                    assert_identity(destination, name, previous)
-                    assert_identity(source, previous_name, original)
-                    os.unlink(previous_name, dir_fd=source)
-            os.fsync(source)
 
 
 def clean_staging(archive, staging, operation):
@@ -312,14 +275,11 @@ def clean_staging(archive, staging, operation):
         os.fsync(staging)
 
 
-def withdraw_uncommitted_link(archive, parent, source_name, operation, *, move=False):
+def withdraw_uncommitted_link(archive, parent, source_name, operation):
     # The source stays in place. Only a proven duplicate of the source may be unlinked.
     *folders, name = archive_parts(operation.target_path)
     with open_regular(parent, source_name) as source, ExitStack() as stack:
         verify(source, operation.size_bytes, operation.sha256)
-        expected = operation.payload.get("source_identity") if move else None
-        if expected is not None and file_identity(source) != expected:
-            raise ArchiveError("Исходный файл не соответствует намерению перемещения.")
         try:
             target = stack.enter_context(directory(folders, parent=archive))
         except FileNotFoundError:
@@ -329,8 +289,6 @@ def withdraw_uncommitted_link(archive, parent, source_name, operation, *, move=F
         except FileNotFoundError:
             pass  # The previous abort may have unlinked the target before fsync.
         else:
-            if move and expected is None:
-                raise ArchiveError("Принадлежность целевого файла перемещению не подтверждена.")
             assert_identity(parent, source_name, source)
             os.unlink(name, dir_fd=target)
         os.fsync(target)

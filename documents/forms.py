@@ -102,7 +102,6 @@ class HistoricalOriginalForm(OriginalForm):
 class CorrectionForm(DocumentMetadataForm):
     revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     reason = reason_field("Причина исправления")
-    target_path = forms.CharField(max_length=512, required=False, widget=forms.HiddenInput)
 
     def __init__(self, *args, document, **kwargs):
         # Use initial values instead of a bound ModelForm instance, which Django mutates on validation.

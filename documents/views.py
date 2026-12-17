@@ -31,11 +31,8 @@ from .forms import (
     submitted_classifiers,
 )
 from .models import (
-    ArchiveKind,
     ArchiveOperation,
     Document,
-    DocumentCorrectionReceipt,
-    DocumentEvent,
     DocumentIdentifier,
 )
 
@@ -92,7 +89,7 @@ def register(request, work_pk, historical=False):
             pass
         else:
             operation = ArchiveOperation.objects.filter(
-                pk=key, actor=request.user, work=work, kind=ArchiveKind.PUBLISH,
+                pk=key, actor=request.user, work=work,
             ).select_related("document").first()
             if operation:
                 retained = operation.payload.get("data") or submitted_classifiers(request.POST)
@@ -178,63 +175,28 @@ def correct(request, pk):
     if not corrections.can_correct(request.user, document):
         raise PermissionDenied
     post = request.method == "POST"
-    retained = None
-    if post and request.POST.get("revision") != str(document.revision):
-        try:
-            key = UUID(request.POST.get("command_key", ""))
-        except ValueError:
-            pass
-        else:
-            owner = {"document": document, "actor": request.user}
-            if (
-                DocumentEvent.objects.filter(command_key=key, **owner).exists()
-                or DocumentCorrectionReceipt.objects.filter(pk=key, **owner).exists()
-                or document.archive_operations.filter(pk=key, kind=ArchiveKind.MOVE, actor=request.user).exists()
-            ):
-                retained = submitted_classifiers(request.POST)
-    form = CorrectionForm(request.POST if post else None, document=document, retained=retained)
-    target = None
+    form = CorrectionForm(request.POST if post else None, document=document)
     status = 400 if post else 200
-    if post and form.is_valid():
-        values = form.cleaned_data
-        action = request.POST.get("action", "save")
-        try:
-            if action == "preview":
-                corrections.check_revision(document, values["revision"])
-                payload = form.payload()
-                target = corrections.proposed_path(
-                    document, values["command_key"], payload, corrections.classifiers(payload),
+    if post:
+        if request.POST.get("revision") != str(document.revision):
+            form.add_error(None, "Реквизиты изменились. Откройте карточку заново.")
+            status = 409
+        elif form.is_valid():
+            values = form.cleaned_data
+            try:
+                changed = corrections.correct(
+                    request.user, pk, values["command_key"], values["revision"], form.payload(), values["reason"],
                 )
-                confirmed = request.POST.copy()
-                confirmed["target_path"] = target
-                form = CorrectionForm(confirmed, document=document)
-                status = 200
-            elif action in ("save", "move") and (action == "save" or values["target_path"]):
-                corrections.correct(
-                    request.user, pk, values["command_key"], values["revision"], form.payload(),
-                    values["reason"], target=values["target_path"] if action == "move" else None,
-                )
-                return redirect("documents:detail", pk=pk)
+            except services.ArchiveConflict as exc:
+                form.add_error(None, exc)
+                status = 409
+            except ValidationError as exc:
+                form.add_error(None, exc)
             else:
-                raise ValidationError("Выберите действие и проверьте целевое размещение.")
-        except services.ArchiveConflict as exc:
-            form.add_error(None, exc)
-            status = 409
-        except ValidationError as exc:
-            form.add_error(None, exc)
-            status = 400
-        except storage.ArchiveCollision as exc:
-            form.add_error(None, str(exc))
-            target = values["target_path"]
-            status = 409
-        except (OSError, storage.ArchiveError):
-            logger.exception("Archive correction interrupted for %s", values["command_key"])
-            target = values["target_path"]
-            form.add_error(None, "Архив не подтвердил перемещение. Повторите отправку после сверки.")
-            status = 503
-    return render(request, "documents/correct.html", {
-        "document": document, "form": form, "target": target,
-    }, status=status)
+                if not changed:
+                    messages.info(request, "Реквизиты не изменились. Изменений нет.")
+                return redirect("documents:detail", pk=pk)
+    return render(request, "documents/correct.html", {"document": document, "form": form}, status=status)
 
 
 @login_required
@@ -324,14 +286,7 @@ def detail(request, pk):
 def download(request, pk):
     document = get_object_or_404(Document, pk=pk)
     try:
-        try:
-            stream = storage.registered_file(document)
-        except (FileNotFoundError, storage.ArchiveError):
-            previous_path = document.relative_path
-            document.refresh_from_db(fields=["relative_path"])
-            if document.relative_path == previous_path:
-                raise
-            stream = storage.registered_file(document)
+        stream = storage.registered_file(document)
     except (OSError, storage.ArchiveError):
         logger.exception("Archive download unavailable for document %s", pk)
         return render(request, "documents/unavailable.html", {"document": document}, status=503)

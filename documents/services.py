@@ -26,11 +26,9 @@ from work.models import (
 
 from . import storage
 from .models import (
-    ArchiveKind,
     ArchiveOperation,
     ArchiveState,
     Document,
-    DocumentCorrectionReceipt,
     DocumentEvent,
     DocumentIdentifier,
 )
@@ -130,7 +128,7 @@ def record_link(work, document, actor, role, *, note=None, key=None, digest=None
 
 def validate_existing(operation, actor, work_id, digest):
     if (
-        operation.kind != ArchiveKind.PUBLISH or operation.actor_id != actor.pk or operation.work_id != work_id
+        operation.actor_id != actor.pk or operation.work_id != work_id
         or operation.payload["fingerprint"] != digest
     ):
         raise ArchiveConflict("Ключ регистрации уже использован для другого запроса.")
@@ -139,7 +137,7 @@ def validate_existing(operation, actor, work_id, digest):
 
 
 def check_duplicates(data, sha256):
-    if ArchiveOperation.objects.filter(kind=ArchiveKind.PUBLISH, state=ArchiveState.PENDING, sha256=sha256).exists():
+    if ArchiveOperation.objects.filter(state=ArchiveState.PENDING, sha256=sha256).exists():
         raise ArchiveConflict("Файл с тем же содержимым уже публикуется. Повторите попытку позже.")
     if not data["confirm_duplicate"]:
         matches = list(
@@ -161,7 +159,7 @@ def snapshot(data):
 
 
 def reserve_path(path):
-    # Source paths of committed moves stay reserved until cleanup is durable.
+    # Serialize both path reservation and the pending-SHA-256 check.
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [867611, 1])
     path_key = Lower(Value(path))
@@ -169,9 +167,6 @@ def reserve_path(path):
     if (
         Document.objects.alias(path_key=Lower("relative_path")).filter(path_key=path_key).exists()
         or active.alias(path_key=Lower("target_path")).filter(path_key=path_key).exists()
-        or active.filter(kind=ArchiveKind.MOVE).alias(
-            path_key=Lower("source_path"),
-        ).filter(path_key=path_key).exists()
     ):
         raise ArchiveConflict("Архивный путь уже занят или зарезервирован.")
 
@@ -276,10 +271,7 @@ def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
             if operation.state == ArchiveState.DONE:
                 return operation.document
         else:
-            if (
-                DocumentEvent.objects.filter(command_key=key).exists()
-                or DocumentCorrectionReceipt.objects.filter(pk=key).exists()
-            ):
+            if DocumentEvent.objects.filter(command_key=key).exists():
                 raise ArchiveConflict("Ключ уже использован для исправления оригинала.")
             check_publication(Work.objects.only("status").get(pk=work_id), note)
             check_duplicates(data, sha256)
@@ -310,12 +302,6 @@ def recover(key):
         operation = ArchiveOperation.objects.get(pk=key)
         if operation.state in (ArchiveState.DONE, ArchiveState.ABORTED):
             return operation.state
-        if operation.kind == ArchiveKind.MOVE:
-            from .corrections import finish_move
-
-            with storage.archive_directory() as archive:
-                finish_move(operation, archive)
-            return ArchiveState.DONE
         with storage.storage_roots() as (archive, staging):
             if operation.state == ArchiveState.PENDING:
                 try:
@@ -371,17 +357,10 @@ def abort_pending(key, reason):
             return ArchiveState.ABORTED
         if operation.state != ArchiveState.PENDING:
             raise ArchiveConflict("Состоявшуюся архивную операцию нужно сверить.")
-        if operation.kind == ArchiveKind.MOVE:
-            if not Document.objects.filter(pk=operation.document_id, relative_path=operation.source_path).exists():
-                raise storage.ArchiveError("Архивный путь документа не соответствует перемещению.")
-            *folders, name = storage.archive_parts(operation.source_path)
-            with storage.archive_directory() as archive, storage.directory(folders, parent=archive) as source:
-                storage.withdraw_uncommitted_link(archive, source, name, operation, move=True)
-        else:
-            with storage.storage_roots() as (archive, staging):
-                try:
-                    storage.withdraw_uncommitted_link(archive, staging, key.hex, operation)
-                except FileNotFoundError:
-                    if storage.archive_file_exists(archive, operation.target_path):
-                        raise storage.ArchiveError("Оригинал есть, принадлежность операции не подтверждена.") from None
+        with storage.storage_roots() as (archive, staging):
+            try:
+                storage.withdraw_uncommitted_link(archive, staging, key.hex, operation)
+            except FileNotFoundError:
+                if storage.archive_file_exists(archive, operation.target_path):
+                    raise storage.ArchiveError("Оригинал есть, принадлежность операции не подтверждена.") from None
         return mark_aborted(operation, reason)

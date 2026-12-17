@@ -97,23 +97,6 @@ class DocumentEvent(models.Model):
         ]
 
 
-class DocumentCorrectionReceipt(models.Model):
-    """Reserve a correction key when no document event was warranted."""
-
-    id = models.UUIDField(primary_key=True, editable=False)
-    document = models.ForeignKey(Document, on_delete=models.PROTECT)
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    fingerprint = models.CharField(max_length=64)
-
-    class Meta:
-        default_permissions = ()
-
-
-class ArchiveKind(models.TextChoices):
-    PUBLISH = "publish"
-    MOVE = "move"
-
-
 class ArchiveState(models.TextChoices):
     PENDING = "pending"
     COMMITTED = "committed"
@@ -123,14 +106,12 @@ class ArchiveState(models.TextChoices):
 
 class ArchiveOperation(models.Model):
     id = models.UUIDField(primary_key=True, editable=False)
-    kind = models.CharField(max_length=16, choices=ArchiveKind.choices, default=ArchiveKind.PUBLISH)
     state = models.CharField(max_length=16, choices=ArchiveState.choices, default=ArchiveState.PENDING)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    work = models.ForeignKey("work.work", on_delete=models.PROTECT, null=True, blank=True)
+    work = models.ForeignKey("work.work", on_delete=models.PROTECT)
     document = models.ForeignKey(
         Document, on_delete=models.PROTECT, null=True, blank=True, related_name="archive_operations",
     )
-    source_path = models.CharField(max_length=512, blank=True, default="")
     target_path = models.CharField(max_length=512)
     size_bytes = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64)
@@ -152,15 +133,10 @@ class ArchiveOperation(models.Model):
             ),
             models.CheckConstraint(
                 condition=(
-                    Q(kind="publish", work__isnull=False, source_path="")
-                    & (
-                        Q(state__in=["pending", "aborted"], document__isnull=True)
-                        | Q(state__in=["committed", "done"], document__isnull=False)
-                    )
-                    | Q(kind="move", work__isnull=True, document__isnull=False, source_path__regex=r"\S")
-                    & ~Q(source_path__iexact=models.F("target_path"))
+                    Q(state__in=["pending", "aborted"], document__isnull=True)
+                    | Q(state__in=["committed", "done"], document__isnull=False)
                 ),
-                name="archive_operation_kind_ck",
+                name="archive_operation_document_ck",
             ),
             models.CheckConstraint(
                 condition=Q(size_bytes__gt=0, sha256__regex=r"^[0-9a-f]{64}$", target_path__regex=r"\S"),
@@ -171,18 +147,10 @@ class ArchiveOperation(models.Model):
                 name="archive_operation_path_uq",
             ),
             models.UniqueConstraint(
-                fields=["document"], condition=Q(kind="publish", document__isnull=False),
+                fields=["document"], condition=Q(document__isnull=False),
                 name="archive_operation_publish_uq",
-            ),
-            models.UniqueConstraint(
-                fields=["document"], condition=Q(kind="move", state__in=["pending", "committed"]),
-                name="archive_operation_active_move_uq",
             ),
         ]
         indexes: ClassVar = [
-            models.Index(
-                Lower("source_path"), condition=Q(kind="move", state__in=["pending", "committed"]),
-                name="archive_operation_source_idx",
-            ),
             models.Index(fields=["state", "created_at"], name="archive_operation_state_idx"),
         ]

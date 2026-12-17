@@ -5,11 +5,10 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.management import call_command
-from django.core.management.base import CommandError
 from django.test import TransactionTestCase
 from django.utils import timezone
 
-from documents import corrections, services
+from documents import services
 from documents.models import ArchiveOperation, ArchiveState, Document
 from tests.test_documents import CONTENT, ArchiveFixture
 from work import services as work_services
@@ -52,39 +51,6 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(staged.read_bytes(), CONTENT)
         self.assertFalse(Document.objects.exists())
         self.close(replacement)
-
-    def test_operator_can_withdraw_an_uncommitted_move_but_preserves_a_foreign_target(self):
-        document = self.upload()
-        key = uuid4()
-        data = {**corrections.current_values(document), "organizations": []}
-        target_path = corrections.proposed_path(document, key, data, corrections.classifiers(data))
-        with (
-            patch("documents.corrections.commit_move", side_effect=RuntimeError("DB rollback")),
-            self.assertRaisesMessage(RuntimeError, "DB rollback"),
-        ):
-            corrections.correct(self.actor, document.pk, key, document.revision, data, "Перемещение", target=target_path)
-        self.deactivate_actor()
-        with self.assertRaises(PermissionDenied):
-            services.recover(key)
-        source = self.archive / document.relative_path
-        target = self.archive / target_path
-        self.assertTrue(target.samefile(source))
-        target.unlink()
-        target.write_bytes(CONTENT)
-        with self.assertRaises(CommandError):
-            call_command("reconcile_archive", str(key), abort=True, reason="Автор недоступен", stderr=StringIO())
-        self.assertEqual(target.read_bytes(), CONTENT)
-        self.assertEqual(source.read_bytes(), CONTENT)
-        self.assertEqual(ArchiveOperation.objects.get(pk=key).state, ArchiveState.PENDING)
-        target.unlink()
-        target.hardlink_to(source)
-        call_command("reconcile_archive", str(key), abort=True, reason="Автор недоступен", stdout=StringIO())
-        document.refresh_from_db()
-        self.assertEqual(ArchiveOperation.objects.get(pk=key).state, ArchiveState.ABORTED)
-        self.assertFalse(target.exists())
-        self.assertEqual((self.archive / document.relative_path).read_bytes(), CONTENT)
-        self.assertEqual(document.revision, 1)
-        self.assertFalse(document.events.exists())
 
     def test_operator_can_abort_one_failed_publication_without_losing_confirmed_original(self):
         original = self.upload()

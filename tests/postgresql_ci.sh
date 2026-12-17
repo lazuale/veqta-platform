@@ -35,6 +35,8 @@ DJANGO_SECRET_KEY=$(openssl rand -hex 32)
 export DB_USER=veqta_clean_migrator DB_PASSWORD="$migrator_password"
 export DJANGO_SETTINGS_MODULE=config.migration
 python manage.py check
+python manage.py migrate documents 0004_independent_originals --noinput
+python manage.py shell < tests/migration_immutable_archive.py
 python manage.py migrate --noinput
 python manage.py makemigrations --check --dry-run
 python manage.py migrate --check
@@ -65,10 +67,10 @@ GRANT INSERT ON documents_document, documents_documentidentifier, documents_docu
     documents_document_sites, documents_archiveoperation, work_workdocument, work_workeventdocument
     TO veqta_clean_runtime;
 GRANT UPDATE (direction_id, period_start, period_end, document_type_id, subject, number,
-    document_date, revision, relative_path) ON documents_document TO veqta_clean_runtime;
+    document_date, revision) ON documents_document TO veqta_clean_runtime;
 GRANT DELETE ON documents_documentidentifier, documents_document_organizations, documents_document_sites,
     work_workdocument TO veqta_clean_runtime;
-GRANT INSERT ON documents_documentevent, documents_documentcorrectionreceipt TO veqta_clean_runtime;
+GRANT INSERT ON documents_documentevent TO veqta_clean_runtime;
 GRANT UPDATE (state, document_id, finished_at, reason, payload) ON documents_archiveoperation
     TO veqta_clean_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO veqta_clean_runtime;
@@ -125,16 +127,14 @@ for statement in (
     "UPDATE work_reminder SET created_at = created_at WHERE false",
     "DELETE FROM work_reminder WHERE false",
     "UPDATE documents_document SET original_filename = original_filename WHERE false",
+    "UPDATE documents_document SET relative_path = relative_path WHERE false",
     "DELETE FROM documents_document WHERE false",
     "UPDATE documents_document SET id = id, sha256 = sha256, size_bytes = size_bytes WHERE false",
     "UPDATE documents_document SET registered_by_id = registered_by_id, registered_at = registered_at WHERE false",
     "UPDATE documents_documentevent SET text = text WHERE false",
     "DELETE FROM documents_documentevent WHERE false",
-    "UPDATE documents_documentcorrectionreceipt SET fingerprint = fingerprint WHERE false",
-    "DELETE FROM documents_documentcorrectionreceipt WHERE false",
     "UPDATE documents_documentidentifier SET value = value WHERE false",
     "UPDATE documents_archiveoperation SET target_path = target_path WHERE false",
-    "UPDATE documents_archiveoperation SET source_path = source_path, kind = kind WHERE false",
     "DELETE FROM documents_archiveoperation WHERE false",
     "UPDATE work_workdocument SET role = role WHERE false",
     "DELETE FROM work_workeventdocument WHERE false",
@@ -217,21 +217,23 @@ assert DocumentEvent.objects.get(document=document).kind == DocumentEventKind.ME
 from datetime import date
 
 data.update(period_start=date(2025, 12, 31), period_end=date(2026, 1, 2), identifiers=[], sites=[])
-key = uuid4()
-target = corrections.proposed_path(document, key, data, corrections.classifiers(data))
-assert "/2026/" in target and "/2026/01/" not in target
 source_file = Path(settings.ARCHIVE_ROOT) / old_path
-target_file = Path(settings.ARCHIVE_ROOT) / target
-with patch("documents.storage.clean_previous_path", side_effect=OSError("test interrupted cleanup")):
-    corrections.correct(user, document.pk, key, document.revision, data, "Новый период", target=target)
-assert ArchiveOperation.objects.get(pk=key).state == "committed"
-assert source_file.samefile(target_file)
-assert services.recover(key) == "done"
-assert not source_file.exists() and target_file.read_bytes() == b"archive runtime check"
+with patch("documents.storage.archive_directory", side_effect=OSError("archive offline")) as archive:
+    assert corrections.correct(user, document.pk, uuid4(), document.revision, data, "Новый период")
+    archive.assert_not_called()
 document.refresh_from_db()
-assert document.relative_path == target and document.revision == 3
+assert document.relative_path == old_path and document.revision == 3
 assert document.sha256 and not document.identifiers.exists() and not document.sites.exists()
-assert document.events.filter(kind=DocumentEventKind.PATH_CHANGED).count() == 1
+assert document.events.filter(kind=DocumentEventKind.METADATA_CHANGED).count() == 2
+assert source_file.read_bytes() == b"archive runtime check"
+before = document.revision
+assert not corrections.correct(user, document.pk, uuid4(), before, data, "Без изменений")
+document.refresh_from_db()
+assert document.revision == before and document.events.count() == 2
+assert ArchiveOperation.objects.filter(document=document).count() == 1
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SELECT has_column_privilege(current_user, 'documents_document', 'relative_path', 'UPDATE')")
+    assert cursor.fetchone() == (False,)
 
 from documents import links
 
@@ -239,7 +241,7 @@ basis = WorkDocument.objects.get(document=document, work=work, role="basis")
 links.correct_link(user, work.pk, document.pk, basis.pk, work.pk, "material", uuid4(), "Исправление роли")
 assert WorkDocument.objects.filter(document=document, work=work).count() == 1
 assert WorkEventDocument.objects.filter(document=document, event__work=work).count() == 3
-print("Runtime archive metadata, physical movement, recovery and link correction: PASS")
+print("Runtime immutable archive metadata, no-op, path ACL and link correction: PASS")
 
 from django.urls import reverse
 from work.models import WorkStatus

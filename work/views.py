@@ -12,7 +12,7 @@ from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, control_return, search_return, selected_id
 from documents.forms import original_formset, selected_originals
-from documents.models import ArchiveKind, ArchiveOperation, ArchiveState
+from documents.models import ArchiveOperation, ArchiveState
 from documents.views import publish_originals
 
 from . import services
@@ -168,7 +168,7 @@ def detail(request, pk):
     return render(request, "work/detail.html", {
         "work": work, "manageable": manageable,
         "pending_original": ArchiveOperation.objects.filter(
-            work=work, kind=ArchiveKind.PUBLISH, state=ArchiveState.PENDING,
+            work=work, state=ArchiveState.PENDING,
         ).exists(),
         "document_links": Paginator(work.document_links.select_related(
             "document", "document__document_type",

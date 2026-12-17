@@ -14,19 +14,9 @@
     </div>
     {% endfor %}
   </div>
-  {% if target %}
-  <div class="alert alert-info mt-3 mb-0">
-    <p>Оригинал будет доступен по текущему пути до фиксации перемещения. Содержимое файла и номер карточки сохранятся.</p>
-    <dl class="mb-0">
-      <dt>Текущий путь</dt><dd class="text-break">{{ document.relative_path }}</dd>
-      <dt>Целевой путь</dt><dd class="text-break mb-0">{{ target }}</dd>
-    </dl>
-  </div>
-  {% endif %}
+  <p class="text-body-secondary mt-3">Физический путь оригинала остаётся неизменным.</p>
   <div class="d-flex gap-2 flex-wrap mt-3">
-    <button class="btn btn-primary" type="submit" name="action" value="save">Сохранить реквизиты</button>
-    <button class="btn btn-outline-secondary" type="submit" name="action" value="preview">Проверить новое размещение</button>
-    {% if target %}<button class="btn btn-primary" type="submit" name="action" value="move">Подтвердить перемещение</button>{% endif %}
+    <button class="btn btn-primary" type="submit">Сохранить реквизиты</button>
   </div>
 </form>
 {% endblock %}
