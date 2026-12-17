@@ -60,7 +60,9 @@ class HistoryTests(SimpleTestCase):
     def test_legacy_path_and_metadata_have_distinct_fields(self):
         details = {"changes": {"relative_path": {"old": "old.pdf", "new": "new.pdf"}}}
         event = DocumentEvent(kind=DocumentEventKind.PATH_CHANGED, details=details)
-        self.assertEqual(document_changes(event), ([("relative_path", "old.pdf", "new.pdf")], False))
+        self.assertEqual(
+            document_changes(event), ([("relative_path", "old.pdf", "new.pdf")], False)
+        )
         event.kind = DocumentEventKind.METADATA_CHANGED
         self.assertEqual(document_changes(event), ([], True))
 

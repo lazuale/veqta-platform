@@ -110,6 +110,46 @@ class SearchTests(ArchiveFixture, TestCase):
                 self.assertEqual(changed.details, value)
                 self.assertEqual(doc_fact.details, value)
 
+    def test_history_search_does_not_match_malformed_containers_as_facts(self):
+        document = self.upload()
+        work_fact = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.EDITED,
+            details={
+                "changes": {
+                    "subject": {
+                        "old": {"technical": "НедостоверныйМаркер"},
+                        "new": "ДостоверныйПредмет",
+                    },
+                    "organizations": {
+                        "old": [{"name": "СохранённаяОрганизация", "id": 1}, {}],
+                        "new": [],
+                    },
+                    "identifiers": {"old": ["СохранённыйНомер", {"x": "НедостоверныйНомер"}], "new": []},
+                }
+            },
+        )
+        doc_fact = DocumentEvent.objects.create(
+            document=document,
+            actor=self.actor,
+            kind="metadata_changed",
+            text="Исправлено",
+            command_key=uuid4(),
+            details={
+                "changes": {
+                    "number": {"old": ["НедостоверныйДокумент"], "new": "ДостоверныйДокумент"}
+                }
+            },
+        )
+        for term in ("НедостоверныйМаркер", "НедостоверныйНомер", "НедостоверныйДокумент"):
+            self.assertFalse(self.rows(self.get(q=term)))
+        for term in ("ДостоверныйПредмет", "СохранённаяОрганизация", "СохранённыйНомер"):
+            self.assertIn(f"work_event-{work_fact.pk}", self.rows(self.get(q=term)))
+        self.assertIn(
+            f"document_event-{doc_fact.pk}", self.rows(self.get(q="ДостоверныйДокумент"))
+        )
+
     def test_exact_variants_related_and_bulk(self):
         document = self.upload(identifiers=["00АЛ0012345", "а123вс77"])
         self.identifier(self.work, "00АЛ0012345")

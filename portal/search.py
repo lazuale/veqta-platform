@@ -1,7 +1,8 @@
 """Read-only search projections over the registered records and their saved history."""
 
 from django.core.paginator import Paginator
-from django.db.models import Case, Count, F, Func, IntegerField, Min, Q, TextField, Value, When
+from django.db.models import Case, Count, F, Func, IntegerField, JSONField, Min, Q, TextField, Value, When
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, TruncDate
 from django.urls import reverse
 from django.utils.dateparse import parse_date
@@ -135,20 +136,44 @@ def context_terms(terms, fields, model, prefix=""):
 
 
 def historic_fields(queryset, changed, *, initial=(), paths=()):
-    fields = ["text", *(f"details__{key}" for key in initial)]
+    keys = list(initial)
     for key in changed:
         name, _, tail = key.partition("__")
         for side in ("old", "new"):
-            fields.append(
-                "__".join(part for part in ("details", "changes", name, side, tail) if part)
-            )
-    for index, path in enumerate(paths):
-        name = f"history_value_{index}"
-        # Each path selects only an allowlisted scalar value, never arbitrary keys or technical details.
+            keys.append("__".join(part for part in ("changes", name, side, tail) if part))
+    fields = ["text"]
+    array_paths = list(paths)
+    for index, key in enumerate(keys):
+        if key.endswith("identifiers"):
+            array_paths.append(f'$.{key.replace("__", ".")}[*] ? (@.type() == "string")')
+            continue
+        name = f"history_scalar_{index}"
+        *parents, field = key.split("__")
+        parent = F("details")
+        for part in parents:
+            parent = KeyTransform(part, parent)
+        value = KeyTransform(field, parent)
+        kind = f"{name}_type"
+        queryset = queryset.alias(**{kind: Func(value, function="jsonb_typeof", output_field=TextField())})
+        queryset = queryset.alias(
+            **{
+                name: Case(
+                    When(**{kind: "string"}, then=KeyTextTransform(field, parent)),
+                    output_field=TextField(),
+                )
+            }
+        )
+        fields.append(name)
+    for index, path in enumerate(array_paths):
+        name = f"history_array_{index}"
+        # Strict, typed paths cannot search technical keys or reinterpret malformed containers.
         value = Func(
             F("details"),
-            Func(Value(path), template="(%(expressions)s)::jsonpath"),
+            Func(Value("strict " + path), template="(%(expressions)s)::jsonpath"),
+            Value({}, output_field=JSONField()),
+            Value(True),
             function="jsonb_path_query_array",
+            output_field=JSONField(),
         )
         queryset = queryset.alias(**{name: Cast(value, TextField())})
         fields.append(name)
@@ -156,13 +181,17 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
 
 
 def names_in_history(*, initial=False):
-    return [
-        *([f"$.context.{key}[*].name" for key in ("organizations", "sites")] if initial else []),
+    containers = [
+        *([f"$.context.{key}[*]" for key in ("organizations", "sites")] if initial else []),
         *(
-            f"$.changes.{key}.{side}[*].name"
+            f"$.changes.{key}.{side}[*]"
             for key in ("organizations", "sites")
             for side in ("old", "new")
         ),
+    ]
+    return [
+        path + ' ? (@.type() == "object" && exists(@.name)).name ? (@.type() == "string")'
+        for path in containers
     ]
 
 
@@ -360,9 +389,11 @@ def results(data, number, return_params, batch_only=""):
                 initial=WORK_HISTORY,
                 paths=(
                     *names_in_history(initial=True),
-                    "$.originals.*.title",
-                    "$.originals.*.filename",
-                    "$.originals.*.context",
+                    *(
+                        f'$.originals.* ? (@.type() == "object" && exists(@.{key})).{key}'
+                        ' ? (@.type() == "string")'
+                        for key in ("title", "filename", "context")
+                    ),
                 ),
             )
             history = history.filter(

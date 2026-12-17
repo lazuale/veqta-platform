@@ -104,7 +104,7 @@ def apply(document, actor, key, data, reason):
     changes = {
         name: {"old": value, "new": after[name]}
         for name, value in before.items()
-        if name not in ("direction_id", "document_type_id") and value != after[name]
+        if value != after[name]
     }
     DocumentEvent.objects.create(
         document=document,

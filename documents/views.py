@@ -298,7 +298,6 @@ def correct_link(request, work_pk, pk, link_pk):
     )
 
 
-
 @login_required
 @require_safe
 def detail(request, pk):

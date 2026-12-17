@@ -95,9 +95,7 @@ def prepare_event_history(event):
         event.history_role, valid = history_text(details.get("role_display"))
         event.history_incomplete |= not valid or details.get("role") not in DocumentRole.values
         for field in ("number", "type", "subject"):
-            _, valid = history_text(
-                document.get(field), allow_empty=field in ("number", "subject")
-            )
+            _, valid = history_text(document.get(field), allow_empty=field in ("number", "subject"))
             event.history_incomplete |= not valid
         if event.kind == EventKind.DOCUMENT_DETACHED or "link_change" in details:
             link = details.get("link_change")
@@ -110,5 +108,7 @@ def prepare_event_history(event):
                     work_id = UNKNOWN_HISTORY
                     event.history_incomplete = True
                 display, valid = history_text(value.get("display"))
-                event.history_incomplete |= not valid or value.get("role") not in DocumentRole.values
+                event.history_incomplete |= (
+                    not valid or value.get("role") not in DocumentRole.values
+                )
                 event.history_link.append(f"работа №{work_id}, {display}")
