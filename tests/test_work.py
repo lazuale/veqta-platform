@@ -251,6 +251,23 @@ class WorkTests(TestCase):
         self.assertEqual(work.events.filter(kind=EventKind.EDITED).count(), 2)
 
 
+    def test_legacy_registration_date_without_default_marker_requires_explicit_date(self):
+        day = timezone.localdate()
+        data = self.data(already_completed="on", result="Готово", completed_on=day)
+        url = reverse("work:register")
+        first = self.client.post(url, data)
+        self.assertEqual(first.status_code, 302)
+        work = Work.objects.get()
+        self.assertNotIn("default_completed_on", work.events.get(kind=EventKind.REGISTERED).details)
+        with patch("django.utils.timezone.localdate", return_value=day + timedelta(days=1)):
+            self.assertContains(
+                self.client.post(url, {**data, "completed_on": ""}), "Первоначальный способ выбора даты не подтверждён",
+            )
+            self.assertRedirects(self.client.post(url, data), first.url)
+        self.assertEqual(Work.objects.count(), 1)
+        self.assertEqual(work.events.filter(kind=EventKind.COMPLETED).count(), 1)
+
+
 class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
     def collide(self, key, losing_command):
         winner = User.objects.create_user(username="command-key-winner")

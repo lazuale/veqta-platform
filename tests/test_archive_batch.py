@@ -672,3 +672,80 @@ class ArchiveBatchTests(TransactionTestCase):
         self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
         self.assertTrue(AttachmentReceipt.objects.filter(pk=key).exists())
         self.assertTrue(registration.work.document_links.filter(document=original).exists())
+
+    def test_aborted_publication_retry_increments_attempt_without_claiming_old_key(self):
+        row = (uuid4(), "proof.pdf", b"proof", {"role": "result", "includes_result": "on"})
+        with patch("documents.storage.published_original", side_effect=OSError("interrupted")), self.assertLogs("documents.batch"):
+            self.assertRedirects(self.client.post(self.url, self.form([row], completed=True)), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        item = registration.payload["items"][0]
+        old_key = batch.publication_key(registration, item)
+        self.assertEqual(ArchiveOperation.objects.get(pk=old_key).state, ArchiveState.PENDING)
+        services.abort_pending(old_key, "Повторить публикацию")
+        self.assertEqual(batch.item_states(registration)[0]["state"], "pending")
+        for _ in range(2):
+            self.assertRedirects(self.item_action(
+                row, "retry", original=SimpleUploadedFile("proof.pdf", b"proof"),
+            ), self.result_url())
+        registration.refresh_from_db()
+        item = registration.payload["items"][0]
+        new_key = batch.publication_key(registration, item)
+        self.assertEqual(item["attempt"], 1)
+        self.assertEqual(item["operation_key"], str(new_key))
+        self.assertNotEqual(old_key, new_key)
+        self.assertEqual(ArchiveOperation.objects.get(pk=old_key).state, ArchiveState.ABORTED)
+        self.assertEqual(ArchiveOperation.objects.get(pk=new_key).state, ArchiveState.DONE)
+        self.assertEqual(batch.item_states(registration)[0]["state"], "registered")
+        self.assertFalse(registration.active)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(registration.work.events.filter(kind=EventKind.COMPLETED).count(), 1)
+        self.assertEqual((self.staging / old_key.hex).read_bytes(), b"proof")
+
+    def test_concurrent_reuse_cannot_replace_durable_selection(self):
+        old = (uuid4(), "first.pdf", b"same bytes", {})
+        self.assertEqual(self.client.post(self.url, self.form([old], key=uuid4())).status_code, 302)
+        first = Document.objects.get()
+        second = services.register(
+            self.actor, first.work_links.get().work_id, uuid4(),
+            {**batch.registration_data(ArchiveBatch.objects.get().payload["items"][0]), "confirm_duplicate": True},
+            SimpleUploadedFile("second.pdf", b"same bytes"),
+        )
+        row = (uuid4(), "wanted.pdf", b"same bytes", {"role": "result", "includes_result": "on"})
+        data = self.form([row], completed=True)
+        data["result"] = ""
+        self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        started, release = Event(), Event()
+        attach = services.attach
+
+        def pause(*args, **kwargs):
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("competing reuse did not finish")
+            return attach(*args, **kwargs)
+
+        def select():
+            try:
+                batch.resume(self.actor, self.key, row[0], reuse=first.pk)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool, patch("documents.services.attach", side_effect=pause):
+            future = pool.submit(select)
+            try:
+                self.assertTrue(started.wait(10))
+                registration.refresh_from_db()
+                item = registration.payload["items"][0]
+                self.assertEqual(item["reuse_document_id"], first.pk)
+                key = batch.publication_key(registration, item)
+                self.assertFalse(AttachmentReceipt.objects.filter(pk=key).exists())
+                response = self.item_action(row, "reuse", reuse=second.pk)
+                self.assertContains(response, "Регистрация уже выполняется", status_code=409)
+            finally:
+                release.set()
+            future.result(timeout=15)
+        registration.refresh_from_db()
+        self.assertFalse(registration.active)
+        self.assertEqual(AttachmentReceipt.objects.get(pk=key).document_id, first.pk)
+        fact = registration.work.events.get(kind=EventKind.COMPLETED)
+        self.assertEqual(fact.document_links.get().document_id, first.pk)
