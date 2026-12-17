@@ -585,3 +585,90 @@ class ArchiveBatchTests(TransactionTestCase):
         self.assertEqual(Work.objects.count(), 2)
         self.assertEqual(Document.objects.count(), 2)
         self.assertEqual(registration.work.document_links.count(), 1)
+
+    def test_reserved_row_rejects_concurrent_independent_http_and_group_retry(self):
+        old = (uuid4(), "existing.pdf", b"existing", {})
+        self.assertEqual(self.client.post(self.url, self.form([old], key=uuid4())).status_code, 302)
+        original = Document.objects.get()
+        work = Work.objects.create(
+            direction=self.direction, operation=self.operation, created_by=self.actor, assignee=self.actor,
+        )
+        row = uuid4()
+        started, release = Event(), Event()
+        publish = services.storage.published_original
+
+        def pause(archive, staging, operation):
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("concurrent HTTP checks did not finish")
+            return publish(archive, staging, operation)
+
+        def create():
+            try:
+                return batch.submit(
+                    self.actor, self.key,
+                    [(row, {"document_type_id": self.kind.pk, "role": "result", "number": "",
+                            "identifiers": []}, SimpleUploadedFile("expected.pdf", b"expected"))],
+                    work_id=work.pk,
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool, patch("documents.storage.published_original", side_effect=pause):
+            future = pool.submit(create)
+            try:
+                self.assertTrue(started.wait(10))
+                registration = ArchiveBatch.objects.get(pk=self.key)
+                key = batch.publication_key(registration, registration.payload["items"][0])
+                self.assertEqual(batch.item_states(registration)[0]["state"], "pending")
+                response = self.client.post(reverse("documents:attach", args=[work.pk, original.pk]), {
+                    "command_key": key, "role": "result",
+                })
+                self.assertContains(response, "Регистрация уже выполняется", status_code=409)
+                response = self.client.post(reverse("documents:register", args=[work.pk]), {
+                    "command_key": key, "direction": self.direction.pk, "document_type": self.kind.pk,
+                    "role": "result", "original": SimpleUploadedFile("wrong.pdf", b"wrong"),
+                })
+                self.assertContains(response, "Регистрация уже выполняется", status_code=409)
+                response = self.client.post(self.result_url())
+                self.assertContains(response, "Регистрация уже выполняется", status_code=409)
+                self.assertFalse(AttachmentReceipt.objects.filter(pk=key).exists())
+                self.assertFalse(work.document_links.exists())
+            finally:
+                release.set()
+            future.result(timeout=15)
+        registration.refresh_from_db()
+        self.assertFalse(registration.active)
+        self.assertEqual(batch.item_states(registration)[0]["state"], "registered")
+        self.assertEqual(work.document_links.get().document.original_filename, "expected.pdf")
+        self.assertEqual(ArchiveOperation.objects.get(pk=key).document_id, work.document_links.get().document_id)
+        self.assertEqual(Document.objects.count(), 2)
+
+    def test_active_legacy_unproven_reuse_stays_conflicting_after_operator_stop(self):
+        old = (uuid4(), "old.pdf", b"same bytes", {})
+        self.assertEqual(self.client.post(self.url, self.form([old], key=uuid4())).status_code, 302)
+        original = Document.objects.get()
+        row = (uuid4(), "wanted.pdf", b"same bytes", {"role": "result", "includes_result": "on"})
+        data = self.form([row], completed=True)
+        data["result"] = ""
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        item = registration.payload["items"][0]
+        item.pop("operation_key")
+        registration.save(update_fields=["payload"])
+        key = batch.publication_key(registration, item)
+        services.attach(self.actor, registration.work_id, original.pk, uuid4(), "result")
+        AttachmentReceipt.objects.create(
+            pk=key, actor=self.actor, work_id=registration.work_id, document=original, role="result",
+        )
+        self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
+        self.assertRedirects(self.client.post(self.result_url()), self.result_url())
+        registration.refresh_from_db()
+        self.assertTrue(registration.active)
+        self.assertFalse(registration.work.events.filter(kind=EventKind.COMPLETED).exists())
+        call_command("reconcile_archive", str(registration.pk), abort_batch=True, reason="Прежний выбор не доказан")
+        registration.refresh_from_db()
+        self.assertFalse(registration.active)
+        self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
+        self.assertTrue(AttachmentReceipt.objects.filter(pk=key).exists())
+        self.assertTrue(registration.work.document_links.filter(document=original).exists())

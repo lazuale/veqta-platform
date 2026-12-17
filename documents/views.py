@@ -402,11 +402,13 @@ def batch_result(request, key):
         else:
             if not actor_owns_batch:
                 raise PermissionDenied
+            # Even a key-only reconciliation POST needs a bound form for a controlled
+            # non-field error when the group session lock is held by another request.
+            form = BatchItemForm(request.POST, request.FILES)
             try:
                 if "item" not in request.POST:
                     batch.resume(actor, key)
                 else:
-                    form = BatchItemForm(request.POST, request.FILES)
                     if not form.is_valid():
                         raise ValidationError("Проверьте выбранное действие и файл.")
                     try:

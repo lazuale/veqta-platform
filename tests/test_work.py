@@ -163,7 +163,10 @@ class WorkTests(TestCase):
         url = reverse("work:register")
         first = self.client.post(url, data)
         self.assertEqual(first.status_code, 302)
-        for record in (self.direction, self.operation, org, self.other):
+        self.other.is_active = False
+        self.other.save(update_fields=["is_active"])
+        self.assertEqual(self.client.post(url, {**data, "command_key": uuid4()}).status_code, 200)
+        for record in (self.direction, self.operation, org):
             record.is_active = False
             record.save(update_fields=["is_active"])
         self.assertRedirects(self.client.post(url, data), first.url)
