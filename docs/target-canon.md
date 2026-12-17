@@ -1,6 +1,6 @@
 # VEQTA — целевой продуктовый и архитектурный канон 1.0
 
-> **Актуальное состояние ветки.** [Clean Foundation](clean-foundation.md) и [физическая модель](clean-data-model.md) задают реализованный контур C00–C06, исходящие запросы C07.1 и напоминания C07.2. Условия дальнейшей разработки и эксплуатации зафиксированы в [C07 Gate](clean-foundation.md#c07-gate--интеграционная-приёмка) и [C06 Gate](clean-foundation.md#c06-gate--заключительная-приёмка).
+> **Актуальное состояние ветки.** C00–C08.3 реализованы и приняты в изолированном контуре. [C08 Gate](clean-foundation.md#c08-gate--функциональная-полнота-и-интеграционная-приёмка) — действующая контрольная отметка (CONDITIONAL PASS; Functional Completeness — ACCEPTED; C09 Readiness — CONDITIONAL READY). [Clean Foundation](clean-foundation.md) и [физическая модель](clean-data-model.md) описывают реализованный контур. C09–C10 — HOLD до отдельного задания; Production Readiness — BLOCKED. Исторические предложения N02 и статусы срезов не подменяют фактическую реализацию.
 >
 > **Историческое решение C00.** **16.12.2026 — C00 / Greenfield Architecture.** Ветка `veqta-clean-foundation`: [Clean Foundation](clean-foundation.md) — актуальная стратегия, семантический проект и очередь C00–C10. Старый код и схема не задают обязательств новой реализации. Прежний N02 и очередь N03–N10 исторические; принятый продуктовый канон сохраняется, его несовместимые переходные указания замещены. C01 ACCEPTED; [C02 — физическая модель](clean-data-model.md) DOCUMENTED / OWNER REVIEW; C03/код HOLD. DEV/PROD не изменять.
 
