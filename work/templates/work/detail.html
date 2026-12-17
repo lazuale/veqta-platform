@@ -1,7 +1,7 @@
 {% extends "portal/shell.html" %}
 {% block title %}Работа №{{ work.pk }} — VEQTA{% endblock %}
 {% block content %}
-<p class="mb-3">{% if search_url %}<a href="{{ search_url }}">К результатам поиска</a>{% elif workspace_url %}<a href="{{ workspace_url }}">Рабочий центр</a>{% else %}<a href="{% url 'work:index' %}">Работы</a>{% endif %} <span class="text-body-secondary">/ №{{ work.pk }}</span></p>
+<p class="mb-3">{% if control_url %}<a href="{{ control_url }}">К детализации контроля</a>{% elif search_url %}<a href="{{ search_url }}">К результатам поиска</a>{% elif workspace_url %}<a href="{{ workspace_url }}">Рабочий центр</a>{% else %}<a href="{% url 'work:index' %}">Работы</a>{% endif %} <span class="text-body-secondary">/ №{{ work.pk }}</span></p>
 <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap mb-3">
   <div><div class="text-body-secondary small mb-1">{{ work.get_status_display }} · №{{ work.pk }}</div><h1 class="mb-2">{{ work.title }}</h1><p class="text-body-secondary mb-0">Зарегистрирована {{ work.created_at|date:"d.m.Y H:i" }} · {{ work.created_by }}</p></div>
   {% if manageable %}<a class="btn btn-outline-secondary" href="{% url 'work:edit' work.pk %}">Изменить</a>{% endif %}

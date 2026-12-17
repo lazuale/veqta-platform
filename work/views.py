@@ -10,7 +10,7 @@ from django.views.decorators.http import require_http_methods
 
 from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier
-from common.navigation import before_fact, search_return, selected_id
+from common.navigation import before_fact, control_return, search_return, selected_id
 from documents import batch
 from documents.forms import batch_formset, selected_originals
 
@@ -168,7 +168,7 @@ def detail(request, pk):
         "requests": request_page, "selected_request": selected, "request_contacts": contacts,
         "reminders": reminder_page, "now": now,
         "pagination_params": params, "today": timezone.localdate(now), "workspace_url": workspace_url,
-        "search_url": search_return(request),
+        "search_url": search_return(request), "control_url": control_return(request),
     })
 
 

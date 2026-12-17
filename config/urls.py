@@ -3,11 +3,13 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path, reverse_lazy
 
 from portal.forms import AccountPasswordForm, LoginForm
-from portal.views import account, home, search
+from portal.views import account, control, control_facts, home, search
 
 urlpatterns = [
     path("", home, name="home"),
     path("search/", search, name="search"),
+    path("control/", control, name="control"),
+    path("control/facts/", control_facts, name="control_facts"),
     path(
         "login/",
         auth_views.LoginView.as_view(template_name="portal/login.html", authentication_form=LoginForm),

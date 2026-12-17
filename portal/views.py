@@ -1,12 +1,26 @@
-from django.contrib.auth.decorators import login_required
-from django.http import QueryDict
+from calendar import monthrange
+
+from django.contrib.auth.decorators import login_required, permission_required
+from django.http import Http404, QueryDict
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import urlencode
 from django.views.decorators.http import require_http_methods, require_safe
 
+from directories.models import Direction
+
+from . import control as control_queries
 from . import search as search_queries
-from .forms import GROUPS, RECORD_TYPES, SEARCH_TABS, SearchForm, WorkspaceFilterForm
+from .forms import (
+    GROUPS,
+    RECORD_TYPES,
+    SEARCH_TABS,
+    ControlDetailForm,
+    ControlFilterForm,
+    SearchForm,
+    WorkspaceFilterForm,
+)
 from .workspace import workspace_page
 
 
@@ -91,4 +105,69 @@ def search(request):
         "tabs": tabs, "params": return_params, "search_path": path, "search_q": form["q"].value(),
         "batch_only": data.get("batch_only", "") if batch else "",
         "matched": matched, "unmatched": len(report) - matched,
+    })
+
+
+def control_input(request, form_class):
+    now = timezone.now()
+    zone = timezone.get_default_timezone()
+    today = timezone.localdate(now, zone)
+    data = request.GET.copy()
+    data.setdefault("start", today.replace(day=1).isoformat())
+    data.setdefault("end", today.replace(day=monthrange(today.year, today.month)[1]).isoformat())
+    return form_class(data), now, today, zone
+
+
+def control_params(request, form):
+    params = {name: form[name].value() for name in ControlFilterForm.base_fields if form[name].value()}
+    if page := request.GET.get("assignees"):
+        params["assignees"] = page
+    return params
+
+
+@login_required
+@permission_required("work.manage_work", raise_exception=True)
+@require_safe
+def control(request):
+    form, now, today, zone = control_input(request, ControlFilterForm)
+    context = {"form": form, "now": now}
+    if not form.is_valid():
+        return render(request, "portal/control.html", context, status=400)
+    params = control_params(request, form)
+    context.update(control_queries.summary(form.cleaned_data, now, today, zone, params, form.assignees,
+                                           request.GET.get("assignees")))
+    context["params"] = urlencode({key: value for key, value in params.items() if key != "assignees"})
+    return render(request, "portal/control.html", context)
+
+
+@login_required
+@permission_required("work.manage_work", raise_exception=True)
+@require_safe
+def control_facts(request):
+    metric = request.GET.get("metric")
+    if metric not in control_queries.CURRENT_LABELS and metric not in control_queries.MOVEMENT_LABELS:
+        raise Http404
+    form, now, today, zone = control_input(request, ControlDetailForm)
+    if not form.is_valid():
+        return render(request, "portal/control.html", {"form": form, "now": now}, status=400)
+    params = control_params(request, form)
+    details = {**params, "metric": metric}
+    for key in ("by_direction", "by_assignee"):
+        if form.cleaned_data[key] is not None:
+            details[key] = form.cleaned_data[key]
+    facts_query = urlencode(details)
+    current = urlencode({**details, "page": request.GET.get("page", "1")})
+    title, kind, page = control_queries.fact_page(metric, form.cleaned_data, now, today, zone,
+                                                  request.GET.get("page"), current)
+    data = form.cleaned_data
+    direction = data["direction"]
+    if data["by_direction"] is not None:
+        direction = Direction.objects.filter(pk=data["by_direction"]).values_list("name", flat=True).first()
+    assignee_id = data["by_assignee"] if data["by_assignee"] is not None else data["assignee"]
+    assignee = form.assignees.get(int(assignee_id)) if assignee_id != "" else None
+    return render(request, "portal/control_facts.html", {
+        "form": form, "title": title, "kind": kind, "page": page, "scope": "department",
+        "summary_url": reverse("control", query=params), "params": facts_query,
+        "start": data["start"], "end": data["end"],
+        "direction": direction, "organization": data["organization"], "site": data["site"], "assignee": assignee,
     })

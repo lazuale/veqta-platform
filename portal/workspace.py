@@ -14,25 +14,19 @@ from .forms import GROUPS, RECORD_TYPES
 PAGE_SIZE = 30
 
 
-def workspace_page(actor, filters, now, number, return_params):
-    zone = timezone.get_default_timezone()
-    today = timezone.localdate(now, zone)
-    midnight = datetime.combine(today + timedelta(days=1), time.min, tzinfo=zone)
-    works = Work.objects.filter(status=WorkStatus.OPEN)
-    if filters["scope"] == "mine":
-        works = works.filter(assignee=actor)
-    elif filters["unassigned"]:
-        works = works.filter(assignee__isnull=True)
-    if direction := filters["direction"]:
-        works = works.filter(direction=direction)
-
-    sources = {
+def open_obligations(works):
+    works = works.filter(status=WorkStatus.OPEN)
+    return {
         "work": works,
         "request": Request.objects.filter(work__in=works, status=RequestStatus.WAITING),
         "reminder": Reminder.objects.filter(work__in=works, resolved_at__isnull=True),
     }
+
+
+def time_groups(now, today, zone):
+    midnight = datetime.combine(today + timedelta(days=1), time.min, tzinfo=zone)
     calendar = {"attention": Q(due_on__lt=today), "today": Q(due_on=today), "upcoming": Q(due_on__gt=today)}
-    groups = {
+    return {
         "work": {**calendar, "undated": Q(due_on__isnull=True)},
         "request": calendar,
         "reminder": {
@@ -40,6 +34,21 @@ def workspace_page(actor, filters, now, number, return_params):
             "upcoming": Q(remind_at__gte=midnight),
         },
     }
+
+
+def workspace_page(actor, filters, now, number, return_params):
+    zone = timezone.get_default_timezone()
+    today = timezone.localdate(now, zone)
+    works = Work.objects.all()
+    if filters["scope"] == "mine":
+        works = works.filter(assignee=actor)
+    elif filters["unassigned"]:
+        works = works.filter(assignee__isnull=True)
+    if direction := filters["direction"]:
+        works = works.filter(direction=direction)
+
+    sources = open_obligations(works)
+    groups = time_groups(now, today, zone)
     counts = dict.fromkeys(GROUPS, 0)
     totals = dict.fromkeys(RECORD_TYPES, 0)
     selected_sources = {}
@@ -68,7 +77,7 @@ def workspace_page(actor, filters, now, number, return_params):
     # The facet aggregates already provide the exact count for this page's filter.
     paginator.count = counts[selected] if selected else sum(counts.values())
     page = paginator.get_page(number)
-    page.object_list = load_page(list(page.object_list), works, selected_sources, return_params)
+    page.object_list = load_page(list(page.object_list), sources["work"], selected_sources, return_params)
     return page, counts, totals, today
 
 
@@ -100,17 +109,20 @@ def load_page(rows, works, sources, return_params):
         work, item = parents.get(parent), items[kind].get(pk)
         if work is None or item is None:
             continue  # Closed or reassigned between the projection and hydration.
-        if kind == "request":
-            url = request_location(parent, pk, query=query)
-            title = item.subject
-        elif kind == "reminder":
-            url = reverse("work:detail", args=[parent], query={**query, "reminder": pk}, fragment=f"reminder-{pk}")
-            title = item.text or ("Контроль ответа" if item.request_id else f"Контроль по работе №{parent}")
-        else:
-            url = reverse("work:detail", args=[parent], query=query)
-            title = work.title
-        results.append({
-            "key": f"{kind}-{pk}", "kind": kind, "label": RECORD_TYPES[kind], "group": tuple(GROUPS)[bucket],
-            "day": day, "moment": moment, "work": work, "item": item, "url": url, "title": title,
-        })
+        results.append(obligation_row(kind, work, item, tuple(GROUPS)[bucket], day, moment, query))
     return results
+
+
+def obligation_row(kind, work, item, group, day, moment, query):
+    if kind == "request":
+        url = request_location(work.pk, item.pk, query=query)
+        title = item.subject
+    elif kind == "reminder":
+        url = reverse("work:detail", args=[work.pk], query={**query, "reminder": item.pk},
+                      fragment=f"reminder-{item.pk}")
+        title = item.text or ("Контроль ответа" if item.request_id else f"Контроль по работе №{work.pk}")
+    else:
+        url = reverse("work:detail", args=[work.pk], query=query)
+        title = work.title
+    return {"key": f"{kind}-{item.pk}", "kind": kind, "label": RECORD_TYPES[kind], "group": group,
+            "day": day, "moment": moment, "work": work, "item": item, "url": url, "title": title}

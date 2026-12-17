@@ -1,3 +1,5 @@
+from datetime import date
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
@@ -62,3 +64,42 @@ class SearchForm(BootstrapFields, ContextFilterForm):
     request_status = forms.ChoiceField(label="Состояние запроса", choices=[("", "Все"), *RequestStatus.choices],
                                        required=False)
     recipient = forms.CharField(label="Адресат запроса", max_length=255, required=False)
+
+
+class ControlFilterForm(BootstrapFields, ContextFilterForm):
+    period_from = None
+    period_to = None
+    assignee = forms.ChoiceField(label="Ответственный", required=False)
+    start = forms.DateField(label="С даты", input_formats=["%Y-%m-%d"],
+                            widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    end = forms.DateField(label="По дату включительно", input_formats=["%Y-%m-%d"],
+                          widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field, label in (("direction", "Все направления"), ("organization", "Все организации"), ("site", "Все участки")):
+            self.fields[field].empty_label = label
+        people = get_user_model().objects.values_list("pk", "first_name", "last_name", "username", "is_active")
+        self.assignees = {0: ("Не назначен", True)}
+        for pk, first, last, username, active in people:
+            self.assignees[pk] = (f"{first} {last}".strip() or username, active)
+        self.assignees = dict(sorted(self.assignees.items(), key=lambda row: (row[0] == 0, row[1][0].casefold(), row[0])))
+        self.fields["assignee"].choices = [("", "Все сотрудники"), *(
+            (pk, name if active else f"{name} · неактивен") for pk, (name, active) in self.assignees.items()
+        )]
+
+    def clean(self):
+        data = super().clean()
+        start, end = data.get("start"), data.get("end")
+        if start is not None and end is not None and start > end:
+            self.add_error("end", "Конец периода должен быть не раньше начала.")
+        if start == date.min:
+            self.add_error("start", "Выберите более позднюю дату начала.")
+        if end == date.max:
+            self.add_error("end", "Выберите более раннюю дату окончания.")
+        return data
+
+
+class ControlDetailForm(ControlFilterForm):
+    by_direction = forms.IntegerField(required=False, min_value=1, max_value=2**63 - 1)
+    by_assignee = forms.IntegerField(required=False, min_value=0, max_value=2**63 - 1)

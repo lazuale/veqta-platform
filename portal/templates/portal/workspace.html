@@ -42,35 +42,7 @@
       </div>
       {% if active_group %}<a href="{{ all_groups }}">Все сроки · {{ total }}</a>{% endif %}
     </div>
-    {% if page.object_list %}
-    <div class="table-responsive workspace-table" role="region" aria-labelledby="workspace-flow" tabindex="0">
-      <table class="table align-middle mb-0">
-        <thead><tr><th scope="col">Тип</th><th scope="col">Предмет и контекст</th><th scope="col">Срок / момент</th>{% if scope == 'department' %}<th scope="col">Ответственный</th>{% endif %}</tr></thead>
-        <tbody>
-        {% for row in page %}
-          <tr id="workspace-{{ row.key }}">
-            <td class="small text-body-secondary">{{ row.label }}</td>
-            <td>
-              <a class="fw-semibold" href="{{ row.url }}">{{ row.title }}</a>
-              <div class="small text-body-secondary">
-                Работа №{{ row.work.pk }}{% if row.kind != 'work' %} · {{ row.work.direction.name }}{% if row.work.subject %} · {{ row.work.subject }}{% endif %}{% endif %}
-                {% if row.kind == 'request' %} · {{ row.item.recipient }}{% elif row.kind == 'reminder' and row.item.request_id %} · {{ row.item.request.subject }}{% endif %}
-                {% if row.work.priority > 1 %} · {{ row.work.get_priority_display }} приоритет{% endif %}
-              </div>
-            </td>
-            <td>
-              {% if row.moment %}<time datetime="{{ row.moment|date:'c' }}">{{ row.moment|date:"d.m.Y H:i:s" }}</time>
-              {% elif row.day %}<time datetime="{{ row.day|date:'Y-m-d' }}">{{ row.day|date:"d.m.Y" }}</time>
-              {% else %}<span class="text-body-secondary">Без срока</span>{% endif %}
-              {% if row.group == 'attention' %}<div class="small text-danger">{% if row.kind == 'reminder' %}Момент наступил{% else %}Просрочено{% endif %}</div>{% endif %}
-            </td>
-            {% if scope == 'department' %}<td>{% include "work/assignee.html" with assignee=row.work.assignee only %}{% if row.work.assignee and not row.work.assignee.is_active %}<div class="small text-body-secondary">Неактивен</div>{% endif %}</td>{% endif %}
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}<p class="text-body-secondary p-3 mb-0">По выбранным фильтрам записей нет.</p>{% endif %}
+    {% include "portal/components/obligation_table.html" %}
     {% include "portal/components/pagination.html" %}
   </section>
   {% endif %}

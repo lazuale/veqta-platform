@@ -85,3 +85,20 @@ a { text-underline-offset: .18em; }
   .veqta-sidebar { border-right: 0; border-bottom: 1px solid var(--veqta-line); }
   .veqta-main { padding: 1rem; }
 }
+
+.control-indicators { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; align-items: start; }
+.control-indicators > :first-child { grid-row: span 2; }
+.control-indicator { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .75rem; padding: .3rem 0; }
+.control-indicator + .control-indicator { border-top: 1px solid var(--veqta-line); }
+.control-indicator dt { font-weight: normal; }
+.control-indicator a, .control-distribution a { font-variant-numeric: tabular-nums; }
+.control-indicator dd a { display: inline-block; min-width: 1.5rem; text-align: end; }
+.control-distribution table { min-width: 35rem; }
+.control-distribution th, .control-distribution td { overflow-wrap: anywhere; }
+.control-distribution tbody th:first-child { width: 30%; }
+.control-distribution tbody td.text-end { width: 11%; }
+.control-distribution:focus-visible { outline-offset: -3px; }
+@media (max-width: 575px) {
+  .control-indicators { grid-template-columns: minmax(0, 1fr); }
+  .control-indicators > :first-child { grid-row: auto; }
+}

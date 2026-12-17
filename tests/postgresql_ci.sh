@@ -444,4 +444,23 @@ linked.refresh_from_db()
 assert linked.resolution == ReminderResolution.CANCELLED
 assert WorkEvent.objects.get(reminder=linked, kind=EventKind.REMINDER_RESOLVED).text == "Запрос исполнен."
 print("Runtime reminder creation, reschedule, completion, replay and request closure: PASS")
+
+from django.contrib.auth.models import Permission
+
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    assert client.get(reverse("control")).status_code == 403
+    assert client.get(reverse("control_facts"), {"metric": "open_work"}).status_code == 403
+user.user_permissions.add(Permission.objects.get(content_type__app_label="work", codename="manage_work"))
+client.force_login(user)
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    overview = client.get(reverse("control"))
+    current = client.get(reverse("control_facts"), {"metric": "open_work"})
+    movement = client.get(reverse("control_facts"), {"metric": "completed"})
+    assert overview.status_code == current.status_code == movement.status_code == 200
+    assert b'id="metric-open_work"' in overview.content
+    assert f'id="workspace-work-{work.pk}"'.encode() in current.content
+    assert b'id="control-event-' in movement.content
+print("Runtime management permission, summary and both fact views in READ ONLY: PASS")
 PY

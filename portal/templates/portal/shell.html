@@ -23,6 +23,9 @@
       <a href="{% url 'work:index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.namespace == 'work' and request.resolver_match.url_name != 'request_index' %} active{% endif %}"{% if request.resolver_match.namespace == 'work' and request.resolver_match.url_name != 'request_index' %} aria-current="page"{% endif %}>Работы</a>
       <a href="{% url 'work:request_index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.url_name == 'request_index' %} active{% endif %}"{% if request.resolver_match.url_name == 'request_index' %} aria-current="page"{% endif %}>Запросы</a>
       <a href="{% url 'documents:index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.namespace == 'documents' %} active{% endif %}"{% if request.resolver_match.namespace == 'documents' %} aria-current="page"{% endif %}>Документы</a>
+      {% if perms.work.manage_work %}
+      <a href="{% url 'control' %}" class="nav-link{% if request.resolver_match.url_name == 'control' or request.resolver_match.url_name == 'control_facts' %} active{% endif %}"{% if request.resolver_match.url_name == 'control' or request.resolver_match.url_name == 'control_facts' %} aria-current="page"{% endif %}>Контроль</a>
+      {% endif %}
       <a href="{% url 'account' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.url_name == 'account' %} active{% endif %}"{% if request.resolver_match.url_name == 'account' %} aria-current="page"{% endif %}>
         {% include "portal/icons/user.html" %}Учётная запись
       </a>

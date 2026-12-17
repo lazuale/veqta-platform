@@ -17,3 +17,9 @@ def search_return(request):
     if "search" in request.GET:
         return reverse("search", query=QueryDict(request.GET["search"]))
     return None
+
+
+def control_return(request):
+    if "control" in request.GET:
+        return reverse("control_facts", query=QueryDict(request.GET["control"]))
+    return None
