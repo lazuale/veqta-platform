@@ -24,8 +24,8 @@ from common.history import UNKNOWN_HISTORY
 from common.identifiers import identifier_condition, normalized_identifier, plate_variants
 from common.navigation import request_location
 from documents.history import document_changes
-from documents.models import Document, DocumentEvent, DocumentIdentifier
-from work.history import DOCUMENT_EVENTS, prepare_event_history
+from documents.models import Document, DocumentEvent, DocumentEventKind, DocumentIdentifier
+from work.history import CHANGE_FIELDS, DOCUMENT_EVENTS, prepare_event_history
 from work.models import (
     ContactKind,
     EventKind,
@@ -91,6 +91,8 @@ WORK_HISTORY = (
     "context__period_end",
     "context__assignee__name",
     "context__identifiers",
+)
+DOCUMENT_LINK_HISTORY = (
     "document__filename",
     "document__number",
     "document__type",
@@ -147,7 +149,7 @@ def context_terms(terms, fields, model, prefix=""):
     return conditions
 
 
-def historic_fields(queryset, changed, *, initial=(), paths=()):
+def historic_fields(queryset, changed, *, initial=(), paths=(), prefix="history"):
     keys = list(initial)
     for key in changed:
         name, _, tail = key.partition("__")
@@ -161,7 +163,7 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
                 object_path(key) + ' ? (@.type() == "array")[*] ? (@.type() == "string")'
             )
             continue
-        name = f"history_scalar_{index}"
+        name = f"{prefix}_scalar_{index}"
         *parents, field = key.split("__")
         parent = F("details")
         for part in parents:
@@ -181,7 +183,7 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
         )
         fields.append(name)
     for index, path in enumerate(array_paths):
-        name = f"history_array_{index}"
+        name = f"{prefix}_array_{index}"
         # Strict traversal and keyvalue() keep malformed siblings from replacing saved strings.
         value = Func(
             F("details"),
@@ -201,19 +203,50 @@ def object_path(key):
 
 
 def names_in_history(*, initial=False):
-    containers = [
-        *([f"context__{key}" for key in ("organizations", "sites")] if initial else []),
-        *(
+    containers = (
+        [f"context__{key}" for key in ("organizations", "sites")]
+        if initial
+        else [
             f"changes__{key}__{side}"
             for key in ("organizations", "sites")
             for side in ("old", "new")
-        ),
-    ]
+        ]
+    )
     return [
         object_path(key) + ' ? (@.type() == "array")[*] ? (@.type() == "object").keyvalue()'
         ' ? (@.key == "name").value ? (@.type() == "string")'
         for key in containers
     ]
+
+
+def work_history_matches(queryset, terms):
+    """Match only fields allowed by the saved event's kind."""
+    groups = [
+        ((EventKind.REGISTERED,), (), WORK_HISTORY, names_in_history(initial=True)),
+        (DOCUMENT_EVENTS, (), DOCUMENT_LINK_HISTORY, ()),
+        (
+            (EventKind.COMPLETED,),
+            (),
+            (),
+            tuple(
+                '$.originals ? (@.type() == "object").* ? (@.type() == "object").keyvalue()'
+                f' ? (@.key == "{key}").value ? (@.type() == "string")'
+                for key in ("title", "filename", "context")
+            ),
+        ),
+    ]
+    for kind, allowed in CHANGE_FIELDS.items():
+        changed = tuple(key for key in WORK_CHANGED if key.split("__")[0] in allowed)
+        if changed:
+            paths = names_in_history() if kind == EventKind.EDITED else ()
+            groups.append(((kind,), changed, (), paths))
+    matches = content_conditions(terms, ("text",))
+    for index, (kinds, changed, initial, paths) in enumerate(groups):
+        queryset, fields = historic_fields(
+            queryset, changed, initial=initial, paths=paths, prefix=f"history_{index}"
+        )
+        matches |= Q(kind__in=kinds) & content_conditions(terms, fields)
+    return queryset, matches
 
 
 def dated_conditions(query, field):
@@ -404,22 +437,11 @@ def results(data, number, return_params, batch_only=""):
         )
         projected.append(project(current, "work", TruncDate("created_at")))
         if terms:
-            history, fields = historic_fields(
+            history, matches = work_history_matches(
                 WorkEvent.objects.filter(work__in=works).exclude(kind__startswith="reminder_"),
-                WORK_CHANGED,
-                initial=WORK_HISTORY,
-                paths=(
-                    *names_in_history(initial=True),
-                    *(
-                        '$.originals ? (@.type() == "object").* ? (@.type() == "object").keyvalue()'
-                        f' ? (@.key == "{key}").value ? (@.type() == "string")'
-                        for key in ("title", "filename", "context")
-                    ),
-                ),
+                terms,
             )
-            history = history.filter(
-                content_conditions(terms, fields) | dated_conditions(query, "occurred_on")
-            )
+            history = history.filter(matches | dated_conditions(query, "occurred_on"))
             projected.append(
                 project(
                     rank(history), "work_event", Coalesce("occurred_on", TruncDate("recorded_at"))
@@ -449,7 +471,15 @@ def results(data, number, return_params, batch_only=""):
             )
             projected.append(
                 project(
-                    rank(history.filter(content_conditions(terms, fields))),
+                    rank(
+                        history.filter(
+                            content_conditions(terms, ("text",))
+                            | (
+                                Q(kind=DocumentEventKind.METADATA_CHANGED)
+                                & content_conditions(terms, fields)
+                            )
+                        )
+                    ),
                     "document_event",
                     TruncDate("recorded_at"),
                 )
