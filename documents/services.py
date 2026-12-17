@@ -14,7 +14,15 @@ from common.context import lock_choices, locked_context
 from common.identifiers import normalized_identifier
 from directories.models import DocumentType
 from work import services as work_services
-from work.models import DocumentRole, EventKind, Work, WorkDocument, WorkEvent, WorkEventDocument, WorkStatus
+from work.models import (
+    DocumentRole,
+    EventKind,
+    Work,
+    WorkDocument,
+    WorkEvent,
+    WorkEventDocument,
+    WorkStatus,
+)
 
 from . import storage
 from .models import (

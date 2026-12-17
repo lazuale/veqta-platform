@@ -14,7 +14,14 @@ from work import services as work_services
 from work.models import DocumentRole, Work, WorkEvent
 
 from . import services, storage
-from .models import ArchiveBatch, ArchiveKind, ArchiveOperation, ArchiveState, AttachmentReceipt, Document
+from .models import (
+    ArchiveBatch,
+    ArchiveKind,
+    ArchiveOperation,
+    ArchiveState,
+    AttachmentReceipt,
+    Document,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -179,9 +186,11 @@ def publication_matches(batch, item, operation):
         or operation.sha256 != item["sha256"] or operation.payload.get("fingerprint") != digest
     ):
         return False
-    if operation.state in (ArchiveState.PENDING, ArchiveState.COMMITTED):
-        if operation.payload.get("data") != services.snapshot(data):
-            return False
+    if (
+        operation.state in (ArchiveState.PENDING, ArchiveState.COMMITTED)
+        and operation.payload.get("data") != services.snapshot(data)
+    ):
+        return False
     if operation.state in (ArchiveState.COMMITTED, ArchiveState.DONE):
         document = operation.document
         return document is not None and (
