@@ -1,0 +1,45 @@
+name: N03-E isolated PostgreSQL pilot
+on:
+  push:
+    branches: [diagnostic/n03-e-postgresql]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 19 and driver
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
+          . /etc/os-release
+          printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/n03e.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-19 postgresql-client-19 python3-psycopg
+      - name: Synthetic diagnostic pilot
+        run: |
+          mkdir -p "$RUNNER_TEMP/n03e"
+          sudo install -d -o postgres -g postgres "$RUNNER_TEMP/n03e-pg"
+          sudo -u postgres /usr/lib/postgresql/19/bin/initdb -D "$RUNNER_TEMP/n03e-pg" --auth=trust --locale=C.UTF-8
+          sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$RUNNER_TEMP/n03e-pg" -o "-h 127.0.0.1 -p 55439 -c fsync=on -c shared_buffers=128MB" -w start
+          trap 'sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$RUNNER_TEMP/n03e-pg" -m fast -w stop' EXIT
+          set -o pipefail
+          /usr/bin/python3 diagnostics/n03e/pilot.py "$RUNNER_TEMP/n03e" | tee "$RUNNER_TEMP/n03e/run.log"
+      - name: Primary evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/n03e"
+          cp diagnostics/n03e/pilot.py "$RUNNER_TEMP/n03e/"
+          cp .github/workflows/n03e-pilot.yml "$RUNNER_TEMP/n03e/"
+          cd "$RUNNER_TEMP/n03e"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: n03e-pilot
+          path: ${{ runner.temp }}/n03e
+          retention-days: 30
