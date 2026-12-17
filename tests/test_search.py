@@ -149,9 +149,7 @@ class SearchTests(ArchiveFixture, TestCase):
             self.assertFalse(self.rows(self.get(q=term)))
         for term in ("ДостоверныйПредмет", "СохранённаяОрганизация", "СохранённыйНомер"):
             self.assertIn(f"work_event-{work_fact.pk}", self.rows(self.get(q=term)))
-        self.assertIn(
-            f"document_event-{doc_fact.pk}", self.rows(self.get(q="ДостоверныйДокумент"))
-        )
+        self.assertIn(f"document_event-{doc_fact.pk}", self.rows(self.get(q="ДостоверныйДокумент")))
 
     def test_exact_variants_related_and_bulk(self):
         document = self.upload(identifiers=["00АЛ0012345", "а123вс77"])
