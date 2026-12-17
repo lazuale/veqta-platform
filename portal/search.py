@@ -210,8 +210,7 @@ def names_in_history(*, initial=False):
         ),
     ]
     return [
-        object_path(key)
-        + ' ? (@.type() == "array")[*] ? (@.type() == "object").keyvalue()'
+        object_path(key) + ' ? (@.type() == "array")[*] ? (@.type() == "object").keyvalue()'
         ' ? (@.key == "name").value ? (@.type() == "string")'
         for key in containers
     ]
