@@ -28,8 +28,11 @@ class FoundationTests(TestCase):
     def test_authenticated_home_and_logout(self):
         user = get_user_model().objects.create_user(username="employee", password="test-password-42")
         self.assertRedirects(self.client.get(reverse("home")), "/login/?next=/")
-        self.assertTrue(self.client.login(username=user.username, password="test-password-42"))
+        self.assertRedirects(self.client.post(reverse("login"), {
+            "username": user.username, "password": "test-password-42",
+        }), reverse("home"))
         self.assertContains(self.client.get(reverse("home")), user.username)
+        self.assertContains(self.client.get(reverse("account")), reverse("password_change"))
         self.assertEqual(self.client.get(reverse("logout")).status_code, 405)
         self.assertRedirects(self.client.post(reverse("logout")), reverse("login"))
         self.assertRedirects(self.client.get(reverse("home")), "/login/?next=/")

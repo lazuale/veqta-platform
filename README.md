@@ -1,6 +1,6 @@
 # VEQTA — Clean Foundation
 
-Рабочая ветка `veqta-clean-foundation`. C00–C06 и Documentary Foundation приняты. C07.1–C07.2 приняты в изолированном контуре. Operational Control Foundation — ACCEPTED. Результат исходного C07 Gate и критерий окончательной приёмки исправлений зафиксированы в каноне. Реализация C08 остаётся HOLD до отдельного задания. Production Readiness — BLOCKED, DEV и PROD заморожены. [C07-R1](docs/clean-foundation.md#c07-r1--адресные-исправления) · [C07 Gate](docs/clean-foundation.md#c07-gate--интеграционная-приёмка)
+Рабочая ветка `veqta-clean-foundation`. C00–C07, Documentary Foundation и Operational Control Foundation приняты в изолированном контуре. C08.1 реализует единый рабочий центр сотрудника. C08.2 (поиск) и C08.3 (управленческий контроль) — HOLD. Production Readiness — BLOCKED, DEV и PROD заморожены. [Рабочий центр](docs/clean-foundation.md#c081--единый-рабочий-центр) · [C07-R1](docs/clean-foundation.md#c07-r1--адресные-исправления)
 
 Действующие источники:
 - [Продуктовый канон](docs/target-canon.md)

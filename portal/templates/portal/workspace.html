@@ -1,0 +1,78 @@
+{% extends "portal/shell.html" %}
+{% block title %}Рабочий центр — VEQTA{% endblock %}
+{% block content %}
+<div class="workspace">
+  <div class="d-flex align-items-baseline justify-content-between gap-2 flex-wrap mb-3">
+    <h1 class="mb-0">Рабочий центр</h1>
+    {% if today %}<time class="text-body-secondary" datetime="{{ today|date:'Y-m-d' }}">{{ today|date:"j E Y" }} · МСК</time>{% endif %}
+  </div>
+  {% if form.errors %}
+    <p class="text-danger" role="alert">Проверьте параметры рабочего центра. <a href="{% url 'home' %}">Сбросить фильтры</a></p>
+    {{ form.errors }}
+  {% else %}
+  <nav class="nav nav-underline border-bottom mb-3" aria-label="Область работы">
+    {% for key, label, url in modes %}
+    <a class="nav-link{% if scope == key %} active{% endif %}" href="{{ url }}"{% if scope == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <nav class="workspace-groups veqta-panel mb-3" aria-label="Группы по срокам">
+    {% for group in groups %}
+    <a class="workspace-group" href="{{ group.url }}"{% if active_group == group.key %} aria-current="true"{% endif %}>
+      <span>{{ group.label }}</span><strong>{{ group.count }}</strong>
+    </a>
+    {% endfor %}
+  </nav>
+  <section class="veqta-panel" aria-labelledby="workspace-flow">
+    <div class="p-3 border-bottom">
+      <form class="workspace-filters d-flex flex-wrap gap-2 align-items-end" method="get" action="{% url 'home' %}">
+        {{ form.scope }}{{ form.group }}
+        <div>{{ form.kind.label_tag }}{{ form.kind }}</div>
+        <div>{{ form.direction.label_tag }}{{ form.direction }}</div>
+        {% if scope == 'department' %}
+        <div class="form-check mb-2 mx-1">{{ form.unassigned }}<label class="form-check-label" for="{{ form.unassigned.id_for_label }}">{{ form.unassigned.label }}</label></div>
+        {% endif %}
+        <button class="btn btn-outline-secondary" type="submit">Применить</button>
+        <a class="btn btn-link px-0 ms-1" href="{% url 'home' %}?scope={{ scope }}">Сбросить</a>
+      </form>
+    </div>
+    <div class="p-3 border-bottom d-flex align-items-baseline justify-content-between flex-wrap gap-2">
+      <div>
+        <h2 class="mb-1" id="workspace-flow">Рабочий поток <span class="text-body-secondary ms-1">{{ page.paginator.count }}</span></h2>
+        <div class="small text-body-secondary">Всего записей по типам · {% for label, count in totals %}{{ label }} {{ count }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+      </div>
+      {% if active_group %}<a href="{{ all_groups }}">Все сроки · {{ total }}</a>{% endif %}
+    </div>
+    {% if page.object_list %}
+    <div class="table-responsive workspace-table" role="region" aria-labelledby="workspace-flow" tabindex="0">
+      <table class="table align-middle mb-0">
+        <thead><tr><th scope="col">Тип</th><th scope="col">Предмет и контекст</th><th scope="col">Срок / момент</th>{% if scope == 'department' %}<th scope="col">Ответственный</th>{% endif %}</tr></thead>
+        <tbody>
+        {% for row in page %}
+          <tr id="workspace-{{ row.key }}">
+            <td class="small text-body-secondary">{{ row.label }}</td>
+            <td>
+              <a class="fw-semibold" href="{{ row.url }}">{{ row.title }}</a>
+              <div class="small text-body-secondary">
+                Работа №{{ row.work.pk }}{% if row.kind != 'work' %} · {{ row.work.direction.name }}{% if row.work.subject %} · {{ row.work.subject }}{% endif %}{% endif %}
+                {% if row.kind == 'request' %} · {{ row.item.recipient }}{% elif row.kind == 'reminder' and row.item.request_id %} · {{ row.item.request.subject }}{% endif %}
+                {% if row.work.priority > 1 %} · {{ row.work.get_priority_display }} приоритет{% endif %}
+              </div>
+            </td>
+            <td>
+              {% if row.moment %}<time datetime="{{ row.moment|date:'c' }}">{{ row.moment|date:"d.m.Y H:i:s" }}</time>
+              {% elif row.day %}<time datetime="{{ row.day|date:'Y-m-d' }}">{{ row.day|date:"d.m.Y" }}</time>
+              {% else %}<span class="text-body-secondary">Без срока</span>{% endif %}
+              {% if row.group == 'attention' %}<div class="small text-danger">{% if row.kind == 'reminder' %}Момент наступил{% else %}Просрочено{% endif %}</div>{% endif %}
+            </td>
+            {% if scope == 'department' %}<td>{% include "work/assignee.html" with assignee=row.work.assignee only %}{% if row.work.assignee and not row.work.assignee.is_active %}<div class="small text-body-secondary">Неактивен</div>{% endif %}</td>{% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="text-body-secondary p-3 mb-0">По выбранным фильтрам записей нет.</p>{% endif %}
+    {% include "portal/components/pagination.html" %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

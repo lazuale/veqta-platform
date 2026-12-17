@@ -1,9 +1,10 @@
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db.models import Value
-from django.http import Http404, HttpResponseNotAllowed
+from django.db.models import Q, Value
+from django.http import Http404, HttpResponseNotAllowed, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
@@ -96,6 +97,12 @@ def timeline(work, events, number):
     return page
 
 
+def selected_id(value):
+    if not value.isascii() or not value.isdigit() or len(value) > 19 or int(value) >= 2**63:
+        raise Http404
+    return int(value)
+
+
 @login_required
 def detail(request, pk):
     work = get_object_or_404(works(), pk=pk)
@@ -105,16 +112,22 @@ def detail(request, pk):
         "-recorded_at", "-pk",
     )
     reminders = work.reminders.filter(resolved_at__isnull=True).select_related("request").order_by("remind_at", "pk")
-    reminder_page = Paginator(reminders, 20).get_page(request.GET.get("reminders"))
+    reminder_pages = Paginator(reminders, 20)
+    reminder_number = request.GET.get("reminders")
+    if target := request.GET.get("reminder"):
+        selected_reminder = get_object_or_404(reminders, pk=selected_id(target))
+        earlier = reminders.filter(Q(remind_at__lt=selected_reminder.remind_at) | Q(
+            remind_at=selected_reminder.remind_at, pk__lt=selected_reminder.pk,
+        )).count()
+        reminder_number = earlier // reminder_pages.per_page + 1
+    reminder_page = reminder_pages.get_page(reminder_number)
     for reminder in reminder_page:
         reminder.manageable = manageable or reminder.created_by_id == request.user.pk
         reminder.done_form = ReminderActionForm(reminder=reminder, auto_id=f"reminder_done_{reminder.pk}_%s")
     obligations = requests_with_sent(work.requests.all()).order_by("due_on", "pk")
     selected = None
     if target := request.GET.get("request"):
-        if not target.isascii() or not target.isdigit() or len(target) > 19 or int(target) >= 2**63:
-            raise Http404
-        selected = get_object_or_404(obligations, pk=int(target))
+        selected = get_object_or_404(obligations, pk=selected_id(target))
     request_page = Paginator(obligations, 20).get_page(request.GET.get("requests"))
     contacts = None
     if selected:
@@ -126,7 +139,12 @@ def detail(request, pk):
     for parameter in ("page", "requests", "contacts", "reminders"):
         preserved = request.GET.copy()
         preserved.pop(parameter, None)
+        if parameter == "reminders" and "reminder" in preserved:
+            preserved.pop("reminder")
         params[parameter] = preserved.urlencode()
+    workspace_url = None
+    if "workspace" in request.GET:
+        workspace_url = reverse("home", query=QueryDict(request.GET["workspace"]))
     return render(request, "work/detail.html", {
         "work": work, "manageable": manageable,
         "archive_batch": work.archive_batches.filter(active=True).first(),
@@ -140,7 +158,7 @@ def detail(request, pk):
         "take_form": ActionForm(work=work),
         "requests": request_page, "selected_request": selected, "request_contacts": contacts,
         "reminders": reminder_page, "now": now,
-        "pagination_params": params, "today": timezone.localdate(now),
+        "pagination_params": params, "today": timezone.localdate(now), "workspace_url": workspace_url,
     })
 
 

@@ -6,7 +6,7 @@
     {% endif %}
   </div>
   {% for reminder in reminders %}
-  <div class="p-3 border-bottom d-flex align-items-center justify-content-between gap-2 flex-wrap">
+  <div id="reminder-{{ reminder.pk }}" class="p-3 border-bottom d-flex align-items-center justify-content-between gap-2 flex-wrap veqta-target" tabindex="-1">
     <div>
       <div class="fw-semibold text-break">{% if reminder.text %}{{ reminder.text }}{% elif reminder.request_id %}Контроль ответа{% else %}Контроль по работе №{{ work.pk }}{% endif %}</div>
       <time datetime="{{ reminder.remind_at|date:'c' }}">{{ reminder.remind_at|date:"d.m.Y H:i:s" }}</time>

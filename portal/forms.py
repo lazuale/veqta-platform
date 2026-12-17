@@ -1,6 +1,13 @@
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
 
+from directories.models import Direction
+
+GROUPS = {
+    "attention": "Требует внимания", "today": "Сегодня", "upcoming": "Предстоит", "undated": "Без срока",
+}
+RECORD_TYPES = {"work": "Работа", "request": "Запрос", "reminder": "Напоминание"}
+
 
 class BootstrapFields:
     """Use native Django form fields with Bootstrap presentation."""
@@ -25,3 +32,12 @@ class LoginForm(BootstrapFields, AuthenticationForm):
 
 class AccountPasswordForm(BootstrapFields, PasswordChangeForm):
     pass
+
+
+class WorkspaceFilterForm(BootstrapFields, forms.Form):
+    scope = forms.ChoiceField(choices=[("mine", "Моя работа"), ("department", "Департамент")], widget=forms.HiddenInput)
+    group = forms.ChoiceField(choices=GROUPS.items(), required=False, widget=forms.HiddenInput)
+    kind = forms.ChoiceField(label="Тип записи", choices=[("", "Все типы"), *RECORD_TYPES.items()], required=False)
+    direction = forms.ModelChoiceField(label="Направление", queryset=Direction.objects.all(),
+                                      empty_label="Все направления", required=False)
+    unassigned = forms.BooleanField(label="Без ответственного", required=False)

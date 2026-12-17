@@ -14,10 +14,11 @@
 <div class="veqta-shell">
   <aside class="veqta-sidebar p-3">
     <nav class="nav flex-column gap-1" aria-label="Основная навигация">
+      <a href="{% url 'home' %}" class="nav-link{% if request.resolver_match.url_name == 'home' %} active{% endif %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>Рабочий центр</a>
       <a href="{% url 'work:index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.namespace == 'work' and request.resolver_match.url_name != 'request_index' %} active{% endif %}"{% if request.resolver_match.namespace == 'work' and request.resolver_match.url_name != 'request_index' %} aria-current="page"{% endif %}>Работы</a>
       <a href="{% url 'work:request_index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.url_name == 'request_index' %} active{% endif %}"{% if request.resolver_match.url_name == 'request_index' %} aria-current="page"{% endif %}>Запросы</a>
-      <a href="{% url 'documents:index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.namespace == 'documents' %} active{% endif %}"{% if request.resolver_match.namespace == 'documents' %} aria-current="page"{% endif %}>Архив</a>
-      <a href="{% url 'home' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.url_name == 'home' %} active{% endif %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>
+      <a href="{% url 'documents:index' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.namespace == 'documents' %} active{% endif %}"{% if request.resolver_match.namespace == 'documents' %} aria-current="page"{% endif %}>Документы</a>
+      <a href="{% url 'account' %}" class="nav-link d-flex align-items-center gap-2{% if request.resolver_match.url_name == 'account' %} active{% endif %}"{% if request.resolver_match.url_name == 'account' %} aria-current="page"{% endif %}>
         {% include "portal/icons/user.html" %}Учётная запись
       </a>
       {% if user.is_staff %}

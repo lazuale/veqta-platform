@@ -27,8 +27,9 @@ def requests_with_sent(queryset):
     return queryset.annotate(sent_on=Subquery(sent.values("occurred_on")[:1]))
 
 
-def request_location(work_id, request_id):
-    return reverse("work:detail", args=[work_id], query={"request": request_id}, fragment=f"request-{request_id}")
+def request_location(work_id, request_id, *, query=None):
+    return reverse("work:detail", args=[work_id], query={**(query or {}), "request": request_id},
+                   fragment=f"request-{request_id}")
 
 
 @login_required

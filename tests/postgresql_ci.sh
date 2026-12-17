@@ -394,6 +394,14 @@ linked = Reminder.objects.get(work=work, request=open_request)
 assert linked.remind_at == datetime(2026, 1, 2, 11, 30, tzinfo=UTC)
 assert client.get(response.url).status_code == 200
 
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    workspace = client.get(reverse("home"), {"scope": "department"})
+assert workspace.status_code == 200
+for key in (f"work-{work.pk}", f"request-{open_request.pk}", f"reminder-{linked.pk}"):
+    assert f'id="workspace-{key}"'.encode() in workspace.content
+print("Runtime unified workspace reads three sources without writes: PASS")
+
 work_url = reverse("work:reminder_register", args=[work.pk])
 response = client.post(work_url, {**reminder_form, "command_key": uuid4()})
 assert response.status_code == 302, response.content[:4000]
