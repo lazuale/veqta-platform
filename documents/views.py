@@ -12,7 +12,6 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from common.context import filter_context
 from common.errors import CommandConflict
-from common.history import history_changes
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, search_return, selected_id
 from work import services as work_services
@@ -29,6 +28,7 @@ from .forms import (
     original_formset,
     selected_originals,
 )
+from .history import DOCUMENT_HISTORY_LABELS, document_changes
 from .models import (
     Document,
     DocumentIdentifier,
@@ -298,20 +298,6 @@ def correct_link(request, work_pk, pk, link_pk):
     )
 
 
-DOCUMENT_HISTORY_LABELS = {
-    "direction": "Направление",
-    "document_type": "Вид документа",
-    "subject": "Предмет",
-    "number": "Номер",
-    "document_date": "Дата документа",
-    "period_start": "Начало периода",
-    "period_end": "Конец периода",
-    "organizations": "Организации",
-    "sites": "Участки",
-    "identifiers": "Поисковые идентификаторы",
-    "relative_path": "Архивное размещение",
-}
-
 
 @login_required
 @require_safe
@@ -333,9 +319,7 @@ def detail(request, pk):
         number = before_fact(events, fact).count() // history_pages.per_page + 1
     history = history_pages.get_page(number)
     for entry in history:
-        changes, entry.history_incomplete = history_changes(
-            entry.details, fields=DOCUMENT_HISTORY_LABELS, required=True
-        )
+        changes, entry.history_incomplete = document_changes(entry)
         entry.display_changes = [
             (DOCUMENT_HISTORY_LABELS[name], old, new) for name, old, new in changes
         ]

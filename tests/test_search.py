@@ -92,7 +92,7 @@ class SearchTests(ArchiveFixture, TestCase):
         self.assertContains(document_page, warning)
         self.assertContains(document_page, "Достоверный архив")
         self.assertContains(document_page, "А-002")
-        for value in ([], "invalid", {"changes": None}, {"changes": []}):
+        for value in ([], "invalid", {"changes": None}, {"changes": []}, {"changes": {}}):
             with self.subTest(value=value):
                 WorkEvent.objects.filter(pk=changed.pk).update(details=value)
                 DocumentEvent.objects.filter(pk=doc_fact.pk).update(details=value)

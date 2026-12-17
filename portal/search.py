@@ -7,10 +7,12 @@ from django.urls import reverse
 from django.utils.dateparse import parse_date
 
 from common.context import filter_context
-from common.history import MISSING, UNKNOWN_HISTORY, history_changes, history_value
+from common.history import UNKNOWN_HISTORY
 from common.identifiers import identifier_condition, normalized_identifier, plate_variants
 from common.navigation import request_location
+from documents.history import document_changes
 from documents.models import Document, DocumentEvent, DocumentIdentifier
+from work.history import DOCUMENT_EVENTS, prepare_event_history
 from work.models import (
     ContactKind,
     EventKind,
@@ -496,37 +498,26 @@ def reconcile(batch, works, documents, keys):
 
 
 def historical_fragment(item, source):
-    """Show selected saved values and explicitly identify incomplete history."""
+    """Compact excerpt of saved values, using the same read contract as the cards."""
     if source == "contact":
         return ""
-    details = item.details
-    if not isinstance(details, dict):
-        return UNKNOWN_HISTORY
     fragment = ""
-    incomplete = False
-    if source == "work_event" and item.kind == EventKind.REGISTERED:
-        context = details.get("context")
-        if not isinstance(context, dict):
-            incomplete = True
-        else:
-            direction, direction_ok = history_value("direction", context.get("direction", MISSING))
-            subject, subject_ok = history_value("subject", context.get("subject", MISSING))
+    if source == "work_event":
+        prepare_event_history(item)
+        changes, incomplete = item.display_changes, item.history_incomplete
+        if item.kind == EventKind.REGISTERED:
             values = [
                 value[:100]
-                for value, ok in ((direction, direction_ok), (subject, subject_ok))
-                if ok and value != "—"
+                for key in ("direction", "subject")
+                if (value := item.history_context.get(key, UNKNOWN_HISTORY))
+                not in (UNKNOWN_HISTORY, "—")
             ]
             if values:
                 fragment = "При регистрации: " + " · ".join(values)
-            incomplete = not (direction_ok and subject_ok)
-    required = source == "document_event" or item.kind in (
-        EventKind.EDITED,
-        EventKind.ASSIGNED,
-        EventKind.REQUEST_DUE_CHANGED,
-        EventKind.REQUEST_CORRECTED,
-    )
-    changes, changes_incomplete = history_changes(details, required=required)
-    incomplete |= changes_incomplete
+        elif item.kind in DOCUMENT_EVENTS and item.history_filename != UNKNOWN_HISTORY:
+            fragment = "Оригинал в записи события: " + item.history_filename[:180]
+    else:
+        changes, incomplete = document_changes(item)
     by_field = {field: (old, new) for field, old, new in changes}
     if not fragment:
         for key, label in (
@@ -544,22 +535,6 @@ def historical_fragment(item, source):
                 if old != UNKNOWN_HISTORY or new != UNKNOWN_HISTORY:
                     fragment = f"{label}: было — {old[:90]}; стало — {new[:90]}"
                     break
-    if source == "work_event" and (
-        "document" in details
-        or item.kind
-        in (
-            EventKind.DOCUMENT_ATTACHED,
-            EventKind.DOCUMENT_DETACHED,
-            EventKind.DOCUMENT_HISTORICAL,
-        )
-    ):
-        document = details.get("document")
-        filename = document.get("filename") if isinstance(document, dict) else None
-        if isinstance(filename, str) and filename.strip():
-            if not fragment:
-                fragment = "Оригинал в записи события: " + filename[:180]
-        else:
-            incomplete = True
     if incomplete:
         return " · ".join(part for part in (UNKNOWN_HISTORY, fragment) if part)
     return fragment
@@ -579,7 +554,7 @@ def hydrate(rows, return_params):
         ),
         "work_event": WorkEvent.objects.select_related(
             "work", "work__direction", "request", "actor"
-        ),
+        ).prefetch_related("document_links"),
         "document_event": DocumentEvent.objects.select_related(
             "document",
             "document__direction",

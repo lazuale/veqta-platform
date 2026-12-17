@@ -71,6 +71,7 @@
       <p class="mb-1 mt-2"><a href="{% url 'documents:detail' link.document_id %}">{{ item.history_filename }}</a> · {{ item.history_role }}</p>
       {% endfor %}
     {% endif %}
+    {% if item.history_context %}<details class="mt-2"><summary class="text-body-secondary">Сохранённые реквизиты регистрации</summary><dl class="small mt-2 mb-0">{% for field, value in item.history_context.items %}<dt>{{ field }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details>{% endif %}
     {% if item.display_changes %}<details class="mt-2"><summary class="text-body-secondary">Изменённые реквизиты</summary><dl class="small mt-2 mb-0">{% for field, old, new in item.display_changes %}<dt>{{ field }}</dt><dd>{{ old }} → {{ new }}</dd>{% endfor %}</dl></details>{% endif %}
   </article>
   {% endif %}

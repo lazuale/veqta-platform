@@ -1,43 +1,53 @@
-"""Read saved historical values without reconstructing missing facts."""
+"""Read saved historical values; never reconstruct them from current records."""
+
+from datetime import date, datetime
+
+from work.models import Priority
 
 UNKNOWN_HISTORY = "Историческое значение не подтверждено"
 MISSING = object()
 REFERENCES = {"direction", "operation", "assignee", "document_type"}
 REFERENCE_LISTS = {"organizations", "sites"}
-TEXT_FIELDS = {
-    "subject",
-    "description",
-    "number",
-    "document_date",
-    "period_start",
-    "period_end",
-    "due_on",
-    "relative_path",
-    "Предмет",
-    "Адресат",
-    "Срок ответа",
-    "Контрольный момент",
-    "Содержание",
-}
-HISTORY_FIELDS = REFERENCES | REFERENCE_LISTS | TEXT_FIELDS | {"identifiers", "priority"}
+OPTIONAL_DATES = {"period_start", "period_end", "due_on", "document_date"}
+EMPTY_TEXT = {"subject", "description", "number", "Содержание"}
 
 
-def history_text(value):
-    if isinstance(value, str):
+def history_text(value, *, allow_empty=False):
+    if isinstance(value, str) and (value.strip() or (allow_empty and value == "")):
         return value or "—", True
     return UNKNOWN_HISTORY, False
 
 
 def history_reference(value):
     if isinstance(value, dict):
-        name = value.get("name")
-        if isinstance(name, str) and name.strip():
-            return name, True
+        name, valid = history_text(value.get("name"))
+        pk = value.get("id")
+        return name, valid and type(pk) is int and pk > 0
+    return UNKNOWN_HISTORY, False
+
+
+def history_date(value):
+    if isinstance(value, str):
+        try:
+            if date.fromisoformat(value).isoformat() == value:
+                return value, True
+        except ValueError:
+            pass
+    return UNKNOWN_HISTORY, False
+
+
+def history_time(value):
+    if isinstance(value, str):
+        try:
+            if datetime.fromisoformat(value).utcoffset() is not None:
+                return value, True
+        except ValueError:
+            pass
     return UNKNOWN_HISTORY, False
 
 
 def history_value(field, value):
-    if value is None:
+    if value is None and (field in OPTIONAL_DATES or field == "assignee"):
         return "—", True
     if field in REFERENCES:
         return history_reference(value)
@@ -48,20 +58,24 @@ def history_value(field, value):
         values = [convert(item) for item in value]
         return ", ".join(text for text, _ in values) or "—", all(ok for _, ok in values)
     if field == "priority":
-        if type(value) is int:
+        if type(value) is int and value in Priority.values:
             return str(value), True
         return UNKNOWN_HISTORY, False
-    return history_text(value)
+    if field in OPTIONAL_DATES or field == "Срок ответа":
+        return history_date(value)
+    if field == "Контрольный момент":
+        return history_time(value)
+    return history_text(value, allow_empty=field in EMPTY_TEXT)
 
 
-def history_changes(details, *, fields=HISTORY_FIELDS, required=False):
+def history_changes(details, *, fields, required=False):
     """Retain valid sides and fields even when another saved value is malformed."""
     if not isinstance(details, dict):
         return [], True
     if "changes" not in details:
         return [], required
     changes = details["changes"]
-    if not isinstance(changes, dict):
+    if not isinstance(changes, dict) or (required and not changes):
         return [], True
     rows = []
     incomplete = False
