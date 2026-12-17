@@ -20,7 +20,15 @@ from documents.models import ArchiveOperation, Document, DocumentIdentifier
 from tests.test_documents import ArchiveFixture
 from work import request_services, services
 from work.forms import CompleteForm
-from work.models import EventKind, RequestEntry, Work, WorkDocument, WorkEvent, WorkIdentifier, WorkStatus
+from work.models import (
+    EventKind,
+    RequestEntry,
+    Work,
+    WorkDocument,
+    WorkEvent,
+    WorkIdentifier,
+    WorkStatus,
+)
 from work.request_forms import RequestRegisterForm
 
 
