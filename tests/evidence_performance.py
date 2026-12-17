@@ -200,7 +200,7 @@ def measure(name, url, data, method="get", repetitions=5, phase=""):
               "sql_count":len(queries),"sql_ms":sum(q["ms"] for q in queries),
               "materialized":dict(counts),"html_bytes":len(response.content)}
     if name.startswith("search"):
-        total = re.search(rb\'id="results-title"[^>]*>[^<]*<span[^>]*>([0-9]+)\', response.content)
+        total = re.search(rb'id="results-title"[^>]*>[^<]*<span[^>]*>([0-9]+)', response.content)
         result["found"] = int(total[1]) if total else None
     records.append(result)
     append(root/"measurements.jsonl",result)

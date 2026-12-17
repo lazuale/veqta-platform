@@ -6,8 +6,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.request import urlopen
 from unittest.mock import patch
+from urllib.request import urlopen
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
