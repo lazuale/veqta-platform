@@ -264,6 +264,10 @@ class SearchTests(ArchiveFixture, TestCase):
                             {**data, "subject": "Промежуточный предмет оригинала"}, "Первое исправление")
         document.refresh_from_db()
         event = document.events.get(command_key=first_key)
+        self.assertNotIn("fingerprint", event.details)
+        # Simulate the technical detail retained in a pre-SF-02.2 historical event.
+        legacy_fingerprint = "ab" * 32
+        document.events.filter(pk=event.pk).update(details={**event.details, "fingerprint": legacy_fingerprint})
         corrections.correct(self.actor, document.pk, uuid4(), document.revision,
                             {**data, "subject": "Текущий предмет оригинала"}, "Второе исправление")
         document.refresh_from_db()
@@ -276,7 +280,7 @@ class SearchTests(ArchiveFixture, TestCase):
         self.assertContains(result, "Сохранённое значение: " + row["historical_fragment"])
         self.assertContains(result, "Текущий контекст: " + document.title)
         self.assertNotContains(result, str(first_key))
-        self.assertNotContains(result, event.details["fingerprint"])
+        self.assertNotContains(result, legacy_fingerprint)
         self.assertNotContains(result, document.relative_path)
         self.assertContains(self.client.get(row["url"].split("#")[0]), f'id="document-event-{event.pk}"')
         current = self.rows(self.get(q="Текущий предмет оригинала", tab="document"))[f"document-{document.pk}"]
