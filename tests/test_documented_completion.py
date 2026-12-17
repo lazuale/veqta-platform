@@ -115,6 +115,23 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(self.work.revision, revision)
         self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
 
+    def test_ambiguous_completion_is_not_selected_as_current_result(self):
+        self.complete(text="Сохранённый результат")
+        fact = self.result()
+        WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.COMPLETED,
+            occurred_on=fact.occurred_on,
+            recorded_at=fact.recorded_at,
+            text="Другое завершение",
+        )
+        response = self.client.get(reverse("work:detail", args=[self.work.pk]))
+        self.assertIsNone(response.context["result"])
+        self.assertContains(response, "событие завершения работы отсутствует или неоднозначно")
+        self.assertContains(response, "Сохранённый результат", count=1)
+        self.assertContains(response, "Другое завершение", count=1)
+
     def test_previous_completion_is_history_not_current_result(self):
         self.complete(text="Предыдущий результат")
         previous = self.result()

@@ -236,6 +236,18 @@ def detail(request, pk):
     workspace_url = None
     if "workspace" in request.GET:
         workspace_url = reverse("home", query=QueryDict(request.GET["workspace"]))
+    result = None
+    if work.status == WorkStatus.COMPLETED:
+        candidates = list(
+            events.filter(
+                kind=EventKind.COMPLETED,
+                recorded_at=work.closed_at,
+                actor_id=work.closed_by_id,
+                occurred_on=work.completed_on,
+            )[:2]
+        )
+        if len(candidates) == 1:
+            result = candidates[0]
     return render(
         request,
         "work/detail.html",
@@ -256,14 +268,7 @@ def detail(request, pk):
                 request.GET.get("documents"),
             ),
             "events": timeline(work, events, request.GET.get("page"), request.GET.get("fact")),
-            "result": events.filter(
-                kind=EventKind.COMPLETED,
-                recorded_at=work.closed_at,
-                actor_id=work.closed_by_id,
-                occurred_on=work.completed_on,
-            ).first()
-            if work.status == WorkStatus.COMPLETED
-            else None,
+            "result": result,
             "comment_form": CommentForm(work=work),
             "take_form": ActionForm(work=work),
             "requests": request_page,

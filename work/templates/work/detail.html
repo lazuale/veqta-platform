@@ -31,7 +31,7 @@
   <p class="text-body-secondary">Выполнено {{ result.occurred_on|date:"d.m.Y" }} · {{ result.actor }}</p>
   {% if result.text %}<p>{{ result.text|linebreaksbr }}</p>{% endif %}
   {% include "work/completion_originals.html" with completion=result only %}
-  {% else %}<p class="text-danger" role="alert">Нарушена полнота истории: событие завершения работы отсутствует. Исторический результат не подтверждён.</p>{% endif %}
+  {% else %}<p class="text-danger" role="alert">Нарушена полнота истории: событие завершения работы отсутствует или неоднозначно. Исторический результат не подтверждён.</p>{% endif %}
 </section>
 {% endif %}
 {% include "documents/work_links.html" %}
