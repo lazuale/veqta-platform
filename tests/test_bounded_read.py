@@ -1,9 +1,11 @@
 """R2 regression and bounded-read diagnostics on real PostgreSQL, synthetic metadata only."""
 
 import json
+from contextlib import contextmanager
 from datetime import timedelta
 from statistics import median
 from time import perf_counter
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs
 from uuid import uuid4
@@ -245,6 +247,20 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
 
 
+@contextmanager
+def count_materialized(model):
+    # Keep a real classmethod: Django inspects from_db.__func__ on its fast path.
+    original = model.from_db
+    counter = SimpleNamespace(call_count=0)
+
+    def counted(cls, *args, **kwargs):
+        counter.call_count += 1
+        return original(*args, **kwargs)
+
+    with patch.object(model, "from_db", classmethod(counted)):
+        yield counter
+
+
 class BoundedReadDiagnostics(CollectionFixture, TestCase):
     def test_r2_read_scaling_and_postgresql_plans(self):
         samples = []
@@ -272,8 +288,8 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                     response = self.client.get(url)
                     durations.append((perf_counter() - started) * 1000)
                 with (CaptureQueriesContext(connection) as queries,
-                      patch.object(Document, "from_db", wraps=Document.from_db) as loaded,
-                      patch.object(WorkDocument, "from_db", wraps=WorkDocument.from_db) as linked):
+                      count_materialized(Document) as loaded,
+                      count_materialized(WorkDocument) as linked):
                     response = self.client.get(url)
                     self.assertEqual(response.status_code, 200)
                 record[name] = {
@@ -292,16 +308,12 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                 }),
             ):
                 form = form_type(data, work=self.work, actor=self.actor)
-                with CaptureQueriesContext(connection) as queries, patch.object(
-                    Document, "from_db", wraps=Document.from_db,
-                ) as loaded:
+                with CaptureQueriesContext(connection) as queries, count_materialized(Document) as loaded:
                     started = perf_counter()
                     self.assertTrue(form.is_valid(), form.errors)
                     validation_ms = (perf_counter() - started) * 1000
                 self.assertEqual(loaded.call_count, 2)
-                with CaptureQueriesContext(connection) as queries_picker, patch.object(
-                    Document, "from_db", wraps=Document.from_db,
-                ) as loaded_picker:
+                with CaptureQueriesContext(connection) as queries_picker, count_materialized(Document) as loaded_picker:
                     started = perf_counter()
                     picker = form.original_picker
                     picker_ms = (perf_counter() - started) * 1000
