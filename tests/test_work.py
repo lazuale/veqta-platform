@@ -1,15 +1,21 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connections, transaction
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from directories.models import Direction, Operation, Organization
-from work.models import Work, WorkEvent, WorkStatus
+from tests.test_documents import ArchiveFixture
+from work import reminder_services, request_services, services
+from work.models import EventKind, Work, WorkEvent, WorkEventDocument, WorkStatus
 
 User = get_user_model()
 
@@ -109,6 +115,7 @@ class WorkTests(TestCase):
         data = self.data(revision=work.revision, subject="Городня")
         self.assertEqual(self.client.post(url, data).status_code, 302)
         self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertContains(self.client.post(url, {**data, "subject": "Другой"}), "Ключ операции уже использован")
         work.refresh_from_db()
         self.assertEqual(work.subject, "Городня")
         self.assertEqual(work.events.get(kind="edited").details["changes"]["subject"]["old"], "")
@@ -145,3 +152,116 @@ class WorkTests(TestCase):
         self.assertContains(response, reverse("work:detail", args=[work.pk]))
         response = self.client.get(reverse("work:index"), {"status": "open", "scope": "mine"})
         self.assertNotContains(response, reverse("work:detail", args=[work.pk]))
+
+
+class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
+    def collide(self, key, losing_command):
+        winner = User.objects.create_user(username="command-key-winner")
+        winning_work = self.make_work()
+        loser_at_insert = Event()
+        winner_committed = Event()
+        record_event = services.event
+
+        def wait_for_winner(work, actor, kind, **kwargs):
+            if work.pk == self.work.pk and kwargs.get("key") == key:
+                # The losing transaction has passed replay and reached the insert with its own locks held.
+                loser_at_insert.set()
+                self.assertTrue(winner_committed.wait(timeout=10))
+            return record_event(work, actor, kind, **kwargs)
+
+        def win():
+            try:
+                self.assertTrue(loser_at_insert.wait(timeout=10))
+                services.act(winner, winning_work.pk, key, winning_work.revision, EventKind.COMMENT, text="Первый")
+            finally:
+                winner_committed.set()
+                connections.close_all()
+
+        def lose():
+            try:
+                return losing_command()
+            finally:
+                connections.close_all()
+
+        with patch.object(services, "event", side_effect=wait_for_winner), ThreadPoolExecutor(max_workers=2) as pool:
+            loser = pool.submit(lose)
+            pool.submit(win).result(timeout=15)
+            outcome = loser.result(timeout=15)
+        self.assertEqual(WorkEvent.objects.get(command_key=key).work_id, winning_work.pk)
+        return outcome
+
+    def assert_open_revision(self, revision):
+        self.work.refresh_from_db()
+        self.assertEqual((self.work.status, self.work.revision), (WorkStatus.OPEN, revision))
+        self.assertIsNone(self.work.closed_at)
+
+    def test_concurrent_cancel_key_conflict_rolls_back_requests_reminders_and_history(self):
+        day = timezone.localdate()
+        request = request_services.register(
+            self.actor, self.work.pk, uuid4(), subject="Сверка", recipient="Участок", occurred_on=day, due_on=day,
+        )
+        reminders = [reminder_services.create(
+            self.actor, self.work.pk, uuid4(), request_id=request_id, text="Контроль",
+            remind_at=timezone.now() + timedelta(days=1),
+        ) for request_id in (None, request.pk)]
+        history_before = list(self.work.events.order_by("pk").values_list("pk", flat=True))
+        revision = self.work.revision
+        key = uuid4()
+        response = self.collide(key, lambda: self.client.post(
+            reverse("work:action", args=[self.work.pk, "cancel"]), {
+                "command_key": key, "revision": revision, "text": "Отмена", "cancellation_kind": "unnecessary",
+            },
+        ))
+        self.assertContains(response, "Ключ операции уже использован")
+        self.assert_open_revision(revision)
+        request.refresh_from_db()
+        self.assertEqual(request.status, "waiting")
+        self.assertIsNone(request.closed_at)
+        self.assertEqual(request.entries.get().kind, "sent")
+        for reminder in reminders:
+            reminder.refresh_from_db()
+            self.assertIsNone(reminder.resolved_at)
+        self.assertEqual(list(self.work.events.order_by("pk").values_list("pk", flat=True)), history_before)
+
+    def test_concurrent_edit_key_conflict_rolls_back_context(self):
+        revision = self.work.revision
+        key = uuid4()
+        original_subject = self.work.subject
+        original_organizations = set(self.work.organizations.values_list("pk", flat=True))
+        data = {field: getattr(self.work, field) for field in services.CONTEXT_KEYS}
+        data.update(subject="Другое", organizations=[], sites=[], identifiers=["001"])
+
+        def edit():
+            with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
+                services.edit(self.actor, self.work.pk, key, revision, data)
+
+        self.collide(key, edit)
+        self.assert_open_revision(revision)
+        self.assertEqual(self.work.subject, original_subject)
+        self.assertEqual(set(self.work.organizations.values_list("pk", flat=True)), original_organizations)
+        self.assertFalse(self.work.identifiers.exists())
+        self.assertFalse(self.work.events.exists())
+
+    def test_concurrent_documented_completion_key_conflict_preserves_work_and_original(self):
+        document = self.upload(role="result")
+        history_links = WorkEventDocument.objects.filter(document=document)
+        links_before = list(history_links.order_by("pk").values_list("pk", flat=True))
+        reminder = reminder_services.create(
+            self.actor, self.work.pk, uuid4(), text="Контроль", remind_at=timezone.now() + timedelta(days=1),
+        )
+        revision = self.work.revision
+        key = uuid4()
+
+        def complete():
+            with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
+                services.act(self.actor, self.work.pk, key, revision, EventKind.COMPLETED,
+                             completed_on=timezone.localdate(), document_ids=[document.pk])
+
+        self.collide(key, complete)
+        self.assert_open_revision(revision)
+        self.assertIsNone(self.work.completed_on)
+        reminder.refresh_from_db()
+        self.assertIsNone(reminder.resolved_at)
+        self.assertTrue(self.work.document_links.filter(document=document, role="result").exists())
+        self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
+        self.assertEqual(list(history_links.order_by("pk").values_list("pk", flat=True)), links_before)

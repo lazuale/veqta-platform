@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
+from psycopg.errors import UniqueViolation
 
 from common.context import lock_choices, locked_context
 from common.identifiers import normalized_identifier
@@ -131,6 +132,18 @@ def event(
     )
 
 
+def command_event(work, actor, kind, *, key, digest, text="", occurred_on=None, details=None):
+    try:
+        with transaction.atomic():
+            return event(work, actor, kind, key=key, digest=digest, text=text,
+                         occurred_on=occurred_on, details=details)
+    except IntegrityError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, UniqueViolation) and cause.diag.constraint_name == "work_workevent_command_key_key":
+            raise ValidationError("Ключ операции уже использован для другого действия.") from exc
+        raise
+
+
 def check_archive_idle(work):
     from documents.models import ArchiveKind, ArchiveOperation, ArchiveState
 
@@ -203,7 +216,7 @@ def finish(work, actor, result, completed_on, *, document_ids=(), registration_k
         details["originals"] = {
             str(document.pk): result_snapshot(document) for document in documents
         }
-    completed = event(
+    completed = command_event(
         work, actor, EventKind.COMPLETED, key=key, digest=digest,
         text=result, occurred_on=completed_on, details=details,
     )
@@ -278,7 +291,7 @@ def edit(actor, work_id, key, revision, data):
     }
     if not changes:
         raise ValidationError("Реквизиты не изменены.")
-    event(work, actor, EventKind.EDITED, key=key, digest=digest, details={"changes": changes})
+    command_event(work, actor, EventKind.EDITED, key=key, digest=digest, details={"changes": changes})
     return work
 
 
@@ -354,5 +367,5 @@ def act(
             ("status", "completed_on", "closed_at", "closed_by", "cancellation_kind", "revision")
         )
         work.save(update_fields=fields)
-    event(work, actor, kind, key=key, digest=digest, text=text, details=details)
+    command_event(work, actor, kind, key=key, digest=digest, text=text, details=details)
     return work

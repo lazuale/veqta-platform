@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
@@ -175,6 +175,75 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual((obligation.status, obligation.closed_at, obligation.closed_by_id), components)
         with self.assertRaises(ValidationError):
             self.change(obligation, EventKind.REQUEST_REOPENED, expected_closed_at=obligation.closed_at)
+
+    def test_late_answer_to_cancelled_request_uses_moscow_cancellation_date(self):
+        sent_on = date(2026, 12, 1)
+        cancelled_at = datetime(2026, 12, 3, 21, 5, tzinfo=UTC)  # 4 December in Moscow.
+        with patch.object(timezone, "now", return_value=cancelled_at):
+            request = self.register(occurred_on=sent_on)
+            self.change(request, EventKind.REQUEST_CANCELLED, cancellation_kind="unnecessary")
+        url = reverse("work:request_action", args=[self.work.pk, request.pk, "respond"])
+        with patch.object(timezone, "now", return_value=cancelled_at + timedelta(days=1)):
+            response = self.client.post(url, {
+                "command_key": uuid4(), "occurred_on": date(2026, 12, 3),
+                "response_kind": "late", "text": "Ответ до отмены",
+            })
+            self.assertContains(response, "Дата позднего ответа не может быть раньше", status_code=409)
+            for day in (4, 5):
+                self.contact(request, response_kind="late", occurred_on=date(2026, 12, day))
+        request.refresh_from_db()
+        self.assertEqual((request.status, request.closed_at), ("cancelled", cancelled_at))
+        self.assertEqual(list(request.entries.filter(kind="response").order_by("occurred_on").values_list(
+            "occurred_on", flat=True,
+        )), [date(2026, 12, 4), date(2026, 12, 5)])
+        self.assertEqual(request.events.get().kind, EventKind.REQUEST_CANCELLED)
+
+    def test_late_answer_uses_actual_date_of_current_sufficient_contact(self):
+        sent_on = date(2026, 12, 1)
+        first_recorded_at = datetime(2026, 12, 7, 9, tzinfo=UTC)
+        second_recorded_at = datetime(2026, 12, 9, 9, tzinfo=UTC)
+        late_key = uuid4()
+        earlier_late = {"key": late_key, "response_kind": "late", "occurred_on": date(2026, 12, 4)}
+        with patch.object(timezone, "now", return_value=first_recorded_at):
+            request = self.register(occurred_on=sent_on)
+            first = self.contact(request, response_kind="sufficient", occurred_on=date(2026, 12, 3))
+            late = self.contact(request, **earlier_late)
+        with patch.object(timezone, "now", return_value=second_recorded_at - timedelta(days=1)):
+            self.change(request, EventKind.REQUEST_REOPENED, expected_closed_at=first.recorded_at)
+            self.assertEqual(self.contact(request, **earlier_late).pk, late.pk)
+        with patch.object(timezone, "now", return_value=second_recorded_at):
+            self.contact(request, response_kind="sufficient", occurred_on=date(2026, 12, 6))
+            with self.assertRaisesMessage(ValidationError, "Дата позднего ответа не может быть раньше"):
+                self.contact(request, response_kind="late", occurred_on=date(2026, 12, 5))
+            self.assertEqual(self.contact(request, **earlier_late).pk, late.pk)
+            self.contact(request, response_kind="late", occurred_on=date(2026, 12, 6))
+        request.refresh_from_db()
+        first.refresh_from_db()
+        self.assertEqual(first.occurred_on, date(2026, 12, 3))
+        self.assertEqual((request.status, request.closed_at), ("fulfilled", second_recorded_at))
+        self.assertEqual(request.entries.filter(response_kind="sufficient").count(), 2)
+        self.assertEqual(request.entries.filter(response_kind="late").count(), 2)
+        self.assertEqual(request.events.get().kind, EventKind.REQUEST_REOPENED)
+
+    def test_late_answer_refuses_missing_or_conflicting_closure_fact(self):
+        another_actor = get_user_model().objects.create_user(username="wrong-closure-actor")
+        for problem in ("missing", "wrong actor", "ambiguous"):
+            with self.subTest(problem=problem):
+                request = self.register()
+                answer = self.contact(request, response_kind="sufficient")
+                if problem == "missing":
+                    Request.objects.filter(pk=request.pk).update(closed_at=answer.recorded_at - timedelta(seconds=1))
+                elif problem == "wrong actor":
+                    Request.objects.filter(pk=request.pk).update(closed_by=another_actor)
+                else:
+                    RequestEntry.objects.create(
+                        request=request, kind=answer.kind, response_kind=answer.response_kind,
+                        occurred_on=answer.occurred_on, recorded_at=answer.recorded_at,
+                        actor=self.actor, command_key=uuid4(), fingerprint="duplicate closure fact",
+                    )
+                with self.assertRaisesMessage(ValidationError, "Не удалось подтвердить дату исполнения запроса"):
+                    self.contact(request, response_kind="late")
+                self.assertFalse(request.entries.filter(response_kind="late").exists())
 
     def test_deadline_change_checks_previous_value_and_keeps_initial_due(self):
         obligation = self.register()

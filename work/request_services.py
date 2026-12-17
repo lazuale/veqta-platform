@@ -49,6 +49,21 @@ def check_date(occurred_on, now, first_sent=None):
         raise ValidationError("Дата контакта не может быть раньше первичной отправки.")
 
 
+def closure_date(request, first_sent):
+    closed_on = timezone.localdate(request.closed_at, timezone.get_default_timezone())
+    if request.status == RequestStatus.CANCELLED:
+        return closed_on
+    # A sufficient contact and its closure are recorded together with the same timestamp and actor.
+    matches = list(request.entries.filter(
+        kind=ContactKind.RESPONSE, response_kind=ResponseKind.SUFFICIENT, recorded_at=request.closed_at,
+    ).values_list("actor_id", "occurred_on")[:2])
+    if len(matches) == 1:
+        actor_id, occurred_on = matches[0]
+        if actor_id == request.closed_by_id and first_sent <= occurred_on <= closed_on:
+            return occurred_on
+    raise ValidationError("Не удалось подтвердить дату исполнения запроса по истории ответов.")
+
+
 def identity(subject, recipient):
     subject, recipient = subject.strip(), recipient.strip()
     if not subject or not recipient or max(len(subject), len(recipient)) > 255:
@@ -136,6 +151,8 @@ def contact(actor, work_id, request_id, key, *, kind, occurred_on, response_kind
     now = timezone.now()
     first_sent = request.entries.get(kind=ContactKind.SENT).occurred_on
     check_date(occurred_on, now, first_sent)
+    if response_kind == ResponseKind.LATE and occurred_on < closure_date(request, first_sent):
+        raise ValidationError("Дата позднего ответа не может быть раньше даты закрытия запроса.")
     documents = lock_originals(work, document_ids)
     entry = write_contact(request, actor, key, digest, kind, response_kind, occurred_on, now, text, documents)
     if response_kind == ResponseKind.SUFFICIENT:
