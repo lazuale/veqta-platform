@@ -226,7 +226,7 @@ def action(request, pk, action_name):
             raise PermissionDenied
     form = form_class(request.POST if request.method == "POST" else None, work=work)
     navigating = kind == EventKind.COMPLETED and form.picker_navigation
-    if navigating and not services.can_manage(request.user, work):
+    if kind not in (EventKind.COMMENT, EventKind.ASSIGNED) and not services.can_manage(request.user, work):
         raise PermissionDenied
     if request.method == "POST" and not navigating and form.is_valid():
         data = form.cleaned_data

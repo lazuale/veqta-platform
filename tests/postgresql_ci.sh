@@ -169,6 +169,13 @@ assert response.status_code == 302, response.content[:3000]
 work = Work.objects.get()
 assert WorkEvent.objects.filter(work=work, kind="registered").count() == 1
 assert work.identifiers.count() == 2
+assert set(work.events.get(kind="registered").details) == {"context"}
+assert client.post("/work/register/", {
+    "command_key": work.events.get(kind="registered").command_key,
+    "direction": work.direction_id, "operation": work.operation_id,
+    "assignee": user.pk, "priority": 1,
+}).status_code == 200
+assert Work.objects.count() == 1
 print("Runtime isolation and authenticated work registration: PASS")
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -389,7 +396,7 @@ assert obligation.status == RequestStatus.FULFILLED
 assert RequestEntry.objects.filter(request=obligation, kind="response").count() == 1
 assert obligation.entries.get(kind="response").document_links.get().document_id == document.pk
 assert WorkEvent.objects.filter(request=obligation).count() == 1
-print("Runtime request registration, due change, documentary response and replay: PASS")
+print("Runtime request registration, due change, documentary response and duplicate rejection: PASS")
 
 from datetime import UTC, datetime
 from work.models import Reminder, ReminderResolution

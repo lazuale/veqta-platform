@@ -103,9 +103,10 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         request = self.register()
         employee = get_user_model().objects.create_user(username="request-colleague")
         repeat_key = uuid4()
-        first = self.contact(request, actor=employee, key=repeat_key, kind="repeated", response_kind="", text="")
-        again = self.contact(request, actor=employee, key=repeat_key, kind="repeated", response_kind="", text="")
-        self.assertEqual(first.pk, again.pk)
+        self.contact(request, actor=employee, key=repeat_key, kind="repeated", response_kind="", text="")
+        with self.assertRaises(ValidationError):
+            self.contact(request, actor=employee, key=repeat_key, kind="repeated", response_kind="", text="")
+        self.assertEqual(request.entries.filter(command_key=repeat_key).count(), 1)
         partial = self.contact(request, actor=employee)
         self.assertEqual(partial.response_kind, "partial")
         request.refresh_from_db()
@@ -363,6 +364,34 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
             self.assertCountEqual([registration.result(timeout=15), completion.result(timeout=15)], [True, False])
         self.work.refresh_from_db()
         self.assertEqual(self.work.status == "open", self.work.requests.filter(status="waiting").exists())
+
+    def test_concurrent_primary_contact_key_rolls_back_losing_request(self):
+        other = get_user_model().objects.create_user(username="request-race-actor")
+        another = self.make_work()
+        key = uuid4()
+        ready = Barrier(2)
+        insert = RequestEntry.objects.create
+
+        def synchronized(**kwargs):
+            if kwargs.get("command_key") == key:
+                ready.wait(timeout=10)
+            return insert(**kwargs)
+
+        def attempt(work, actor):
+            try:
+                self.register(work=work, actor=actor, key=key)
+                return True
+            except ValidationError as exc:
+                self.assertIn("Ключ контакта уже использован", str(exc))
+                return False
+            finally:
+                connections.close_all()
+
+        with patch.object(RequestEntry.objects, "create", side_effect=synchronized), ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(attempt, work, actor) for work, actor in ((self.work, self.actor), (another, other))]
+            self.assertCountEqual([job.result(timeout=15) for job in jobs], [True, False])
+        self.assertEqual(Request.objects.count(), 1)
+        self.assertEqual(RequestEntry.objects.get(command_key=key).request_id, Request.objects.get().pk)
 
     def test_concurrent_sufficient_answers_close_only_once(self):
         obligation = self.register()

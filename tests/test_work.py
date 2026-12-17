@@ -285,6 +285,41 @@ class WorkTests(TestCase):
 
 
 class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
+    def test_concurrent_registration_key_rolls_back_losing_work(self):
+        other = User.objects.create_user(username="registration-race-actor")
+        direction = Direction.objects.create(code="race_direction", name="Другое направление")
+        operation = Operation.objects.create(code="race_operation", name="Другая операция")
+        key = uuid4()
+        ready = Barrier(2)
+        insert = services.event
+        original_count = Work.objects.count()
+
+        def synchronized(work, actor, kind, **kwargs):
+            if kwargs.get("key") == key:
+                ready.wait(timeout=10)
+            return insert(work, actor, kind, **kwargs)
+
+        def attempt(actor, direction_id, operation_id):
+            data = {field: getattr(self.work, field) for field in services.CONTEXT_KEYS}
+            data.update(direction_id=direction_id, operation_id=operation_id, assignee_id=actor.pk,
+                        organizations=[], sites=[], identifiers=["race"])
+            try:
+                services.register(actor, key, data)
+                return True
+            except ValidationError as exc:
+                self.assertIn("Ключ операции уже использован", str(exc))
+                return False
+            finally:
+                connections.close_all()
+
+        with patch.object(services, "event", side_effect=synchronized), ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(attempt, *args) for args in (
+                (self.actor, self.direction.pk, self.operation.pk), (other, direction.pk, operation.pk),
+            )]
+            self.assertCountEqual([job.result(timeout=15) for job in jobs], [True, False])
+        self.assertEqual(Work.objects.count(), original_count + 1)
+        self.assertEqual(WorkEvent.objects.get(command_key=key).work.identifiers.count(), 1)
+
     def collide(self, key, losing_command):
         winner = User.objects.create_user(username="command-key-winner")
         winning_work = self.make_work()

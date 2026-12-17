@@ -55,13 +55,15 @@ class WorkForm(ContextFormFields, BootstrapFields, forms.ModelForm):
         data = self.cleaned_data
         values = self.context_payload()
         values.update(description=data["description"], identifiers=data["identifiers"])
-        for name in ("operation", "assignee"):
-            if name in data:
-                values[f"{name}_id"] = data[name].pk if data[name] else None
-            else:
-                values[f"{name}_id"] = getattr(self.instance, f"{name}_id")
-        for name in ("priority", "due_on"):
-            values[name] = data.get(name, getattr(self.instance, name))
+        values["operation_id"] = data["operation"].pk
+        # Closed Work deliberately has no editable obligation fields. Its
+        # current values are retained only with the checked revision.
+        if "assignee" in self.fields:
+            values.update(assignee_id=data["assignee"].pk if data["assignee"] else None,
+                          priority=data["priority"], due_on=data["due_on"])
+        else:
+            values.update(assignee_id=self.instance.assignee_id, priority=self.instance.priority,
+                          due_on=self.instance.due_on)
         return values
 
 

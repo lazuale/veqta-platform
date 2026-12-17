@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, connections
 from django.test import Client
@@ -270,7 +271,12 @@ def worker(index):
         assert local.get(reverse("search"),{"q":"EV000000001"}).status_code==200
         key=uuid4()
         work=services.register(person,key,payload)
-        assert services.register(person,key,payload).pk==work.pk
+        try:
+            services.register(person,key,payload)
+        except ValidationError:
+            pass
+        else:
+            raise AssertionError("Repeated registration was accepted")
         request=request_services.register(person,work.pk,uuid4(),subject="Concurrent request",recipient="Synthetic",
                                           occurred_on=day,due_on=day)
         reminder=reminder_services.create(person,work.pk,uuid4(),remind_at=now,request_id=request.pk)

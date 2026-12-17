@@ -632,8 +632,8 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         services.attach(self.actor, target.pk, document.pk, uuid4(), "material", revision=target.revision)
         url = reverse("documents:correct_link", args=[self.work.pk, current.pk, document.pk])
         data = {"target": target.pk, "role": "material", "command_key": uuid4(), "reason": "Неверная работа"}
-        for _ in range(2):
-            self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
         self.assertEqual(document.work_links.get().work_id, target.pk)
         before = self.work.events.get(kind=EventKind.DOCUMENT_ATTACHED)
         self.assertEqual(before.document_links.get().document_id, document.pk)
@@ -658,8 +658,8 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(self.client.post(url, data).status_code, 302)
         url = reverse("documents:historical_attach", args=[self.work.pk, original.pk])
         form = {"command_key": uuid4(), "note": "Связанный оригинал из архива"}
-        for _ in range(2):
-            self.assertEqual(self.client.post(url, form).status_code, 302)
+        self.assertEqual(self.client.post(url, form).status_code, 302)
+        self.assertEqual(self.client.post(url, form).status_code, 409)
         self.work.refresh_from_db()
         self.assertEqual([getattr(self.work, field) for field in fields], snapshot)
         self.assertEqual(self.work.revision, revision + 2)

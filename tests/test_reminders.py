@@ -112,7 +112,7 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         )
         self.assertContains(response, "Требует внимания", count=2)
 
-    def test_reschedule_checks_old_time_and_text_preserves_due_dates_and_replays(self):
+    def test_reschedule_checks_old_time_and_text_preserves_due_dates_and_rejects_repeat(self):
         self.work.due_on = timezone.localdate()
         self.work.save(update_fields=["due_on"])
         obligation = self.request()
