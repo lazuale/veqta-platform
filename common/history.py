@@ -5,8 +5,18 @@ MISSING = object()
 REFERENCES = {"direction", "operation", "assignee", "document_type"}
 REFERENCE_LISTS = {"organizations", "sites"}
 TEXT_FIELDS = {
-    "subject", "description", "number", "document_date", "period_start", "period_end",
-    "due_on", "relative_path", "Предмет", "Адресат", "Срок ответа", "Контрольный момент",
+    "subject",
+    "description",
+    "number",
+    "document_date",
+    "period_start",
+    "period_end",
+    "due_on",
+    "relative_path",
+    "Предмет",
+    "Адресат",
+    "Срок ответа",
+    "Контрольный момент",
     "Содержание",
 }
 HISTORY_FIELDS = REFERENCES | REFERENCE_LISTS | TEXT_FIELDS | {"identifiers", "priority"}

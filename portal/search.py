@@ -546,7 +546,8 @@ def historical_fragment(item, source):
                     break
     if source == "work_event" and (
         "document" in details
-        or item.kind in (
+        or item.kind
+        in (
             EventKind.DOCUMENT_ATTACHED,
             EventKind.DOCUMENT_DETACHED,
             EventKind.DOCUMENT_HISTORICAL,
