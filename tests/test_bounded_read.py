@@ -332,13 +332,15 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                     started = perf_counter()
                     self.assertTrue(form.is_valid(), form.errors)
                     validation_ms = (perf_counter() - started) * 1000
-                self.assertEqual(loaded.call_count, 2)
+                validation_sql = len(queries)
+                self.assertEqual((validation_sql, loaded.call_count), (1, 2))
                 with CaptureQueriesContext(connection) as queries_picker, count_materialized(Document) as loaded_picker:
                     started = perf_counter()
                     picker = form.original_picker
                     picker_ms = (perf_counter() - started) * 1000
                 self.assertEqual((len(picker["candidates"]), len(picker["selected"])), (25, 2))
-                self.assertEqual(loaded_picker.call_count, 27)
+                picker_sql = len(queries_picker)
+                self.assertEqual((picker_sql, loaded_picker.call_count), (3, 27))
                 validation_queries[name] = form.fields["documents"].queryset.filter(pk__in=selected)
                 # Full HTTP navigation with the same two IDs and a stable second page.
                 self.client.post(urls[name], data)
@@ -356,8 +358,8 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                 )
                 self.assertLessEqual(http_loaded.call_count, 29)
                 record[f"{name}_selected"] = {
-                    "validation_sql": len(queries), "validation_documents": loaded.call_count,
-                    "validation_ms": round(validation_ms, 3), "picker_sql": len(queries_picker),
+                    "validation_sql": validation_sql, "validation_documents": loaded.call_count,
+                    "validation_ms": round(validation_ms, 3), "picker_sql": picker_sql,
                     "picker_documents": loaded_picker.call_count, "picker_ms": round(picker_ms, 3),
                     "sql": len(http_queries), "documents": http_loaded.call_count,
                     "html": len(response.content), "http_ms": round(median(durations), 3),
