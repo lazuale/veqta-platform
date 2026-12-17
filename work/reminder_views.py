@@ -86,7 +86,7 @@ def action(request, pk, reminder_pk, action_name):
     )
     work, obligation = reminder.work, reminder.request
     form_class, title = ACTIONS[action_name]
-    if not post and not commands.can_change(request.user, reminder, work):
+    if action_name != "done" and not commands.can_change(request.user, reminder, work):
         raise PermissionDenied
     form = form_class(request.POST if post else None, reminder=reminder)
     unavailable = not post and reminder.resolved_at is not None

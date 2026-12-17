@@ -11,6 +11,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from common.context import filter_context
 from common.errors import CommandConflict
+from common.history import UNKNOWN_HISTORY, history_changes
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, control_return, search_return, selected_id
 from documents.forms import original_formset, selected_originals
@@ -137,6 +138,63 @@ def register(request):
     )
 
 
+def prepare_event_history(event):
+    details = event.details if isinstance(event.details, dict) else {}
+    required = event.kind in (
+        EventKind.EDITED,
+        EventKind.ASSIGNED,
+        EventKind.REQUEST_DUE_CHANGED,
+        EventKind.REQUEST_CORRECTED,
+        EventKind.REMINDER_CHANGED,
+    )
+    event.display_changes, event.history_incomplete = history_changes(
+        event.details, required=required
+    )
+    if event.kind == EventKind.REMINDER_CREATED:
+        remind_at = details.get("remind_at")
+        if isinstance(remind_at, str) and remind_at.strip():
+            event.history_remind_at = remind_at
+        else:
+            event.history_incomplete = True
+    if event.kind == EventKind.REMINDER_RESOLVED:
+        resolution = details.get("resolution")
+        if resolution in ("cancelled", "done"):
+            event.history_resolution = resolution
+        else:
+            event.history_incomplete = True
+    if event.kind == EventKind.DOCUMENT_DETACHED or "link_change" in details:
+        link = details.get("link_change")
+        values = []
+        for side in ("old", "new"):
+            value = link.get(side) if isinstance(link, dict) else None
+            work_id = value.get("work") if isinstance(value, dict) else None
+            display = value.get("display") if isinstance(value, dict) else None
+            if type(work_id) is not int or work_id <= 0:
+                work_id = UNKNOWN_HISTORY
+                event.history_incomplete = True
+            if not isinstance(display, str) or not display.strip():
+                display = UNKNOWN_HISTORY
+                event.history_incomplete = True
+            values.append(f"работа №{work_id}, {display}")
+        event.history_link = values
+    if event.kind in (
+        EventKind.DOCUMENT_ATTACHED,
+        EventKind.DOCUMENT_DETACHED,
+        EventKind.DOCUMENT_HISTORICAL,
+    ):
+        document = details.get("document")
+        filename = document.get("filename") if isinstance(document, dict) else None
+        role = details.get("role_display")
+        if not isinstance(filename, str) or not filename.strip():
+            event.history_incomplete = True
+            filename = UNKNOWN_HISTORY
+        if not isinstance(role, str) or not role.strip():
+            event.history_incomplete = True
+            role = UNKNOWN_HISTORY
+        event.history_filename = filename
+        event.history_role = role
+
+
 def timeline(work, events, number, target=None):
     contacts = RequestEntry.objects.filter(request__work=work)
     event_rows = (
@@ -164,6 +222,8 @@ def timeline(work, events, number, target=None):
             [pk for _, pk, source in rows if source == "contact"],
         ),
     }
+    for event in items["event"].values():
+        prepare_event_history(event)
     page.object_list = [(source, items[source][pk]) for _, pk, source in rows]
     return page
 

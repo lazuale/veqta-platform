@@ -12,6 +12,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from common.context import filter_context
 from common.errors import CommandConflict
+from common.history import history_changes
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, search_return, selected_id
 from work import services as work_services
@@ -312,14 +313,6 @@ DOCUMENT_HISTORY_LABELS = {
 }
 
 
-def history_value(value):
-    if isinstance(value, dict):
-        return value["name"]
-    if isinstance(value, list):
-        return ", ".join(history_value(item) for item in value)
-    return value
-
-
 @login_required
 @require_safe
 def detail(request, pk):
@@ -340,13 +333,11 @@ def detail(request, pk):
         number = before_fact(events, fact).count() // history_pages.per_page + 1
     history = history_pages.get_page(number)
     for entry in history:
+        changes, entry.history_incomplete = history_changes(
+            entry.details, fields=DOCUMENT_HISTORY_LABELS, required=True
+        )
         entry.display_changes = [
-            (
-                DOCUMENT_HISTORY_LABELS[name],
-                history_value(change["old"]),
-                history_value(change["new"]),
-            )
-            for name, change in entry.details["changes"].items()
+            (DOCUMENT_HISTORY_LABELS[name], old, new) for name, old, new in changes
         ]
     work_links = Paginator(links, 30).get_page(request.GET.get("page"))
     for link in work_links:
@@ -396,13 +387,15 @@ def download(request, pk):
 def register_originals(request, work_pk):
     work = get_object_or_404(Work.objects.prefetch_related("organizations", "sites"), pk=work_pk)
     post = request.method == "POST"
-    if work.status != WorkStatus.OPEN:
+    if not post and work.status != WorkStatus.OPEN:
         return render(request, "documents/closed.html", {"work": work}, status=409)
     originals = original_formset(request)
     error = ""
     if post and originals.is_valid():
         rows = selected_originals(originals)
         if rows:
+            if work.status != WorkStatus.OPEN:
+                return render(request, "documents/closed.html", {"work": work}, status=409)
             return publish_originals(request, work, rows)
         error = "Выберите хотя бы один файл."
     return render(

@@ -107,6 +107,30 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertFalse(Document.objects.exists())
         self.assertFalse(ArchiveOperation.objects.exists())
 
+    def test_existing_work_validates_management_form_before_state_conflict(self):
+        self.assertEqual(self.client.post(self.url, self.form()).status_code, 302)
+        opened = Work.objects.get()
+        self.assertEqual(
+            self.client.post(self.url, self.form(key=uuid4(), completed=True)).status_code, 302
+        )
+        closed = Work.objects.get(status=WorkStatus.COMPLETED)
+        for work in (opened, closed):
+            url = reverse("documents:register_originals", args=[work.pk])
+            for field in ("originals-TOTAL_FORMS", "originals-INITIAL_FORMS"):
+                with self.subTest(work=work.pk, field=field):
+                    data = self.form()
+                    data.pop(field)
+                    response = self.client.post(url, data)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertTrue(response.context["originals"].non_form_errors())
+            self.assertEqual(self.client.post(url, self.form()).status_code, 400)
+        url = reverse("documents:register_originals", args=[closed.pk])
+        row = (uuid4(), "closed.pdf", b"closed original", {})
+        self.assertEqual(self.client.post(url, self.form([row])).status_code, 409)
+        self.assertEqual(self.client.get(url).status_code, 409)
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(ArchiveOperation.objects.exists())
+
     def test_existing_work_multiple_originals_preserve_independent_results(self):
         self.assertEqual(self.client.post(self.url, self.form()).status_code, 302)
         work = Work.objects.get()

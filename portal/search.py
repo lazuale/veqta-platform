@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils.dateparse import parse_date
 
 from common.context import filter_context
+from common.history import MISSING, UNKNOWN_HISTORY, history_changes, history_value
 from common.identifiers import identifier_condition, normalized_identifier, plate_variants
 from common.navigation import request_location
 from documents.models import Document, DocumentEvent, DocumentIdentifier
@@ -495,44 +496,72 @@ def reconcile(batch, works, documents, keys):
 
 
 def historical_fragment(item, source):
-    """Show only selected saved business values, not a reconstruction of parent history."""
+    """Show selected saved values and explicitly identify incomplete history."""
     if source == "contact":
         return ""
     details = item.details
+    if not isinstance(details, dict):
+        return UNKNOWN_HISTORY
+    fragment = ""
+    incomplete = False
     if source == "work_event" and item.kind == EventKind.REGISTERED:
-        context = details.get("context", {})
-        direction = (context.get("direction") or {}).get("name")
-        subject = context.get("subject")
-        values = [value[:100] for value in (direction, subject) if isinstance(value, str) and value]
-        if values:
-            return "При регистрации: " + " · ".join(values)
-    changes = details.get("changes", {})
-    # A compact excerpt; the exact event link retains the full saved change record.
-    for key, label in (
-        ("subject", "Предмет"),
-        ("Предмет", "Предмет запроса"),
-        ("Адресат", "Адресат"),
-        ("number", "Номер документа"),
-        ("direction", "Направление"),
-        ("assignee", "Ответственный"),
-        ("document_type", "Вид документа"),
-        ("Срок ответа", "Срок ответа"),
+        context = details.get("context")
+        if not isinstance(context, dict):
+            incomplete = True
+        else:
+            direction, direction_ok = history_value("direction", context.get("direction", MISSING))
+            subject, subject_ok = history_value("subject", context.get("subject", MISSING))
+            values = [
+                value[:100]
+                for value, ok in ((direction, direction_ok), (subject, subject_ok))
+                if ok and value != "—"
+            ]
+            if values:
+                fragment = "При регистрации: " + " · ".join(values)
+            incomplete = not (direction_ok and subject_ok)
+    required = source == "document_event" or item.kind in (
+        EventKind.EDITED,
+        EventKind.ASSIGNED,
+        EventKind.REQUEST_DUE_CHANGED,
+        EventKind.REQUEST_CORRECTED,
+    )
+    changes, changes_incomplete = history_changes(details, required=required)
+    incomplete |= changes_incomplete
+    by_field = {field: (old, new) for field, old, new in changes}
+    if not fragment:
+        for key, label in (
+            ("subject", "Предмет"),
+            ("Предмет", "Предмет запроса"),
+            ("Адресат", "Адресат"),
+            ("number", "Номер документа"),
+            ("direction", "Направление"),
+            ("assignee", "Ответственный"),
+            ("document_type", "Вид документа"),
+            ("Срок ответа", "Срок ответа"),
+        ):
+            if key in by_field:
+                old, new = by_field[key]
+                if old != UNKNOWN_HISTORY or new != UNKNOWN_HISTORY:
+                    fragment = f"{label}: было — {old[:90]}; стало — {new[:90]}"
+                    break
+    if source == "work_event" and (
+        "document" in details
+        or item.kind in (
+            EventKind.DOCUMENT_ATTACHED,
+            EventKind.DOCUMENT_DETACHED,
+            EventKind.DOCUMENT_HISTORICAL,
+        )
     ):
-        change = changes.get(key)
-        if not isinstance(change, dict) or not {"old", "new"} <= change.keys():
-            continue
-        old, new = change["old"], change["new"]
-        if key in ("direction", "assignee", "document_type"):
-            old = old.get("name") if isinstance(old, dict) else old
-            new = new.get("name") if isinstance(new, dict) else new
-        if all(value is None or isinstance(value, str) for value in (old, new)):
-            return f"{label}: было — {(old or '—')[:90]}; стало — {(new or '—')[:90]}"
-    if source == "work_event":
-        document = details.get("document", {})
-        filename = document.get("filename")
-        if isinstance(filename, str) and filename:
-            return "Оригинал в записи события: " + filename[:180]
-    return ""
+        document = details.get("document")
+        filename = document.get("filename") if isinstance(document, dict) else None
+        if isinstance(filename, str) and filename.strip():
+            if not fragment:
+                fragment = "Оригинал в записи события: " + filename[:180]
+        else:
+            incomplete = True
+    if incomplete:
+        return " · ".join(part for part in (UNKNOWN_HISTORY, fragment) if part)
+    return fragment
 
 
 def hydrate(rows, return_params):
