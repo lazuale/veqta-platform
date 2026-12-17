@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from datetime import date
 from io import StringIO
 from pathlib import Path
@@ -21,7 +20,13 @@ from django.utils import timezone
 
 from directories.models import Direction, DocumentType, Operation, Organization, Site
 from documents import corrections, links, services, storage
-from documents.models import ArchiveOperation, ArchiveState, Document, DocumentEvent, DocumentEventKind
+from documents.models import (
+    ArchiveOperation,
+    ArchiveState,
+    Document,
+    DocumentEvent,
+    DocumentEventKind,
+)
 from work import services as work_services
 from work.models import EventKind, Work, WorkDocument, WorkEventDocument, WorkStatus
 
@@ -545,9 +550,12 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
                 return corrections.correct(self.actor, document.pk, key, 1, data, "Сверка")
             finally:
                 connections.close_all()
-        with ThreadPoolExecutor(max_workers=1) as pool, services.operation_lock(key):
-            with self.assertRaises(services.ArchiveConflict):
-                pool.submit(attempt).result(timeout=10)
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            services.operation_lock(key),
+            self.assertRaises(services.ArchiveConflict),
+        ):
+            pool.submit(attempt).result(timeout=10)
         self.assertFalse(document.events.exists())
         self.assertTrue(corrections.correct(self.actor, document.pk, key, 1, data, "Сверка"))
         with self.assertRaises(services.ArchiveConflict):
