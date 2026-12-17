@@ -28,6 +28,7 @@ from .forms import (
     ReopenForm,
     WorkFilterForm,
 )
+from .history import prepare_event_history
 from .models import EventKind, RequestEntry, Work, WorkIdentifier, WorkStatus
 from .queries import requests_with_sent
 from .reminder_forms import ReminderActionForm
@@ -97,11 +98,12 @@ def register(request):
                     "Сначала зарегистрируйте оригиналы, затем явно завершите работу.",
                 )
             else:
+                payload = form.payload()
                 try:
                     work = services.register(
                         request.user,
                         form.cleaned_data["command_key"],
-                        form.payload(),
+                        payload,
                         result=form.cleaned_data["result"],
                         completed_on=form.cleaned_data.get("completed_on"),
                     )
@@ -117,7 +119,7 @@ def register(request):
                             work,
                             rows,
                             context={
-                                name: form.payload()[name]
+                                name: payload[name]
                                 for name in (
                                     "direction_id",
                                     "organizations",
@@ -164,6 +166,8 @@ def timeline(work, events, number, target=None):
             [pk for _, pk, source in rows if source == "contact"],
         ),
     }
+    for event in items["event"].values():
+        prepare_event_history(event)
     page.object_list = [(source, items[source][pk]) for _, pk, source in rows]
     return page
 
@@ -232,6 +236,18 @@ def detail(request, pk):
     workspace_url = None
     if "workspace" in request.GET:
         workspace_url = reverse("home", query=QueryDict(request.GET["workspace"]))
+    result = None
+    if work.status == WorkStatus.COMPLETED:
+        candidates = list(
+            events.filter(
+                kind=EventKind.COMPLETED,
+                recorded_at=work.closed_at,
+                actor_id=work.closed_by_id,
+                occurred_on=work.completed_on,
+            )[:2]
+        )
+        if len(candidates) == 1:
+            result = candidates[0]
     return render(
         request,
         "work/detail.html",
@@ -252,14 +268,7 @@ def detail(request, pk):
                 request.GET.get("documents"),
             ),
             "events": timeline(work, events, request.GET.get("page"), request.GET.get("fact")),
-            "result": events.filter(
-                kind=EventKind.COMPLETED,
-                recorded_at=work.closed_at,
-                actor_id=work.closed_by_id,
-                occurred_on=work.completed_on,
-            ).first()
-            if work.status == WorkStatus.COMPLETED
-            else None,
+            "result": result,
             "comment_form": CommentForm(work=work),
             "take_form": ActionForm(work=work),
             "requests": request_page,
@@ -323,19 +332,16 @@ def action(request, pk, action_name):
     if action_name not in ACTIONS:
         raise Http404
     kind, form_class, title = ACTIONS[action_name]
-    if request.method == "GET":
-        if action_name in ("take", "comment"):
-            return HttpResponseNotAllowed(["POST"])
-        if not services.can_manage(request.user, work):
-            raise PermissionDenied
-    form = form_class(request.POST if request.method == "POST" else None, work=work)
-    navigating = kind == EventKind.COMPLETED and form.picker_navigation
-    if kind not in (EventKind.COMMENT, EventKind.ASSIGNED) and not services.can_manage(
-        request.user, work
-    ):
+    post = request.method == "POST"
+    unrestricted_action = kind in (EventKind.COMMENT, EventKind.ASSIGNED)
+    if not post and unrestricted_action:
+        return HttpResponseNotAllowed(["POST"])
+    if not unrestricted_action and not services.can_manage(request.user, work):
         raise PermissionDenied
-    status = 400 if request.method == "POST" and not navigating else 200
-    if request.method == "POST" and not navigating and form.is_valid():
+    form = form_class(request.POST if post else None, work=work)
+    navigating = kind == EventKind.COMPLETED and form.picker_navigation
+    status = 400 if post and not navigating else 200
+    if post and not navigating and form.is_valid():
         data = form.cleaned_data
         try:
             changed = services.act(

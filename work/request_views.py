@@ -154,6 +154,8 @@ def action(request, pk, request_pk, action_name):
     work = obligation.work
     post = request.method == "POST"
     contact = action_name in CONTACT_ACTIONS
+    if not contact and not services.can_manage(request.user, work):
+        raise PermissionDenied
     kind, form_class, title = (CONTACT_ACTIONS if contact else CHANGE_ACTIONS)[action_name]
     options = {"work": work} if contact else {}
     if action_name != "repeat" and action_name != "cancel":
@@ -163,8 +165,6 @@ def action(request, pk, request_pk, action_name):
     status = 200
     unavailable = False
     if not post or navigating:
-        if not contact and not services.can_manage(request.user, work):
-            raise PermissionDenied
         if action_name in ("repeat", "due", "cancel"):
             unavailable = (
                 work.status != WorkStatus.OPEN or obligation.status != RequestStatus.WAITING

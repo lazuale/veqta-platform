@@ -49,6 +49,7 @@
     <h3 class="h6 mb-1">{{ entry.get_kind_display }}</h3>
     <p class="text-body-secondary small mb-2">{{ entry.recorded_at|date:"d.m.Y H:i" }} · {{ entry.actor }}</p>
     <p>{{ entry.text }}</p>
+    {% if entry.history_incomplete %}<p class="text-danger" role="alert">Историческое значение не подтверждено: запись неполна или некорректна.</p>{% endif %}
     <dl class="veqta-details row g-2 mb-0">
       {% for label, old, new in entry.display_changes %}
       <dt class="col-md-3">{{ label }}</dt>

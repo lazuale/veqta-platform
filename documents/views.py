@@ -28,6 +28,7 @@ from .forms import (
     original_formset,
     selected_originals,
 )
+from .history import DOCUMENT_HISTORY_LABELS, document_changes
 from .models import (
     Document,
     DocumentIdentifier,
@@ -297,29 +298,6 @@ def correct_link(request, work_pk, pk, link_pk):
     )
 
 
-DOCUMENT_HISTORY_LABELS = {
-    "direction": "Направление",
-    "document_type": "Вид документа",
-    "subject": "Предмет",
-    "number": "Номер",
-    "document_date": "Дата документа",
-    "period_start": "Начало периода",
-    "period_end": "Конец периода",
-    "organizations": "Организации",
-    "sites": "Участки",
-    "identifiers": "Поисковые идентификаторы",
-    "relative_path": "Архивное размещение",
-}
-
-
-def history_value(value):
-    if isinstance(value, dict):
-        return value["name"]
-    if isinstance(value, list):
-        return ", ".join(history_value(item) for item in value)
-    return value
-
-
 @login_required
 @require_safe
 def detail(request, pk):
@@ -340,13 +318,9 @@ def detail(request, pk):
         number = before_fact(events, fact).count() // history_pages.per_page + 1
     history = history_pages.get_page(number)
     for entry in history:
+        changes, entry.history_incomplete = document_changes(entry)
         entry.display_changes = [
-            (
-                DOCUMENT_HISTORY_LABELS[name],
-                history_value(change["old"]),
-                history_value(change["new"]),
-            )
-            for name, change in entry.details["changes"].items()
+            (DOCUMENT_HISTORY_LABELS[name], old, new) for name, old, new in changes
         ]
     work_links = Paginator(links, 30).get_page(request.GET.get("page"))
     for link in work_links:
@@ -396,13 +370,15 @@ def download(request, pk):
 def register_originals(request, work_pk):
     work = get_object_or_404(Work.objects.prefetch_related("organizations", "sites"), pk=work_pk)
     post = request.method == "POST"
-    if work.status != WorkStatus.OPEN:
+    if not post and work.status != WorkStatus.OPEN:
         return render(request, "documents/closed.html", {"work": work}, status=409)
     originals = original_formset(request)
     error = ""
     if post and originals.is_valid():
         rows = selected_originals(originals)
         if rows:
+            if work.status != WorkStatus.OPEN:
+                return render(request, "documents/closed.html", {"work": work}, status=409)
             return publish_originals(request, work, rows)
         error = "Выберите хотя бы один файл."
     return render(

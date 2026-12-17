@@ -94,8 +94,7 @@ def checked_classifiers(data):
 
 
 def linked_event(work, document, actor, kind, role, *, key=None, text="", changes=None):
-    writer = work_services.command_event if key is not None else work_services.event
-    entry = writer(
+    entry = work_services.command_event(
         work,
         actor,
         kind,

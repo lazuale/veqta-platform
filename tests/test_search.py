@@ -42,6 +42,171 @@ class SearchTests(ArchiveFixture, TestCase):
             due_on=day,
         )
 
+    def test_malformed_history_retains_valid_facts_in_search_and_cards(self):
+        document = self.upload()
+        work_fact = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.REGISTERED,
+            text="Проверка неполной истории",
+            details={"context": {"direction": [], "subject": "Сохранённый предмет"}},
+        )
+        changed = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.EDITED,
+            text="Проверка неполной истории",
+            details={
+                "changes": {
+                    "direction": [],
+                    "subject": {"old": "Достоверное значение", "new": 7},
+                }
+            },
+        )
+        doc_fact = DocumentEvent.objects.create(
+            document=document,
+            actor=self.actor,
+            kind="metadata_changed",
+            text="Проверка неполной истории",
+            command_key=uuid4(),
+            details={
+                "changes": {
+                    "direction": {"old": {}, "new": {"name": "Достоверный архив"}},
+                    "number": {"old": "А-001", "new": "А-002"},
+                }
+            },
+        )
+        warning = "Историческое значение не подтверждено"
+        rows = self.rows(self.get(q="Проверка неполной истории"))
+        for key, value in (
+            (f"work_event-{work_fact.pk}", "Сохранённый предмет"),
+            (f"work_event-{changed.pk}", "Достоверное значение"),
+            (f"document_event-{doc_fact.pk}", "А-001"),
+        ):
+            self.assertIn(warning, rows[key]["historical_fragment"])
+            self.assertIn(value, rows[key]["historical_fragment"])
+        work_page = self.client.get(reverse("work:detail", args=[self.work.pk]))
+        self.assertContains(work_page, warning)
+        self.assertContains(work_page, "Достоверное значение")
+        document_page = self.client.get(reverse("documents:detail", args=[document.pk]))
+        self.assertContains(document_page, warning)
+        self.assertContains(document_page, "Достоверный архив")
+        self.assertContains(document_page, "А-002")
+        for value in ([], "invalid", {"changes": None}, {"changes": []}, {"changes": {}}):
+            with self.subTest(value=value):
+                WorkEvent.objects.filter(pk=changed.pk).update(details=value)
+                DocumentEvent.objects.filter(pk=doc_fact.pk).update(details=value)
+                rows = self.rows(self.get(q="Проверка неполной истории"))
+                self.assertIn(warning, rows[f"work_event-{changed.pk}"]["historical_fragment"])
+                self.assertIn(warning, rows[f"document_event-{doc_fact.pk}"]["historical_fragment"])
+                self.assertContains(
+                    self.client.get(reverse("work:detail", args=[self.work.pk])), warning
+                )
+                self.assertContains(
+                    self.client.get(reverse("documents:detail", args=[document.pk])), warning
+                )
+                changed.refresh_from_db()
+                doc_fact.refresh_from_db()
+                self.assertEqual(changed.details, value)
+                self.assertEqual(doc_fact.details, value)
+
+    def test_history_search_does_not_match_malformed_containers_as_facts(self):
+        document = self.upload()
+        work_fact = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.EDITED,
+            details={
+                "changes": {
+                    "subject": {
+                        "old": {"technical": "НедостоверныйМаркер"},
+                        "new": "ДостоверныйПредмет",
+                    },
+                    "organizations": {
+                        "old": [{"name": "СохранённаяОрганизация", "id": 1}, {}],
+                        "new": [],
+                    },
+                    "identifiers": {
+                        "old": ["СохранённыйНомер", {"x": "НедостоверныйНомер"}],
+                        "new": [],
+                    },
+                }
+            },
+        )
+        doc_fact = DocumentEvent.objects.create(
+            document=document,
+            actor=self.actor,
+            kind="metadata_changed",
+            text="Исправлено",
+            command_key=uuid4(),
+            details={
+                "changes": {
+                    "number": {"old": ["НедостоверныйДокумент"], "new": "ДостоверныйДокумент"}
+                }
+            },
+        )
+        for term in ("НедостоверныйМаркер", "НедостоверныйНомер", "НедостоверныйДокумент"):
+            self.assertFalse(self.rows(self.get(q=term)))
+        for term in ("ДостоверныйПредмет", "СохранённаяОрганизация", "СохранённыйНомер"):
+            with self.subTest(term=term):
+                self.assertIn(f"work_event-{work_fact.pk}", self.rows(self.get(q=term)))
+        self.assertIn(f"document_event-{doc_fact.pk}", self.rows(self.get(q="ДостоверныйДокумент")))
+
+    def test_history_search_respects_event_kind(self):
+        document = self.upload()
+        details = {
+            "context": {"subject": "ЧужойКонтекст"},
+            "changes": {
+                "subject": {"old": "ЧужойПредмет", "new": "ДругойПредмет"},
+                "organizations": {"old": [{"id": 1, "name": "ЧужаяОрганизация"}], "new": []},
+                "identifiers": {"old": ["ЧужойИдентификатор"], "new": []},
+            },
+            "document": {"filename": "ЧужойФайл"},
+            "originals": {"1": {"title": "ЧужойОригинал"}},
+        }
+        comment = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.COMMENT,
+            text="ДостоверныйКомментарий",
+            details=details,
+        )
+        edited = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.EDITED,
+            text="ДостоверноеИзменение",
+            details={"changes": details["changes"]},
+        )
+        path = DocumentEvent.objects.create(
+            document=document,
+            actor=self.actor,
+            kind="path_changed",
+            text="ДостоверноеРазмещение",
+            command_key=uuid4(),
+            details={"changes": details["changes"]},
+        )
+        for term in (
+            "ЧужойКонтекст",
+            "ЧужойФайл",
+            "ЧужойОригинал",
+            "ЧужойПредмет",
+            "ЧужаяОрганизация",
+            "ЧужойИдентификатор",
+        ):
+            with self.subTest(term=term):
+                rows = self.rows(self.get(q=term))
+                self.assertNotIn(f"work_event-{comment.pk}", rows)
+                self.assertNotIn(f"document_event-{path.pk}", rows)
+        for term in ("ЧужойПредмет", "ЧужаяОрганизация", "ЧужойИдентификатор"):
+            self.assertIn(f"work_event-{edited.pk}", self.rows(self.get(q=term)))
+        self.assertIn(
+            f"work_event-{edited.pk}",
+            self.rows(self.get(q="ДостоверноеИзменение ЧужойПредмет")),
+        )
+        self.assertIn(f"work_event-{comment.pk}", self.rows(self.get(q="ДостоверныйКомментарий")))
+        self.assertIn(f"document_event-{path.pk}", self.rows(self.get(q="ДостоверноеРазмещение")))
+
     def test_exact_variants_related_and_bulk(self):
         document = self.upload(identifiers=["00АЛ0012345", "а123вс77"])
         self.identifier(self.work, "00АЛ0012345")

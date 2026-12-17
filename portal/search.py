@@ -1,15 +1,31 @@
 """Read-only search projections over the registered records and their saved history."""
 
 from django.core.paginator import Paginator
-from django.db.models import Case, Count, F, Func, IntegerField, Min, Q, TextField, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    F,
+    Func,
+    IntegerField,
+    JSONField,
+    Min,
+    Q,
+    TextField,
+    Value,
+    When,
+)
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, TruncDate
 from django.urls import reverse
 from django.utils.dateparse import parse_date
 
 from common.context import filter_context
+from common.history import UNKNOWN_HISTORY
 from common.identifiers import identifier_condition, normalized_identifier, plate_variants
 from common.navigation import request_location
-from documents.models import Document, DocumentEvent, DocumentIdentifier
+from documents.history import document_changes
+from documents.models import Document, DocumentEvent, DocumentEventKind, DocumentIdentifier
+from work.history import CHANGE_FIELDS, DOCUMENT_EVENTS, prepare_event_history
 from work.models import (
     ContactKind,
     EventKind,
@@ -75,6 +91,8 @@ WORK_HISTORY = (
     "context__period_end",
     "context__assignee__name",
     "context__identifiers",
+)
+DOCUMENT_LINK_HISTORY = (
     "document__filename",
     "document__number",
     "document__type",
@@ -131,36 +149,104 @@ def context_terms(terms, fields, model, prefix=""):
     return conditions
 
 
-def historic_fields(queryset, changed, *, initial=(), paths=()):
-    fields = ["text", *(f"details__{key}" for key in initial)]
+def historic_fields(queryset, changed, *, initial=(), paths=(), prefix="history"):
+    keys = list(initial)
     for key in changed:
         name, _, tail = key.partition("__")
         for side in ("old", "new"):
-            fields.append(
-                "__".join(part for part in ("details", "changes", name, side, tail) if part)
+            keys.append("__".join(part for part in ("changes", name, side, tail) if part))
+    fields = ["text"]
+    array_paths = list(paths)
+    for index, key in enumerate(keys):
+        if "identifiers" in key.split("__"):
+            array_paths.append(
+                object_path(key) + ' ? (@.type() == "array")[*] ? (@.type() == "string")'
             )
-    for index, path in enumerate(paths):
-        name = f"history_value_{index}"
-        # Each path selects only an allowlisted scalar value, never arbitrary keys or technical details.
+            continue
+        name = f"{prefix}_scalar_{index}"
+        *parents, field = key.split("__")
+        parent = F("details")
+        for part in parents:
+            parent = KeyTransform(part, parent)
+        value = KeyTransform(field, parent)
+        kind = f"{name}_type"
+        queryset = queryset.alias(
+            **{kind: Func(value, function="jsonb_typeof", output_field=TextField())}
+        )
+        queryset = queryset.alias(
+            **{
+                name: Case(
+                    When(**{kind: "string"}, then=KeyTextTransform(field, parent)),
+                    output_field=TextField(),
+                )
+            }
+        )
+        fields.append(name)
+    for index, path in enumerate(array_paths):
+        name = f"{prefix}_array_{index}"
+        # Strict traversal and keyvalue() keep malformed siblings from replacing saved strings.
         value = Func(
             F("details"),
-            Func(Value(path), template="(%(expressions)s)::jsonpath"),
+            Func(Value("strict " + path), template="(%(expressions)s)::jsonpath"),
+            Value({}, output_field=JSONField()),
+            Value(True),
             function="jsonb_path_query_array",
+            output_field=JSONField(),
         )
         queryset = queryset.alias(**{name: Cast(value, TextField())})
         fields.append(name)
     return queryset, fields
 
 
+def object_path(key):
+    return "$" + "".join(f' ? (@.type() == "object")."{part}"' for part in key.split("__"))
+
+
 def names_in_history(*, initial=False):
-    return [
-        *([f"$.context.{key}[*].name" for key in ("organizations", "sites")] if initial else []),
-        *(
-            f"$.changes.{key}.{side}[*].name"
+    containers = (
+        [f"context__{key}" for key in ("organizations", "sites")]
+        if initial
+        else [
+            f"changes__{key}__{side}"
             for key in ("organizations", "sites")
             for side in ("old", "new")
+        ]
+    )
+    return [
+        object_path(key) + ' ? (@.type() == "array")[*] ? (@.type() == "object").keyvalue()'
+        ' ? (@.key == "name").value ? (@.type() == "string")'
+        for key in containers
+    ]
+
+
+def work_history_matches(queryset, terms):
+    """Match only fields allowed by the saved event's kind."""
+    groups = [
+        ((EventKind.REGISTERED,), (), WORK_HISTORY, names_in_history(initial=True)),
+        (DOCUMENT_EVENTS, (), DOCUMENT_LINK_HISTORY, ()),
+        (
+            (EventKind.COMPLETED,),
+            (),
+            (),
+            tuple(
+                '$.originals ? (@.type() == "object").* ? (@.type() == "object").keyvalue()'
+                f' ? (@.key == "{key}").value ? (@.type() == "string")'
+                for key in ("title", "filename", "context")
+            ),
         ),
     ]
+    for kind, allowed in CHANGE_FIELDS.items():
+        changed = tuple(key for key in WORK_CHANGED if key.split("__")[0] in allowed)
+        if changed:
+            paths = names_in_history() if kind == EventKind.EDITED else ()
+            groups.append(((kind,), changed, (), paths))
+    matches = content_conditions(terms, ("text",))
+    for index, (kinds, changed, initial, paths) in enumerate(groups):
+        queryset, fields = historic_fields(
+            queryset, changed, initial=initial, paths=paths, prefix=f"history_{index}"
+        )
+        matches |= Q(kind__in=kinds) & content_conditions(terms, fields)
+    return queryset, matches
 
 
 def dated_conditions(query, field):
@@ -351,20 +437,11 @@ def results(data, number, return_params, batch_only=""):
         )
         projected.append(project(current, "work", TruncDate("created_at")))
         if terms:
-            history, fields = historic_fields(
+            history, matches = work_history_matches(
                 WorkEvent.objects.filter(work__in=works).exclude(kind__startswith="reminder_"),
-                WORK_CHANGED,
-                initial=WORK_HISTORY,
-                paths=(
-                    *names_in_history(initial=True),
-                    "$.originals.*.title",
-                    "$.originals.*.filename",
-                    "$.originals.*.context",
-                ),
+                terms,
             )
-            history = history.filter(
-                content_conditions(terms, fields) | dated_conditions(query, "occurred_on")
-            )
+            history = history.filter(matches | dated_conditions(query, "occurred_on"))
             projected.append(
                 project(
                     rank(history), "work_event", Coalesce("occurred_on", TruncDate("recorded_at"))
@@ -394,7 +471,15 @@ def results(data, number, return_params, batch_only=""):
             )
             projected.append(
                 project(
-                    rank(history.filter(content_conditions(terms, fields))),
+                    rank(
+                        history.filter(
+                            content_conditions(terms, ("text",))
+                            | (
+                                Q(kind=DocumentEventKind.METADATA_CHANGED)
+                                & content_conditions(terms, fields)
+                            )
+                        )
+                    ),
                     "document_event",
                     TruncDate("recorded_at"),
                 )
@@ -495,44 +580,46 @@ def reconcile(batch, works, documents, keys):
 
 
 def historical_fragment(item, source):
-    """Show only selected saved business values, not a reconstruction of parent history."""
+    """Compact excerpt of saved values, using the same read contract as the cards."""
     if source == "contact":
         return ""
-    details = item.details
-    if source == "work_event" and item.kind == EventKind.REGISTERED:
-        context = details.get("context", {})
-        direction = (context.get("direction") or {}).get("name")
-        subject = context.get("subject")
-        values = [value[:100] for value in (direction, subject) if isinstance(value, str) and value]
-        if values:
-            return "При регистрации: " + " · ".join(values)
-    changes = details.get("changes", {})
-    # A compact excerpt; the exact event link retains the full saved change record.
-    for key, label in (
-        ("subject", "Предмет"),
-        ("Предмет", "Предмет запроса"),
-        ("Адресат", "Адресат"),
-        ("number", "Номер документа"),
-        ("direction", "Направление"),
-        ("assignee", "Ответственный"),
-        ("document_type", "Вид документа"),
-        ("Срок ответа", "Срок ответа"),
-    ):
-        change = changes.get(key)
-        if not isinstance(change, dict) or not {"old", "new"} <= change.keys():
-            continue
-        old, new = change["old"], change["new"]
-        if key in ("direction", "assignee", "document_type"):
-            old = old.get("name") if isinstance(old, dict) else old
-            new = new.get("name") if isinstance(new, dict) else new
-        if all(value is None or isinstance(value, str) for value in (old, new)):
-            return f"{label}: было — {(old or '—')[:90]}; стало — {(new or '—')[:90]}"
+    fragment = ""
     if source == "work_event":
-        document = details.get("document", {})
-        filename = document.get("filename")
-        if isinstance(filename, str) and filename:
-            return "Оригинал в записи события: " + filename[:180]
-    return ""
+        prepare_event_history(item)
+        changes, incomplete = item.display_changes, item.history_incomplete
+        if item.kind == EventKind.REGISTERED:
+            values = [
+                value[:100]
+                for key in ("direction", "subject")
+                if (value := item.history_context.get(key, UNKNOWN_HISTORY))
+                not in (UNKNOWN_HISTORY, "—")
+            ]
+            if values:
+                fragment = "При регистрации: " + " · ".join(values)
+        elif item.kind in DOCUMENT_EVENTS and item.history_filename != UNKNOWN_HISTORY:
+            fragment = "Оригинал в записи события: " + item.history_filename[:180]
+    else:
+        changes, incomplete = document_changes(item)
+    by_field = {field: (old, new) for field, old, new in changes}
+    if not fragment:
+        for key, label in (
+            ("subject", "Предмет"),
+            ("Предмет", "Предмет запроса"),
+            ("Адресат", "Адресат"),
+            ("number", "Номер документа"),
+            ("direction", "Направление"),
+            ("assignee", "Ответственный"),
+            ("document_type", "Вид документа"),
+            ("Срок ответа", "Срок ответа"),
+        ):
+            if key in by_field:
+                old, new = by_field[key]
+                if old != UNKNOWN_HISTORY or new != UNKNOWN_HISTORY:
+                    fragment = f"{label}: было — {old[:90]}; стало — {new[:90]}"
+                    break
+    if incomplete:
+        return " · ".join(part for part in (UNKNOWN_HISTORY, fragment) if part)
+    return fragment
 
 
 def hydrate(rows, return_params):
@@ -549,7 +636,7 @@ def hydrate(rows, return_params):
         ),
         "work_event": WorkEvent.objects.select_related(
             "work", "work__direction", "request", "actor"
-        ),
+        ).prefetch_related("document_links"),
         "document_event": DocumentEvent.objects.select_related(
             "document",
             "document__direction",

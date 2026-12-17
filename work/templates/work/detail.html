@@ -31,7 +31,7 @@
   <p class="text-body-secondary">Выполнено {{ result.occurred_on|date:"d.m.Y" }} · {{ result.actor }}</p>
   {% if result.text %}<p>{{ result.text|linebreaksbr }}</p>{% endif %}
   {% include "work/completion_originals.html" with completion=result only %}
-  {% else %}<p class="text-danger" role="alert">Нарушена полнота истории: событие завершения работы отсутствует. Исторический результат не подтверждён.</p>{% endif %}
+  {% else %}<p class="text-danger" role="alert">Нарушена полнота истории: событие завершения работы отсутствует или неоднозначно. Исторический результат не подтверждён.</p>{% endif %}
 </section>
 {% endif %}
 {% include "documents/work_links.html" %}
@@ -54,23 +54,25 @@
     <div class="small text-body-secondary">
       Напоминание №{{ item.reminder_id }}
       {% if item.reminder.request_id %} · <a href="?request={{ item.reminder.request_id }}#request-{{ item.reminder.request_id }}">Запрос №{{ item.reminder.request_id }}</a>{% endif %}
-      {% if item.details.remind_at %} · контрольный момент {{ item.details.remind_at }}{% endif %}
-      {% if item.details.resolution == "cancelled" %} · прекращено{% elif item.details.resolution == "done" %} · выполнено{% endif %}
+      {% if item.history_remind_at %} · контрольный момент {{ item.history_remind_at }}{% endif %}
+      {% if item.history_resolution == "cancelled" %} · прекращено{% elif item.history_resolution == "done" %} · выполнено{% endif %}
     </div>
     {% endif %}
     {% if item.occurred_on %}<div class="small text-body-secondary">Фактическая дата: {{ item.occurred_on|date:"d.m.Y" }}</div>{% endif %}
     {% if item.text %}<p class="mb-1 mt-2">{{ item.text|linebreaksbr }}</p>{% endif %}
-    {% if item.details.link_change %}
-    <p class="mb-1">Было: работа №{{ item.details.link_change.old.work }}, {{ item.details.link_change.old.display }}. Стало: работа №{{ item.details.link_change.new.work }}, {{ item.details.link_change.new.display }}.</p>
+    {% if item.history_incomplete %}<p class="small text-danger" role="alert">Историческое значение не подтверждено: запись неполна или некорректна.</p>{% endif %}
+    {% if item.history_link %}
+    <p class="mb-1">Было: {{ item.history_link.0 }}. Стало: {{ item.history_link.1 }}.</p>
     {% endif %}
     {% if item.kind == "completed" %}
       {% include "work/completion_originals.html" with completion=item only %}
     {% else %}
       {% for link in item.document_links.all %}
-      <p class="mb-1 mt-2"><a href="{% url 'documents:detail' link.document_id %}">{{ item.details.document.filename }}</a> · {{ item.details.role_display }}</p>
+      <p class="mb-1 mt-2"><a href="{% url 'documents:detail' link.document_id %}">{{ item.history_filename }}</a> · {{ item.history_role }}</p>
       {% endfor %}
     {% endif %}
-    {% if item.details.changes %}<details class="mt-2"><summary class="text-body-secondary">Изменённые реквизиты</summary><dl class="small mt-2 mb-0">{% for field, change in item.details.changes.items %}<dt>{{ field }}</dt><dd>{{ change.old|default_if_none:"—" }} → {{ change.new|default_if_none:"—" }}</dd>{% endfor %}</dl></details>{% endif %}
+    {% if item.history_context %}<details class="mt-2"><summary class="text-body-secondary">Сохранённые реквизиты регистрации</summary><dl class="small mt-2 mb-0">{% for field, value in item.history_context.items %}<dt>{{ field }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details>{% endif %}
+    {% if item.display_changes %}<details class="mt-2"><summary class="text-body-secondary">Изменённые реквизиты</summary><dl class="small mt-2 mb-0">{% for field, old, new in item.display_changes %}<dt>{{ field }}</dt><dd>{{ old }} → {{ new }}</dd>{% endfor %}</dl></details>{% endif %}
   </article>
   {% endif %}
   {% endfor %}

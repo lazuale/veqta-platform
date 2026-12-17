@@ -536,6 +536,11 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         employee = get_user_model().objects.create_user(username="employee-other")
         obligation = self.register(actor=employee)
         self.contact(obligation, actor=employee)
+        self.client.force_login(employee)
+        for action in ("due", "cancel", "correct", "reopen"):
+            url = reverse("work:request_action", args=[self.work.pk, obligation.pk, action])
+            self.assertEqual(self.client.post(url, {}).status_code, 403)
+        self.client.force_login(self.actor)
         with self.assertRaises(PermissionDenied):
             self.change(
                 obligation,

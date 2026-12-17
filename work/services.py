@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from psycopg.errors import UniqueViolation
 
-from common.context import lock_choices, locked_context
+from common.context import context_snapshot, lock_choices, locked_context, saved_reference
 from common.errors import CommandConflict
 from common.identifiers import normalized_identifier
 from directories.models import Operation
@@ -15,6 +15,7 @@ from .models import (
     CancellationKind,
     DocumentRole,
     EventKind,
+    Request,
     RequestStatus,
     Work,
     WorkEvent,
@@ -74,6 +75,18 @@ def locked_actor(actor, assignee_id=None, previous_assignee=None):
     return current
 
 
+def lock_work_request(actor, work_id, request_id=None):
+    """Lock parent, active actor and optional scoped Request in that order."""
+    work = Work.objects.select_for_update().get(pk=work_id)
+    actor = locked_actor(actor)
+    request = None
+    if request_id is not None:
+        request = Request.objects.select_for_update().filter(pk=request_id, work=work).first()
+        if request is None:
+            raise ValidationError("Запрос не принадлежит этой работе.")
+    return work, actor, request
+
+
 def validate_context(data, work=None):
     locked_context(data, work)
     (operation,) = lock_choices(
@@ -86,21 +99,13 @@ def validate_context(data, work=None):
 
 
 def snapshot(work):
-    def reference(item):
-        return {"id": item.pk, "name": str(item)} if item is not None else None
-
     return {
-        "direction": reference(work.direction),
-        "operation": reference(work.operation),
-        "organizations": [reference(item) for item in work.organizations.order_by("pk")],
-        "sites": [reference(item) for item in work.sites.order_by("pk")],
-        "period_start": str(work.period_start) if work.period_start else None,
-        "period_end": str(work.period_end) if work.period_end else None,
-        "subject": work.subject,
+        **context_snapshot(work),
+        "operation": saved_reference(work.operation),
         "description": work.description,
-        "assignee": reference(work.assignee),
+        "assignee": saved_reference(work.assignee),
         "priority": work.priority,
-        "due_on": str(work.due_on) if work.due_on else None,
+        "due_on": work.due_on.isoformat() if work.due_on else None,
         "identifiers": list(work.identifiers.order_by("value").values_list("value", flat=True)),
     }
 
@@ -136,7 +141,8 @@ def event(
     reminder=None,
     recorded_at=None,
 ):
-    details = dict(details or {})
+    if details is not None and not isinstance(details, dict):
+        raise TypeError("WorkEvent details must be a dict.")
     return WorkEvent.objects.create(
         work=work,
         actor=actor,
@@ -145,7 +151,7 @@ def event(
         text=text,
         request=request,
         occurred_on=occurred_on,
-        details=details,
+        details={} if details is None else details,
         reminder=reminder,
         recorded_at=recorded_at if recorded_at is not None else timezone.now(),
     )
@@ -367,8 +373,8 @@ def act(
             return False
         details["changes"] = {
             "assignee": {
-                "old": snapshot(work)["assignee"],
-                "new": {"id": actor.pk, "name": str(actor)},
+                "old": saved_reference(work.assignee),
+                "new": saved_reference(actor),
             }
         }
         work.assignee = actor
@@ -389,5 +395,13 @@ def act(
             )
         )
         work.save(update_fields=fields)
-    command_event(work, actor, kind, key=key, text=text, details=details)
+    command_event(
+        work,
+        actor,
+        kind,
+        key=key,
+        text=text,
+        details=details,
+        recorded_at=work.closed_at if kind == EventKind.CANCELLED else None,
+    )
     return work

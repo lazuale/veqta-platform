@@ -1,6 +1,6 @@
 # VEQTA — Clean Foundation
 
-Рабочая ветка `veqta-clean-foundation`. **Действующая контрольная отметка (17.12.2026).** C09.4-A — ACCEPTED в границах представленной доказательной базы; Engineering Standard v1.2, EP-01–EP-18, словарь и CQ-01–CQ-26 утверждены владельцем. C09.4-B01 — AUTHORIZED / IN PROGRESS; форматирование, AST и итоговый CI ещё не подтверждены. B02–B04, C09.4-C и C10 — HOLD. ENGINEERING SIMPLICITY FIRST, BORING ENGINEERING, NATIVE FIRST и FUNCTIONAL FREEZE — ACTIVE. Проверенная прикладная база SF: `048c8120d19f2df3f1c36c4b21bc58bb05d61eb7`, [CI №723](https://github.com/lazuale/veqta-platform/actions/runs/50043208329) SUCCESS (142 теста, 14 Runtime, 36 Chromium, 8 конкурентных сценариев, 32 таблицы, 0 расхождений). SF-03 принят как инженерное основание нормализации; предыдущие отметки относятся к историческим ревизиям. Production Readiness — BLOCKED; DEV / PROD — FROZEN. [Engineering Standard v1.2](docs/engineering-standard.md) — единый инженерный стандарт. [SF-02.4](docs/clean-foundation.md#sf-024--minimal-publication).
+Рабочая ветка `veqta-clean-foundation`. Актуальные управляющие статусы и исходная ревизия — [единая контрольная отметка Clean Foundation](docs/clean-foundation.md). [Engineering Standard v1.2](docs/engineering-standard.md) — обязательный нормативный инженерный стандарт.
 
 Действующие источники:
 - [Продуктовый канон](docs/target-canon.md)

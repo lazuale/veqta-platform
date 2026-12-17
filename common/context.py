@@ -4,6 +4,8 @@ from django.db.models import Exists, OuterRef, Q
 
 from directories.models import Direction, Organization, Site
 
+from .forms import date_field
+
 CONTEXT_CLASSIFIERS = (
     ("direction", Direction),
     ("organizations", Organization),
@@ -20,18 +22,8 @@ class ContextFilterForm(forms.Form):
         label="Организация", queryset=Organization.objects.all(), required=False
     )
     site = forms.ModelChoiceField(label="Участок", queryset=Site.objects.all(), required=False)
-    period_from = forms.DateField(
-        label="Отчётный период с",
-        required=False,
-        input_formats=["%Y-%m-%d"],
-        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
-    )
-    period_to = forms.DateField(
-        label="Отчётный период по",
-        required=False,
-        input_formats=["%Y-%m-%d"],
-        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
-    )
+    period_from = date_field("Отчётный период с", required=False, input_formats=["%Y-%m-%d"])
+    period_to = date_field("Отчётный период по", required=False, input_formats=["%Y-%m-%d"])
 
     def clean(self):
         data = super().clean()
@@ -81,6 +73,22 @@ def classifier_ids(record, name):
     if name == "direction":
         return [record.direction_id]
     return [item.pk for item in getattr(record, name).all()]
+
+
+def saved_reference(item):
+    return {"id": item.pk, "name": str(item)} if item is not None else None
+
+
+def context_snapshot(record):
+    """The same saved context fields belong to Work and independent Documents."""
+    return {
+        "direction": saved_reference(record.direction),
+        "organizations": [saved_reference(item) for item in record.organizations.order_by("pk")],
+        "sites": [saved_reference(item) for item in record.sites.order_by("pk")],
+        "period_start": record.period_start.isoformat() if record.period_start else None,
+        "period_end": record.period_end.isoformat() if record.period_end else None,
+        "subject": record.subject,
+    }
 
 
 def usable_choices(queryset, existing):

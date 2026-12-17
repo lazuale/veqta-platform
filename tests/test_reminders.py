@@ -83,6 +83,18 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
             actor or self.actor, item.work_id, item.pk, key or uuid4(), **values
         )
 
+    def test_http_permissions_precede_invalid_restricted_reminder_input(self):
+        item = self.create()
+        employee = get_user_model().objects.create_user(username="other-reminder-employee")
+        self.client.force_login(employee)
+        for action in ("change", "stop"):
+            url = reverse("work:reminder_action", args=[self.work.pk, item.pk, action])
+            self.assertEqual(self.client.post(url, {}).status_code, 403)
+        url = reverse("work:reminder_action", args=[self.work.pk, item.pk, "done"])
+        self.assertEqual(self.client.post(url, {}).status_code, 400)
+        item.refresh_from_db()
+        self.assertIsNone(item.resolved_at)
+
     def test_creation_in_work_and_request_uses_moscow_time_and_rejects_repeat(self):
         self.work.due_on = timezone.localdate() + timedelta(days=5)
         self.work.save(update_fields=["due_on"])
