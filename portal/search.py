@@ -1,7 +1,19 @@
 """Read-only search projections over the registered records and their saved history."""
 
 from django.core.paginator import Paginator
-from django.db.models import Case, Count, F, Func, IntegerField, JSONField, Min, Q, TextField, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    F,
+    Func,
+    IntegerField,
+    JSONField,
+    Min,
+    Q,
+    TextField,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, TruncDate
 from django.urls import reverse
@@ -154,7 +166,9 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
             parent = KeyTransform(part, parent)
         value = KeyTransform(field, parent)
         kind = f"{name}_type"
-        queryset = queryset.alias(**{kind: Func(value, function="jsonb_typeof", output_field=TextField())})
+        queryset = queryset.alias(
+            **{kind: Func(value, function="jsonb_typeof", output_field=TextField())}
+        )
         queryset = queryset.alias(
             **{
                 name: Case(
