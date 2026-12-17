@@ -463,4 +463,26 @@ with transaction.atomic(), connection.cursor() as cursor:
     assert f'id="workspace-work-{work.pk}"'.encode() in current.content
     assert b'id="control-event-' in movement.content
 print("Runtime management permission, summary and both fact views in READ ONLY: PASS")
+
+# R2: the ordinary HTTP form picker may read a selection but never execute a command.
+from work.models import RequestEntry
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    assert client.get(reverse("work:detail", args=[work.pk]), {"documents": 2}).status_code == 200
+    count = RequestEntry.objects.count()
+    key = uuid4()
+    picker = client.post(reverse("work:request_register", args=[work.pk]), {
+        "command_key": key, "subject": "R2 Runtime", "recipient": "Участок",
+        "occurred_on": timezone.localdate(), "due_on": timezone.localdate(),
+        "originals_page": "1", "originals_q": "",
+    })
+    assert picker.status_code == 200, picker.content[:4000]
+    assert str(key).encode() in picker.content
+    assert RequestEntry.objects.count() == count
+    picker = client.post(reverse("work:action", args=[work.pk, "complete"]), {
+        "command_key": uuid4(), "revision": work.revision, "text": "Не завершать",
+        "completed_on": timezone.localdate(), "originals_page": "1",
+    })
+    assert picker.status_code == 200, picker.content[:4000]
+print("Runtime R2 document page and completion/contact picker navigation in READ ONLY: PASS")
 PY

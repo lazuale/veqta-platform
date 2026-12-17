@@ -7,8 +7,8 @@ from common.context import ContextFilterForm
 from portal.forms import BootstrapFields
 
 from . import request_services
-from .forms import ResultOriginalField
-from .models import CancellationKind, RequestStatus, ResponseKind
+from .models import CancellationKind, ContactKind, RequestEntryDocument, RequestStatus, ResponseKind
+from .original_picker import OriginalPickerForm, ResultOriginalField
 
 
 def date_field(label, **kwargs):
@@ -19,7 +19,7 @@ class RequestCommandForm(BootstrapFields, forms.Form):
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
 
 
-class RequestContactForm(RequestCommandForm):
+class RequestContactForm(OriginalPickerForm, RequestCommandForm):
     occurred_on = date_field("Фактическая дата контакта", initial=timezone.localdate)
     text = forms.CharField(label="Пояснение", required=False, widget=forms.Textarea(attrs={"rows": 3}))
     documents = ResultOriginalField(
@@ -27,10 +27,18 @@ class RequestContactForm(RequestCommandForm):
         error_messages={"invalid_choice": "Выберите зарегистрированные оригиналы этой работы."},
     )
 
-    def __init__(self, *args, work, **kwargs):
+    def __init__(self, *args, work, actor=None, obligation=None, kind=ContactKind.SENT, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["documents"].queryset = request_services.originals(work).select_related("document_type").order_by("pk")
-        self.fields["documents"].widget.attrs["class"] = "form-check-input"
+        previous = None
+        if actor is not None and self.replay_key is not None:
+            links = RequestEntryDocument.objects.filter(
+                entry__request__work=work, entry__actor=actor, entry__kind=kind,
+                entry__command_key=self.replay_key,
+            )
+            if obligation is not None:
+                links = links.filter(entry__request=obligation)
+            previous = links.values("document_id")
+        self.configure_originals(request_services.originals(work), previous)
 
     def payload(self):
         data = self.cleaned_data
@@ -60,7 +68,7 @@ class RequestResponseForm(RequestContactForm):
     field_order = ("command_key", "occurred_on", "response_kind", "text", "documents")
 
     def __init__(self, *args, obligation, **kwargs):
-        super().__init__(*args, **kwargs)
+        super().__init__(*args, obligation=obligation, **kwargs)
         self.fields["occurred_on"].label = "Фактическая дата получения"
         self.fields["text"].label = "Содержание ответа"
         field = self.fields["response_kind"]

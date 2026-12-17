@@ -381,7 +381,12 @@ def batch_result(request, key):
     status = 200
     if request.method == "POST":
         action = request.POST.get("action")
-        if action in ("complete", "withdraw") and "item" not in request.POST:
+        navigating = "originals_page" in request.POST and "item" not in request.POST
+        if navigating:
+            if not work_services.can_finish(actor, work, registration.pk):
+                raise PermissionDenied
+            completion = CompleteForm(request.POST, work=work, actor=actor)
+        elif action in ("complete", "withdraw") and "item" not in request.POST:
             if action == "complete":
                 completion = decision = CompleteForm(request.POST, work=work, actor=actor)
             else:

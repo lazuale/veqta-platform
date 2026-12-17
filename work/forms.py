@@ -12,6 +12,7 @@ from portal.forms import BootstrapFields
 
 from . import services
 from .models import CancellationKind, EventKind, Work, WorkEvent, WorkEventDocument, WorkStatus
+from .original_picker import OriginalPickerForm, ResultOriginalField
 
 User = get_user_model()
 
@@ -179,12 +180,7 @@ class ActionForm(BootstrapFields, forms.Form):
         self.initial["revision"] = work.revision
 
 
-class ResultOriginalField(forms.ModelMultipleChoiceField):
-    def label_from_instance(self, document):
-        return f"№{document.pk} · {document.title} · {document.original_filename}"
-
-
-class CompleteForm(ActionForm):
+class CompleteForm(OriginalPickerForm, ActionForm):
     text = forms.CharField(label="Текст результата", required=False, widget=forms.Textarea(attrs={"rows": 4}))
     documents = ResultOriginalField(
         label="Подтверждающие оригиналы", queryset=None, required=False, widget=forms.CheckboxSelectMultiple,
@@ -198,21 +194,13 @@ class CompleteForm(ActionForm):
     def __init__(self, *args, work, actor=None, **kwargs):
         super().__init__(*args, work=work, **kwargs)
         originals = services.result_originals(work)
-        choices = self.fields["documents"]
-        replay_key = None
-        if self.is_bound and actor is not None:
-            try:
-                replay_key = UUID(self.data.get("command_key", ""))
-            except ValueError:
-                pass
-        if replay_key is not None:
+        previous = None
+        if actor is not None and self.replay_key is not None:
             previous = WorkEventDocument.objects.filter(
                 event__work=work, event__actor=actor, event__kind=EventKind.COMPLETED,
-                event__command_key=replay_key,
+                event__command_key=self.replay_key,
             ).values("document_id")
-            originals |= originals.model.objects.filter(pk__in=previous)
-        choices.queryset = originals.select_related("document_type").order_by("pk")
-        choices.widget.attrs["class"] = "form-check-input"
+        self.configure_originals(originals, previous)
 
     def clean_completed_on(self):
         value = self.cleaned_data["completed_on"]
@@ -236,11 +224,11 @@ class CommentForm(ActionForm):
 
 class WorkFilterForm(BootstrapFields, ContextFilterForm):
     status = forms.ChoiceField(
-        label="Состояние", required=False,
+        label="Состояние",
         choices=[("all", "Все состояния"), *WorkStatus.choices],
     )
     scope = forms.ChoiceField(
-        label="Ответственность", required=False,
+        label="Ответственность",
         choices=[("all", "Департамент"), ("mine", "Моя работа"), ("unassigned", "Без ответственного")],
     )
     identifier = forms.CharField(label="Идентификатор", required=False, max_length=255)

@@ -38,7 +38,10 @@ def works():
 
 @login_required
 def index(request):
-    form = WorkFilterForm(request.GET or {"status": "open", "scope": "all"})
+    params = request.GET.copy()
+    params.setdefault("status", "open")
+    params.setdefault("scope", "all")
+    form = WorkFilterForm(params)
     queryset = works().order_by("-created_at", "-pk")
     if form.is_valid():
         data = form.cleaned_data
@@ -56,7 +59,6 @@ def index(request):
     else:
         queryset = queryset.none()
     page = Paginator(queryset, 50).get_page(request.GET.get("page"))
-    params = request.GET.copy()
     params.pop("page", None)
     return render(request, "work/index.html", {
         "form": form, "page": page, "params": params.urlencode(), "today": timezone.localdate(),
@@ -144,7 +146,7 @@ def detail(request, pk):
             contact_number = before_fact(entries, fact).count() // contact_pages.per_page + 1
         contacts = contact_pages.get_page(contact_number)
     params = {}
-    for parameter in ("page", "requests", "contacts", "reminders"):
+    for parameter in ("page", "requests", "contacts", "reminders", "documents"):
         preserved = request.GET.copy()
         preserved.pop(parameter, None)
         target_key = {"page": "fact", "contacts": "contact", "reminders": "reminder"}.get(parameter)
@@ -158,9 +160,11 @@ def detail(request, pk):
         "work": work, "manageable": manageable,
         "archive_batch": work.archive_batches.filter(active=True).first(),
         "last_archive_batch": work.archive_batches.filter(actor=request.user).order_by("-created_at").first(),
-        "document_links": work.document_links.select_related(
+        "document_links": Paginator(work.document_links.select_related(
             "document", "document__document_type",
-        ).order_by("-document__registered_at", "document_id", "role"),
+        ).order_by("-document__registered_at", "document_id", "role", "pk"), 30).get_page(
+            request.GET.get("documents"),
+        ),
         "events": timeline(work, events, request.GET.get("page"), request.GET.get("fact")),
         "result": events.filter(kind=EventKind.COMPLETED).first() if work.status == WorkStatus.COMPLETED else None,
         "comment_form": CommentForm(work=work),
@@ -214,7 +218,10 @@ def action(request, pk, action_name):
             raise PermissionDenied
     form_options = {"actor": request.user} if kind == EventKind.COMPLETED else {}
     form = form_class(request.POST if request.method == "POST" else None, work=work, **form_options)
-    if request.method == "POST" and form.is_valid():
+    navigating = kind == EventKind.COMPLETED and form.picker_navigation
+    if navigating and not services.can_manage(request.user, work):
+        raise PermissionDenied
+    if request.method == "POST" and not navigating and form.is_valid():
         data = form.cleaned_data
         try:
             services.act(

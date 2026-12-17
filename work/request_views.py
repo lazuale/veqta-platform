@@ -82,11 +82,12 @@ def index(request):
 def register(request, pk):
     work = get_object_or_404(Work, pk=pk)
     post = request.method == "POST"
-    form = RequestRegisterForm(request.POST if post else None, work=work)
+    form = RequestRegisterForm(request.POST if post else None, work=work, actor=request.user)
+    navigating = form.picker_navigation
     status = 200
-    if not post and work.status != WorkStatus.OPEN:
+    if (not post or navigating) and work.status != WorkStatus.OPEN:
         status = 409
-    if post:
+    if post and not navigating:
         status = 400
         if form.is_valid():
             try:
@@ -101,7 +102,8 @@ def register(request, pk):
     return render(request, "work/request_action.html", {
         "work": work, "form": form, "title": "Зафиксировать исходящий запрос",
         "show_archive": True,
-        "unavailable": "Зарегистрировать запрос можно в открытой работе." if not post and status == 409 else "",
+        "unavailable": "Зарегистрировать запрос можно в открытой работе."
+        if (not post or navigating) and status == 409 else "",
     }, status=status)
 
 
@@ -127,13 +129,14 @@ def action(request, pk, request_pk, action_name):
     post = request.method == "POST"
     contact = action_name in CONTACT_ACTIONS
     kind, form_class, title = (CONTACT_ACTIONS if contact else CHANGE_ACTIONS)[action_name]
-    options = {"work": work} if contact else {"obligation": obligation}
-    if action_name == "respond":
-        options["obligation"] = obligation
+    options = {
+        "work": work, "actor": request.user, "obligation": obligation, "kind": kind,
+    } if contact else {"obligation": obligation}
     form = form_class(request.POST if post else None, **options)
+    navigating = contact and form.picker_navigation
     status = 200
     unavailable = False
-    if not post:
+    if not post or navigating:
         if not contact and not services.can_manage(request.user, work):
             raise PermissionDenied
         if action_name in ("repeat", "due", "cancel"):

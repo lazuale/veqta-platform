@@ -323,6 +323,13 @@ class ArchiveBatchTests(TransactionTestCase):
             "completed_on": timezone.localdate(),
             "documents": [work.document_links.get().document_id],
         }
+        picker = self.client.post(self.result_url(), {**payload, "originals_page": 1, "text": "Сохранённый текст"})
+        self.assertEqual(picker.status_code, 200)
+        self.assertEqual({row["pk"] for row in picker.context["completion"].original_picker["selected"]},
+                         set(payload["documents"]))
+        self.assertContains(picker, "Сохранённый текст")
+        self.assertContains(picker, str(payload["command_key"]))
+        self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
         self.assertRedirects(self.client.post(self.result_url(), payload), self.result_url())
         self.assertRedirects(self.client.post(self.result_url(), payload), self.result_url())
         self.assertContains(

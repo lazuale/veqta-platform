@@ -1,6 +1,9 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
+from django.core.exceptions import TooManyFieldsSent
+from django.http import HttpResponseBadRequest
 from django.urls import include, path, reverse_lazy
+from django.views.defaults import bad_request
 
 from portal.forms import AccountPasswordForm, LoginForm
 from portal.views import account, control, control_facts, home, search
@@ -35,3 +38,11 @@ urlpatterns = [
     path("archive/", include("documents.urls")),
     path("admin/", admin.site.urls),
 ]
+
+def handler400(request, exception):
+    if isinstance(exception, TooManyFieldsSent):
+        return HttpResponseBadRequest(
+            "Превышен технический лимит числа полей запроса. Вернитесь к форме и уменьшите выбранный состав.",
+            content_type="text/plain; charset=utf-8",
+        )
+    return bad_request(request, exception)
