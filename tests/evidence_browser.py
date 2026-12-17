@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 from uuid import uuid4
@@ -11,6 +12,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connections
 from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import Error as PlaywrightError
@@ -54,6 +56,15 @@ server=subprocess.Popen([sys.executable,"manage.py","runserver","127.0.0.1:8765"
 base="http://127.0.0.1:8765"
 matrix=[]
 revision=os.getenv("GITHUB_SHA")
+
+def db(function):
+    def run():
+        try:
+            return function()
+        finally:
+            connections.close_all()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(run).result()
 try:
     for _ in range(100):
         try:
@@ -128,7 +139,7 @@ try:
             form.locator("[name=text]").fill("Browser result")
             form.locator("[name=completed_on]").fill(day.isoformat())
             key=form.locator("[name=command_key]").input_value()
-            before=work.events.count()
+            before=db(lambda: work.events.count())
             first=form.locator("input[name=documents]").first
             first_value=first.input_value()
             first.focus()
@@ -147,7 +158,7 @@ try:
             assert form.locator("[name=text]").input_value()=="Browser result"
             assert form.locator("[name=completed_on]").input_value()==day.isoformat()
             assert form.locator("[name=command_key]").input_value()==key
-            assert work.events.count()==before
+            assert db(lambda: work.events.count())==before
             # Server-side error, not merely browser's required-field check.
             form.locator("[name=completed_on]").fill((day.replace(year=day.year+1)).isoformat())
             form.get_by_role("button",name="Подтвердить").click()
@@ -155,10 +166,12 @@ try:
             assert form.locator("[name=text]").input_value()=="Browser result"
             form.locator("[name=completed_on]").fill(day.isoformat())
             form.get_by_role("button",name="Подтвердить").click()
-            work.refresh_from_db()
-            assert work.status=="completed"
-            event=work.events.get(kind="completed")
-            assert list(event.document_links.values_list("document_id",flat=True))==[int(second_value)]
+            def check_completion():
+                work.refresh_from_db()
+                assert work.status=="completed"
+                event=work.events.get(kind="completed")
+                return list(event.document_links.values_list("document_id",flat=True))
+            assert db(check_completion)==[int(second_value)]
         record("completion-picker","select on two pages, search, remove, preserve text/date/key, error, submit",complete_picker)
 
         def download():
@@ -175,7 +188,7 @@ try:
             form.locator("[name=operation]").select_option(str(operation.pk))
             form.locator("[name=subject]").fill("Browser submitted work")
             form.get_by_role("button",name="Зарегистрировать").click()
-            assert Work.objects.filter(subject="Browser submitted work",created_by=actor).count()==1
+            assert db(lambda: Work.objects.filter(subject="Browser submitted work",created_by=actor).count())==1
         record("work-register","actual registration via browser",register_work)
         browser.close()
 finally:

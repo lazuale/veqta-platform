@@ -40,8 +40,8 @@ people = [actor, *[User.objects.create_user(username=f"evidence-person-{i}") for
 directions = list(Direction.objects.filter(is_active=True).order_by("pk"))
 operation = Operation.objects.filter(is_active=True).exclude(code="other").first()
 dtype = DocumentType.objects.filter(is_active=True).first()
-orgs = [Organization.objects.create(code=f"evidence-org-{i}", name=f"Evidence organization {i}") for i in range(4)]
-sites = [Site.objects.create(code=f"evidence-site-{i}", name=f"Evidence site {i}") for i in range(6)]
+orgs = [Organization.objects.create(code=f"evidence_org_{i}", name=f"Evidence organization {i}") for i in range(4)]
+sites = [Site.objects.create(code=f"evidence_site_{i}", name=f"Evidence site {i}") for i in range(6)]
 now, day = timezone.now(), timezone.localdate()
 client = Client()
 client.force_login(actor)
