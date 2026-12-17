@@ -93,12 +93,10 @@ def locked_context(data, current=None, *, include_previous=False):
 
 
 class ContextFormFields:
-    def configure_context(self, current, *, retained=None):
+    def configure_context(self, current):
         for name, _ in CONTEXT_CLASSIFIERS:
             field = self.fields[name]
             choices = classifier_ids(current, name)
-            if retained:
-                choices += [retained["direction_id"]] if name == "direction" else retained[name]
             field.queryset = usable_choices(field.queryset, choices)
         for name in PERIOD_FIELDS:
             self.date_widget(name)

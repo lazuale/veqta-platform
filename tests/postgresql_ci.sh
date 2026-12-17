@@ -37,6 +37,8 @@ export DJANGO_SETTINGS_MODULE=config.migration
 python manage.py check
 python manage.py migrate documents 0004_independent_originals --noinput
 python manage.py shell < tests/migration_immutable_archive.py
+python manage.py migrate work 0007_minimal_command_contract --noinput
+python manage.py shell < tests/migration_minimal_publication.py
 python manage.py migrate --noinput
 python manage.py makemigrations --check --dry-run
 python manage.py migrate --check
@@ -71,7 +73,7 @@ GRANT UPDATE (direction_id, period_start, period_end, document_type_id, subject,
 GRANT DELETE ON documents_documentidentifier, documents_document_organizations, documents_document_sites,
     work_workdocument TO veqta_clean_runtime;
 GRANT INSERT ON documents_documentevent TO veqta_clean_runtime;
-GRANT UPDATE (state, document_id, finished_at, reason, payload) ON documents_archiveoperation
+GRANT UPDATE (state, document_id, finished_at, reason) ON documents_archiveoperation
     TO veqta_clean_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO veqta_clean_runtime;
 SQL
@@ -190,7 +192,8 @@ response = client.post(f"/archive/work/{work.pk}/register/", {
 })
 assert response.status_code == 302, response.content[:4000]
 document = Document.objects.get()
-assert ArchiveOperation.objects.get(document=document).state == "done"
+assert ArchiveOperation.objects.get(document=document).state == "published"
+assert ArchiveOperation.objects.get(document=document).finished_at is not None
 assert WorkDocument.objects.get(document=document).work_id == work.pk
 assert WorkEventDocument.objects.get(document=document).event.work_id == work.pk
 work.refresh_from_db()
@@ -271,7 +274,7 @@ assert response.status_code == 302, response.content[:4000]
 registered = Work.objects.get(events__command_key=registration_key)
 assert response.url == reverse("work:detail", args=[registered.pk])
 assert registered.status == WorkStatus.OPEN and registered.document_links.count() == 2
-assert ArchiveOperation.objects.filter(work=registered, state="done").count() == 2
+assert ArchiveOperation.objects.filter(work=registered, state="published").count() == 2
 from django.utils import timezone
 response = client.post(reverse("work:action", args=[registered.pk, "complete"]), {
     "command_key": uuid4(), "revision": registered.revision, "completed_on": timezone.localdate(),

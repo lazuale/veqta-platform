@@ -12,25 +12,6 @@ from work.models import DocumentRole
 from .models import Document
 
 
-def submitted_classifiers(data):
-    # Used only for replay; the service verifies the original command fingerprint.
-    def key(value):
-        try:
-            number = int(value)
-        except (ValueError, TypeError):
-            return None
-        return number if 0 < number < 2**63 else None
-
-    return {
-        "direction_id": key(data.get("direction")),
-        "document_type_id": key(data.get("document_type")),
-        **{
-            name: [item for value in data.getlist(name) if (item := key(value)) is not None]
-            for name in ("organizations", "sites")
-        },
-    }
-
-
 class DocumentMetadataForm(ContextFormFields, BootstrapFields, forms.ModelForm):
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     identifiers = IdentifierField()
@@ -42,16 +23,14 @@ class DocumentMetadataForm(ContextFormFields, BootstrapFields, forms.ModelForm):
             "subject", "document_type", "number", "document_date", "identifiers",
         )
 
-    def __init__(self, *args, work=None, retained=None, **kwargs):
+    def __init__(self, *args, work=None, **kwargs):
         super().__init__(*args, **kwargs)
         current = self.instance if self.instance.pk else work
-        self.configure_context(current, retained=retained)
+        self.configure_context(current)
         self.date_widget("document_date")
         document_type = self.fields["document_type"]
         current_type = getattr(current, "document_type_id", None)
         types = [current_type] if current_type else []
-        if retained:
-            types.append(retained["document_type_id"])
         document_type.queryset = usable_choices(document_type.queryset, types)
         if work:
             self.initial.update(

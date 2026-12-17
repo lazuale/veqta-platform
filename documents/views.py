@@ -1,5 +1,4 @@
 import logging
-from uuid import UUID
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -28,10 +27,8 @@ from .forms import (
     OriginalForm,
     original_formset,
     selected_originals,
-    submitted_classifiers,
 )
 from .models import (
-    ArchiveOperation,
     Document,
     DocumentIdentifier,
 )
@@ -81,22 +78,10 @@ def register(request, work_pk, historical=False):
     post = request.method == "POST"
     if not post and (work.status == WorkStatus.OPEN) == historical:
         return render(request, "documents/closed.html", {"work": work, "historical": historical}, status=409)
-    retained = None
-    if post:
-        try:
-            key = UUID(request.POST.get("command_key", ""))
-        except ValueError:
-            pass
-        else:
-            operation = ArchiveOperation.objects.filter(
-                pk=key, actor=request.user, work=work,
-            ).select_related("document").first()
-            if operation:
-                retained = operation.payload.get("data") or submitted_classifiers(request.POST)
     form_type = HistoricalOriginalForm if historical else OriginalForm
     form = form_type(
         request.POST if post else None, request.FILES if post else None,
-        work=work, retained=retained,
+        work=work,
     )
     status = 200
     duplicates = []
@@ -116,9 +101,9 @@ def register(request, work_pk, historical=False):
         except ValidationError as exc:
             form.add_error(None, exc)
             status = 400
-        except (OSError, storage.ArchiveError):
+        except (OSError, storage.ArchiveError, InterfaceError, OperationalError):
             logger.exception("Archive registration interrupted for %s", form.cleaned_data["command_key"])
-            form.add_error(None, "Архив не подтвердил публикацию. Повторите отправку с тем же файлом.")
+            form.add_error(None, "Архив не подтвердил публикацию. Проверьте карточку; при незавершённой попытке обратитесь за сверкой архива.")
             status = 503
         else:
             return redirect("work:detail", pk=work.pk)

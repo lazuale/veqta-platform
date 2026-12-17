@@ -35,7 +35,7 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
         operation = self.interrupted(key)
         replacement = self.deactivate_actor()
         with self.assertRaises(PermissionDenied):
-            services.recover(key)
+            self.upload(key)
         with self.assertRaises(ValidationError):
             self.close(replacement)
         target = self.archive / operation.target_path
@@ -59,7 +59,7 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
             self.upload(key, content=b"staged original")
         replacement = self.deactivate_actor()
         with self.assertRaises(PermissionDenied):
-            services.recover(key)
+            self.upload(key)
         with self.assertRaises(ValidationError):
             self.close(replacement)
         for _ in range(2):

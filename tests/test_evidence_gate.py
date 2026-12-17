@@ -57,7 +57,7 @@ class EvidenceSecurity(ArchiveFixture, TransactionTestCase):
 
 
 class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
-    def test_enospc_at_staging_directory_publication_and_recovery(self):
+    def test_enospc_at_staging_directory_publication_and_abort(self):
         old = self.upload()
         original = self.archive / old.relative_path
         old_bytes = original.read_bytes()
@@ -110,12 +110,9 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
             else:
                 self.assertEqual(op.state, ArchiveState.PENDING)
                 self.assertTrue((self.staging / key.hex).exists())
-                with patch("documents.storage.os.link", side_effect=fail_link), self.assertRaises(OSError):
-                    services.recover(key)
-                op.refresh_from_db()
-                self.assertEqual(op.state, ArchiveState.PENDING)
-                self.assertEqual(services.recover(key), ArchiveState.DONE)
+                self.assertEqual(services.abort_pending(key, "ENOSPC"), ArchiveState.ABORTED)
                 self.assertEqual(original.read_bytes(), old_bytes)
-                self.assertFalse((self.staging / key.hex).exists())
-                before = (Document.objects.count(), self.work.document_links.count(), self.work.events.count())
+                self.assertTrue((self.staging / key.hex).exists())
+                self.assertEqual((Document.objects.count(), self.work.document_links.count(),
+                                  self.work.events.count()), before)
             print(f"C09_ENOSPC {point}: injected, verified state and preserved original", flush=True)

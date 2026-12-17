@@ -120,7 +120,7 @@ class IndependentOriginalTests(TransactionTestCase):
         publish = services.storage.published_original
 
         def interrupted(archive, staging, operation):
-            if operation.payload["data"]["original_filename"] == "two.pdf":
+            if operation.pk == two[0]:
                 raise OSError("filesystem error")
             return publish(archive, staging, operation)
 
@@ -139,9 +139,12 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
         # Independent retry of the missing upload: no group or saved completion.
         url = reverse("documents:register_originals", args=[work.pk])
-        response = self.client.post(url, self.form([two]))
+        self.assertEqual(self.client.post(url, self.form([two])).status_code, 409)
+        services.abort_pending(two[0], "Сверка")
+        retry = (uuid4(), *two[1:])
+        response = self.client.post(url, self.form([retry]))
         self.assertRedirects(response, reverse("work:detail", args=[work.pk]))
-        self.assertEqual(self.client.post(url, self.form([two])).status_code, 302)
+        self.assertEqual(self.client.post(url, self.form([retry])).status_code, 409)
         self.assertEqual(Document.objects.count(), 2)
         work.refresh_from_db()
         self.assertEqual(work.status, WorkStatus.OPEN)

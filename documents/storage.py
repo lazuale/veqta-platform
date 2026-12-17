@@ -199,9 +199,7 @@ def stage_upload(staging, name, upload, size, digest):
         pass
     else:
         with existing:
-            verify(existing, size, digest)
-            os.fsync(staging)
-        return False
+            raise ArchiveError("В staging уже есть файл этой попытки. Требуется операторская сверка.")
     temporary = f"{uuid4().hex}.part"
     fd = os.open(
         temporary, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=staging,
@@ -220,7 +218,6 @@ def stage_upload(staging, name, upload, size, digest):
             assert_identity(staging, temporary, output)
             os.unlink(temporary, dir_fd=staging)
             os.fsync(staging)
-    return True
 
 
 def discard_staged(staging, name, size, digest):
@@ -266,7 +263,7 @@ def clean_staging(archive, staging, operation):
         try:
             staged = open_regular(staging, staged_name)
         except FileNotFoundError:
-            pass  # The previous cleanup may have finished before the final DB update.
+            pass  # No staging residue remains.
         else:
             with staged:
                 assert_identity(destination, name, staged)
@@ -302,6 +299,31 @@ def archive_file_exists(archive, path):
     except FileNotFoundError:
         return False
     return True
+
+
+def inspect_attempt(archive, staging, operation):
+    """Read-only check of names, bytes and physical identity, never claim a file."""
+    *folders, name = archive_parts(operation.target_path)
+    with ExitStack() as stack:
+        try:
+            staged = stack.enter_context(open_regular(staging, operation.id.hex))
+        except FileNotFoundError:
+            staged = None
+        try:
+            destination = stack.enter_context(directory(folders, parent=archive))
+            original = stack.enter_context(open_regular(destination, name))
+        except FileNotFoundError:
+            original = None
+        for stream in (staged, original):
+            if stream is not None:
+                verify(stream, operation.size_bytes, operation.sha256)
+        if staged is not None:
+            assert_identity(staging, operation.id.hex, staged)
+        if original is not None:
+            assert_identity(destination, name, original)
+            if staged is not None:
+                assert_identity(destination, name, staged)
+        return original is not None, staged is not None
 
 
 def registered_file(document):

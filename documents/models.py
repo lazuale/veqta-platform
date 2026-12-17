@@ -99,8 +99,7 @@ class DocumentEvent(models.Model):
 
 class ArchiveState(models.TextChoices):
     PENDING = "pending"
-    COMMITTED = "committed"
-    DONE = "done"
+    PUBLISHED = "published"
     ABORTED = "aborted"
 
 
@@ -115,7 +114,6 @@ class ArchiveOperation(models.Model):
     target_path = models.CharField(max_length=512)
     size_bytes = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64)
-    payload = models.JSONField()
     created_at = models.DateTimeField(default=timezone.now)
     finished_at = models.DateTimeField(null=True, blank=True)
     reason = models.TextField(blank=True, default="")
@@ -125,8 +123,8 @@ class ArchiveOperation(models.Model):
         constraints: ClassVar = [
             models.CheckConstraint(
                 condition=(
-                    Q(state__in=["pending", "committed"], finished_at__isnull=True, reason="")
-                    | Q(state="done", finished_at__isnull=False, reason="")
+                    Q(state="pending", finished_at__isnull=True, reason="")
+                    | Q(state="published", finished_at__isnull=False, reason="")
                     | Q(state="aborted", finished_at__isnull=False, reason__regex=r"\S")
                 ),
                 name="archive_operation_state_ck",
@@ -134,7 +132,7 @@ class ArchiveOperation(models.Model):
             models.CheckConstraint(
                 condition=(
                     Q(state__in=["pending", "aborted"], document__isnull=True)
-                    | Q(state__in=["committed", "done"], document__isnull=False)
+                    | Q(state="published", document__isnull=False)
                 ),
                 name="archive_operation_document_ck",
             ),
@@ -143,7 +141,7 @@ class ArchiveOperation(models.Model):
                 name="archive_operation_content_ck",
             ),
             models.UniqueConstraint(
-                Lower("target_path"), condition=Q(state__in=["pending", "committed"]),
+                Lower("target_path"), condition=Q(state="pending"),
                 name="archive_operation_path_uq",
             ),
             models.UniqueConstraint(

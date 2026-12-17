@@ -1,7 +1,7 @@
 """Correct document metadata without touching registered original bytes."""
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 
 from common.context import classifier_ids, lock_choices, locked_context
 from common.identifiers import normalized_identifier
@@ -10,7 +10,6 @@ from work import services as work_services
 
 from . import services
 from .models import (
-    ArchiveOperation,
     Document,
     DocumentEvent,
     DocumentEventKind,
@@ -61,7 +60,10 @@ def readable_values(document):
         return {"id": item.pk, "name": str(item)}
 
     return {
-        **services.snapshot(current_values(document)),
+        **{
+            name: value.isoformat() if name in ("period_start", "period_end", "document_date") and value else value
+            for name, value in current_values(document).items()
+        },
         "direction": reference(document.direction),
         "document_type": reference(document.document_type),
         "organizations": [reference(item) for item in document.organizations.order_by("pk")],
@@ -107,15 +109,9 @@ def correct(actor, document_id, key, revision, data, reason):
         **data, "identifiers": sorted(set(data["identifiers"])),
         "organizations": sorted(set(data["organizations"])), "sites": sorted(set(data["sites"])),
     }
-    # Preserve the existing shared publication/correction key namespace without
-    # a session lock: the transaction releases this lock on commit or rollback.
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_xact_lock(%s::bigint)", [int.from_bytes(key.bytes[:8], signed=True)])
-        if not cursor.fetchone()[0]:
-            raise services.ArchiveConflict("Ключ операции уже используется. Повторите попытку позже.")
     actor, document = locked_document(actor, document_id)
     check_revision(document, revision)
-    if ArchiveOperation.objects.filter(pk=key).exists() or DocumentEvent.objects.filter(command_key=key).exists():
+    if DocumentEvent.objects.filter(command_key=key).exists():
         raise services.ArchiveConflict("Ключ исправления уже использован для другого запроса.")
     checked_classifiers(document, data)
     if current_values(document) == data:

@@ -12,7 +12,7 @@ from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.db import IntegrityError, connection, connections, transaction
+from django.db import IntegrityError, OperationalError, connection, connections, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TransactionTestCase
 from django.urls import reverse
@@ -153,17 +153,18 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(list(document.sites.all()), self.sites)
         self.assertContains(self.client.get(reverse("documents:detail", args=[document.pk])), "Архивное уточнение")
 
-    def test_identical_key_replays_and_conflicting_parameters_or_bytes_rejected(self):
+    def test_used_key_rejects_identical_and_changed_parameters_or_bytes(self):
         key = uuid4()
-        first = self.upload(key)
-        self.assertEqual(self.upload(key).pk, first.pk)
+        self.upload(key)
+        with self.assertRaises(services.ArchiveConflict):
+            self.upload(key)
         for kwargs in ({"number": "A-002"}, {"content": b"changed"}):
             with self.assertRaises(services.ArchiveConflict):
                 self.upload(key, **kwargs)
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(WorkDocument.objects.count(), 1)
         self.assertEqual(WorkEventDocument.objects.count(), 1)
-        self.assertEqual(ArchiveOperation.objects.get(pk=key).state, ArchiveState.DONE)
+        self.assertEqual(ArchiveOperation.objects.get(pk=key).state, ArchiveState.PUBLISHED)
         self.assertEqual(list(self.staging.iterdir()), [])
 
     def test_concurrent_retry_respects_per_operation_postgresql_lock(self):
@@ -184,6 +185,81 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertFalse(ArchiveOperation.objects.exists())
         self.upload(key)
         self.assertEqual(Document.objects.count(), 1)
+
+    def test_operator_cannot_mutate_an_active_attempt(self):
+        key = uuid4()
+        operation = self.interrupted(key)
+
+        def abort():
+            try:
+                services.abort_pending(key, "Сверка")
+            finally:
+                connections.close_all()
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            services.operation_lock(key),
+            self.assertRaises(services.ArchiveConflict),
+        ):
+            pool.submit(abort).result(timeout=10)
+        operation.refresh_from_db()
+        self.assertEqual(operation.state, ArchiveState.PENDING)
+        self.assertTrue((self.archive / operation.target_path).exists())
+        self.assertEqual((self.staging / key.hex).read_bytes(), CONTENT)
+        services.abort_pending(key, "Сверка")
+
+    def test_concurrent_equal_content_requires_explicit_confirmation(self):
+        other = get_user_model().objects.create_user(username="duplicate-race")
+        work = self.make_work()
+        keys = [uuid4(), uuid4()]
+        ready = Barrier(2)
+        stage = storage.stage_upload
+
+        def synchronize(*args, **kwargs):
+            stage(*args, **kwargs)
+            ready.wait(timeout=10)
+
+        def attempt(actor, item, key):
+            try:
+                services.register(actor, item.pk, key, self.data(), SimpleUploadedFile("race.pdf", CONTENT))
+                return True
+            except services.ArchiveConflict:
+                return False
+            finally:
+                connections.close_all()
+
+        with patch.object(storage, "stage_upload", side_effect=synchronize), ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [
+                pool.submit(attempt, actor, item, key)
+                for (actor, item), key in zip(((self.actor, self.work), (other, work)), keys, strict=True)
+            ]
+            self.assertCountEqual([job.result(timeout=15) for job in jobs], [True, False])
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(ArchiveOperation.objects.get().state, ArchiveState.PUBLISHED)
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_used_publication_key_is_not_authority(self):
+        key = uuid4()
+        document = self.upload(key)
+        other = get_user_model().objects.create_user(username="other-publisher")
+        with self.assertRaisesMessage(services.ArchiveConflict, "другого запроса"):
+            services.register(other, self.work.pk, key, self.data(), SimpleUploadedFile("other.pdf", CONTENT))
+        with self.assertRaisesMessage(services.ArchiveConflict, "другого запроса"):
+            services.register(self.actor, self.make_work().pk, key, self.data(), SimpleUploadedFile("other.pdf", CONTENT))
+        self.assertEqual(Document.objects.get(), document)
+
+    def test_known_subject_refusal_aborts_and_keeps_staged_bytes(self):
+        key = uuid4()
+        with (
+            patch("documents.services.commit_document", side_effect=ValidationError("Предметный отказ")),
+            self.assertRaisesMessage(ValidationError, "Предметный отказ"),
+        ):
+            self.upload(key)
+        operation = ArchiveOperation.objects.get(pk=key)
+        self.assertEqual(operation.state, ArchiveState.ABORTED)
+        self.assertFalse((self.archive / operation.target_path).exists())
+        self.assertEqual((self.staging / key.hex).read_bytes(), CONTENT)
+        self.assertFalse(Document.objects.exists())
 
     def test_same_content_suggests_reuse_and_explicit_confirmation_keeps_identity(self):
         first = self.upload()
@@ -225,7 +301,7 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             WorkDocument.objects.create(work=another, document=document, role="invalid")
 
-    def test_recover_after_rollback_between_file_publication_and_database_commit(self):
+    def test_rollback_after_link_requires_explicit_abort_and_new_upload(self):
         key = uuid4()
         receipt = self.interrupted(key)
         self.assertEqual(receipt.state, ArchiveState.PENDING)
@@ -235,28 +311,74 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertTrue((self.staging / key.hex).exists())
         with self.assertRaises(services.ArchiveConflict):
             self.upload(confirm_duplicate=True)
-        call_command("reconcile_archive", str(key), stdout=StringIO())
-        self.assertEqual(services.recover(key), ArchiveState.DONE)
+        for args in ((), (str(key),)):
+            call_command("reconcile_archive", *args, stdout=StringIO())
+        self.assertFalse(Document.objects.exists())
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.state, ArchiveState.PENDING)
+        with self.assertRaises(services.ArchiveConflict):
+            self.upload(key)
+        services.abort_pending(key, "DB rollback")
+        self.assertFalse((self.archive / receipt.target_path).exists())
+        self.assertEqual((self.staging / key.hex).read_bytes(), CONTENT)
+        with self.assertRaises(services.ArchiveConflict):
+            self.upload(key)
+        self.upload()
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(WorkDocument.objects.count(), 1)
-        self.assertFalse((self.staging / key.hex).exists())
 
-    def test_cleanup_resumes_after_commit_with_or_without_staged_file(self):
+    def test_published_cleanup_is_independent_and_does_not_block_completion(self):
         key = uuid4()
         receipt = self.interrupted(key, before_commit=False)
-        self.assertEqual(receipt.state, ArchiveState.COMMITTED)
+        self.assertEqual(receipt.state, ArchiveState.PUBLISHED)
         original = self.archive / receipt.target_path
         self.assertEqual(original.read_bytes(), CONTENT)
-        with (
-            patch("documents.services.ArchiveOperation.objects.filter", side_effect=RuntimeError("DB unavailable")),
-            storage.storage_roots() as (archive, staging),
-            self.assertRaisesMessage(RuntimeError, "DB unavailable"),
-        ):
-            services.finish_operation(receipt, archive, staging)
+        work_services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
+                          text="Готово", completed_on=timezone.localdate())
+        self.assertTrue((self.staging / key.hex).exists())
+        call_command("reconcile_archive", str(key), stdout=StringIO())
+        self.assertTrue((self.staging / key.hex).exists())
+        for _ in range(2):
+            call_command("reconcile_archive", str(key), cleanup=True, stdout=StringIO())
         self.assertFalse((self.staging / key.hex).exists())
-        self.assertEqual(services.recover(key), ArchiveState.DONE)
-        self.assertEqual(self.upload(key).pk, receipt.document_id)
+        self.assertEqual(original.read_bytes(), CONTENT)
+        with self.assertRaises(services.ArchiveConflict):
+            self.upload(key)
         self.assertEqual(Document.objects.count(), 1)
+
+    def test_lost_commit_confirmation_preserves_published_original(self):
+        key = uuid4()
+        commit = services.commit_document
+
+        def lose_confirmation(*args, **kwargs):
+            commit(*args, **kwargs)
+            raise OperationalError("synthetic lost COMMIT confirmation")
+
+        with patch.object(services, "commit_document", side_effect=lose_confirmation), self.assertRaises(OperationalError):
+            self.upload(key)
+        operation = ArchiveOperation.objects.get(pk=key)
+        self.assertEqual(operation.state, ArchiveState.PUBLISHED)
+        self.assertEqual((self.archive / operation.target_path).read_bytes(), CONTENT)
+        self.assertEqual((self.staging / key.hex).read_bytes(), CONTENT)
+        with self.assertRaises(services.ArchiveConflict):
+            services.abort_pending(key, "Неизвестный COMMIT")
+        services.cleanup_published(key)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual((self.archive / operation.target_path).read_bytes(), CONTENT)
+
+    def test_unknown_staging_with_same_bytes_is_not_claimed_or_deleted(self):
+        key = uuid4()
+        staged = self.staging / key.hex
+        staged.write_bytes(CONTENT)
+        identity = staged.stat().st_ino
+        with self.assertRaises(storage.ArchiveError):
+            self.upload(key)
+        self.assertFalse(ArchiveOperation.objects.exists())
+        self.assertEqual(staged.stat().st_ino, identity)
+        self.assertEqual(staged.read_bytes(), CONTENT)
+        output = StringIO()
+        call_command("reconcile_archive", staging=True, stdout=output)
+        self.assertIn("unknown", output.getvalue())
 
     def test_same_digest_foreign_target_is_not_overwritten_claimed_or_removed(self):
         key = uuid4()
@@ -271,7 +393,7 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         target.write_bytes(CONTENT)
         foreign_inode = target.stat().st_ino
         with self.assertRaises(storage.ArchiveError):
-            services.recover(key)
+            services.abort_pending(key, "Сверка")
         self.assertEqual(target.stat().st_ino, foreign_inode)
         self.assertEqual(target.read_bytes(), CONTENT)
         self.assertTrue((self.staging / key.hex).exists())
@@ -291,7 +413,7 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
             if path.startswith("escape"):
                 (self.archive / "escape").symlink_to(outside, target_is_directory=True)
             with self.assertRaises((storage.ArchiveError, OSError)):
-                services.recover(key)
+                services.abort_pending(key, "Сверка")
             self.assertEqual(list(outside.iterdir()), [])
         self.assertFalse(Document.objects.exists())
 
@@ -302,7 +424,7 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         staged.chmod(0o600)
         staged.write_bytes(b"x" * len(CONTENT))
         with self.assertRaises(storage.ArchiveError):
-            services.recover(key)
+            services.abort_pending(key, "Сверка")
         self.assertFalse(Document.objects.exists())
         self.assertTrue(staged.exists())
         self.assertTrue((self.archive / receipt.target_path).exists())
@@ -321,7 +443,7 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
             finally:
                 connections.close_all()
 
-        def close_then_commit(receipt):
+        def close_then_commit(receipt, data, *, note=None):
             with ThreadPoolExecutor(max_workers=1) as pool, self.assertRaises(ValidationError):
                 pool.submit(try_close).result(timeout=10)
             raise RuntimeError("interruption before commit")
@@ -335,13 +457,15 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(self.work.status, WorkStatus.OPEN)
         self.assertFalse(Document.objects.exists())
         self.assertEqual(ArchiveOperation.objects.get(pk=key).state, ArchiveState.PENDING)
-        self.assertEqual(services.recover(key), ArchiveState.DONE)
+        self.assertEqual(services.abort_pending(key, "Сверка"), ArchiveState.ABORTED)
+        self.upload()
         self.work.refresh_from_db()
         work_services.act(
             self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
             text="Выполнено", completed_on=timezone.localdate(),
         )
-        self.assertEqual(self.upload(key).pk, Document.objects.get().pk)
+        with self.assertRaises(services.ArchiveConflict):
+            self.upload(key)
         with self.assertRaises(services.ArchiveConflict):
             self.upload(content=b"new ordinary file")
 
@@ -541,26 +665,26 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(document.revision, 2)
         self.assertEqual(document.events.count(), 1)
 
-    def test_correction_key_contends_with_publication_without_session_lock(self):
+    def test_independent_publication_and_correction_uuid_spaces(self):
         document = self.upload()
         key = uuid4()
         data = self.correction_data(document, number="Новый номер")
+
         def attempt():
             try:
                 return corrections.correct(self.actor, document.pk, key, 1, data, "Сверка")
             finally:
                 connections.close_all()
-        with (
-            ThreadPoolExecutor(max_workers=1) as pool,
-            services.operation_lock(key),
-            self.assertRaises(services.ArchiveConflict),
-        ):
-            pool.submit(attempt).result(timeout=10)
-        self.assertFalse(document.events.exists())
-        self.assertTrue(corrections.correct(self.actor, document.pk, key, 1, data, "Сверка"))
+
+        with ThreadPoolExecutor(max_workers=1) as pool, services.operation_lock(key):
+            self.assertTrue(pool.submit(attempt).result(timeout=10))
+        self.assertTrue(document.events.filter(command_key=key).exists())
+        second = self.upload(key, content=b"another upload")
+        self.assertEqual(ArchiveOperation.objects.get(pk=key).document_id, second.pk)
         with self.assertRaises(services.ArchiveConflict):
             self.upload(key, content=b"another upload")
-        self.assertFalse(ArchiveOperation.objects.filter(pk=key).exists())
+        with self.assertRaises(services.ArchiveConflict):
+            corrections.correct(self.actor, document.pk, key, 2, data, "Сверка")
 
     def test_event_uuid_collision_rolls_back_metadata_and_relations(self):
         document = self.upload()
@@ -670,7 +794,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(historical.count(), 2)
         self.assertEqual(set(historical.values_list("details__role", flat=True)), {"material"})
 
-    def test_historical_intent_recovers_on_cancelled_work_and_prevents_reopening_mid_publication(self):
+    def test_historical_intent_aborts_then_new_publication_preserves_history(self):
         self.close(cancel=True)
         key = uuid4()
         with patch("documents.services.record_link", side_effect=RuntimeError("DB rollback")), self.assertRaises(RuntimeError):
@@ -682,7 +806,11 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
             work_services.act(
                 self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.REOPENED, text="Проверка",
             )
-        self.assertEqual(services.recover(key), ArchiveState.DONE)
+        self.assertEqual(services.abort_pending(key, "Сверка"), ArchiveState.ABORTED)
+        services.register(
+            self.actor, self.work.pk, uuid4(), self.data(role="material"),
+            SimpleUploadedFile("Дополнение.pdf", CONTENT), note="Дополнение к отменённой работе",
+        )
         self.assertEqual(self.work.events.get(kind=EventKind.DOCUMENT_HISTORICAL).text, "Дополнение к отменённой работе")
         historical = self.work.document_links.get()
         with self.assertRaises(services.ArchiveConflict):
@@ -693,7 +821,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.work.refresh_from_db()
         self.assertEqual(self.work.status, WorkStatus.CANCELLED)
 
-    def test_staging_diagnostics_and_safe_recovery_for_legacy_closed_publication(self):
+    def test_staging_diagnostics_and_explicit_abort_for_legacy_closed_publication(self):
         key = uuid4()
         operation = self.interrupted(key)
         self.work.status = WorkStatus.COMPLETED
@@ -701,7 +829,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.work.closed_by = self.actor
         self.work.completed_on = timezone.localdate()
         self.work.save()
-        self.assertEqual(services.recover(key), ArchiveState.ABORTED)
+        self.assertEqual(services.abort_pending(key, "Сверка"), ArchiveState.ABORTED)
         self.assertFalse((self.archive / operation.target_path).exists())
         self.assertEqual((self.staging / key.hex).read_bytes(), CONTENT)
         output = StringIO()
@@ -709,7 +837,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.assertIn(key.hex, output.getvalue())
         self.assertTrue((self.staging / key.hex).exists())
 
-    def test_publication_replay_survives_inactive_reclassified_direction_but_stale_correction_fails(self):
+    def test_publication_repeat_rejected_after_reclassification_and_stale_correction_fails(self):
         publication_key = uuid4()
         self.assertEqual(self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 302)
         document = Document.objects.get()
@@ -723,6 +851,6 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.direction.is_active = False
         self.direction.save(update_fields=["is_active"])
         self.assertEqual(self.client.post(url, noop).status_code, 409)
-        self.assertEqual(self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 302)
+        self.assertEqual(self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 409)
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(document.events.count(), 1)
