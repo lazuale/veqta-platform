@@ -182,10 +182,10 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
         fields.append(name)
     for index, path in enumerate(array_paths):
         name = f"history_array_{index}"
-        # Explicit type guards keep lax traversal from unwrapping malformed containers.
+        # Strict traversal and keyvalue() keep malformed siblings from replacing saved strings.
         value = Func(
             F("details"),
-            Func(Value(path), template="(%(expressions)s)::jsonpath"),
+            Func(Value("strict " + path), template="(%(expressions)s)::jsonpath"),
             Value({}, output_field=JSONField()),
             Value(True),
             function="jsonb_path_query_array",
@@ -211,7 +211,8 @@ def names_in_history(*, initial=False):
     ]
     return [
         object_path(key)
-        + ' ? (@.type() == "array")[*] ? (@.type() == "object").name ? (@.type() == "string")'
+        + ' ? (@.type() == "array")[*] ? (@.type() == "object").keyvalue()'
+        ' ? (@.key == "name").value ? (@.type() == "string")'
         for key in containers
     ]
 
@@ -411,8 +412,8 @@ def results(data, number, return_params, batch_only=""):
                 paths=(
                     *names_in_history(initial=True),
                     *(
-                        f'$.originals ? (@.type() == "object").* ? (@.type() == "object").{key}'
-                        ' ? (@.type() == "string")'
+                        '$.originals ? (@.type() == "object").* ? (@.type() == "object").keyvalue()'
+                        f' ? (@.key == "{key}").value ? (@.type() == "string")'
                         for key in ("title", "filename", "context")
                     ),
                 ),
