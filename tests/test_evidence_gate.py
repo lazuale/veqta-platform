@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from documents import services, storage
-from documents.models import ArchiveBatch, ArchiveOperation, ArchiveState, Document
+from documents.models import ArchiveOperation, ArchiveState, Document
 from tests.test_documents import ArchiveFixture
 from work import reminder_services, request_services
 from work.models import EventKind, WorkStatus
@@ -61,8 +61,7 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
         old = self.upload()
         original = self.archive / old.relative_path
         old_bytes = original.read_bytes()
-        before = (Document.objects.count(), self.work.document_links.count(), self.work.events.count(),
-                  ArchiveBatch.objects.count())
+        before = (Document.objects.count(), self.work.document_links.count(), self.work.events.count())
         real_link = storage.os.link
         real_mkdir = storage.os.mkdir
         real_fsync = storage.os.fsync
@@ -102,7 +101,7 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
             self.assertEqual(self.work.status, WorkStatus.OPEN)
             self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
             self.assertEqual((Document.objects.count(), self.work.document_links.count(),
-                              self.work.events.count(), ArchiveBatch.objects.count()), before)
+                              self.work.events.count()), before)
             self.assertEqual(original.read_bytes(), old_bytes)
             op = ArchiveOperation.objects.filter(pk=key).first()
             if point == "staging":
@@ -118,6 +117,5 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
                 self.assertEqual(services.recover(key), ArchiveState.DONE)
                 self.assertEqual(original.read_bytes(), old_bytes)
                 self.assertFalse((self.staging / key.hex).exists())
-                before = (Document.objects.count(), self.work.document_links.count(), self.work.events.count(),
-                          ArchiveBatch.objects.count())
+                before = (Document.objects.count(), self.work.document_links.count(), self.work.events.count())
             print(f"C09_ENOSPC {point}: injected, verified state and preserved original", flush=True)

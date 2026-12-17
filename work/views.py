@@ -11,8 +11,9 @@ from django.views.decorators.http import require_http_methods
 from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, control_return, search_return, selected_id
-from documents import batch
-from documents.forms import batch_formset, selected_originals
+from documents.forms import original_formset, selected_originals
+from documents.models import ArchiveKind, ArchiveOperation, ArchiveState
+from documents.views import publish_originals
 
 from . import services
 from .forms import (
@@ -69,22 +70,30 @@ def index(request):
 @require_http_methods(["GET", "POST"])
 def register(request):
     form = RegistrationForm(request.POST if request.method == "POST" else None, actor=request.user)
-    originals = batch_formset(request)
+    originals = original_formset(request)
     if request.method == "POST":
         form_valid, originals_valid = form.is_valid(), originals.is_valid()
         if form_valid and originals_valid:
-            try:
-                registration, work = batch.submit(
-                    request.user, form.cleaned_data["command_key"], selected_originals(originals),
-                    work_data=form.payload(), result=form.cleaned_data["result"],
-                    completed_on=form.cleaned_data.get("completed_on"), date_defaulted=form.date_defaulted,
-                )
-            except ValidationError as exc:
-                form.add_error(None, exc)
+            rows = selected_originals(originals)
+            if rows and form.cleaned_data["already_completed"]:
+                form.add_error("already_completed", "Сначала зарегистрируйте оригиналы, затем явно завершите работу.")
             else:
-                if registration:
-                    return redirect("documents:batch", key=registration.pk)
-                return redirect("work:detail", pk=work.pk)
+                try:
+                    work = services.register(
+                        request.user, form.cleaned_data["command_key"], form.payload(),
+                        result=form.cleaned_data["result"], completed_on=form.cleaned_data.get("completed_on"),
+                        date_defaulted=form.date_defaulted, reject_replay=bool(rows),
+                    )
+                except ValidationError as exc:
+                    form.add_error(None, exc)
+                else:
+                    if rows:
+                        return publish_originals(request, work, rows, context={
+                            name: form.payload()[name] for name in (
+                                "direction_id", "organizations", "sites", "period_start", "period_end", "subject",
+                            )
+                        })
+                    return redirect("work:detail", pk=work.pk)
     return render(request, "work/form.html", {"form": form, "register": True, "originals": originals})
 
 
@@ -158,8 +167,9 @@ def detail(request, pk):
         workspace_url = reverse("home", query=QueryDict(request.GET["workspace"]))
     return render(request, "work/detail.html", {
         "work": work, "manageable": manageable,
-        "archive_batch": work.archive_batches.filter(active=True).first(),
-        "last_archive_batch": work.archive_batches.filter(actor=request.user).order_by("-created_at").first(),
+        "pending_original": ArchiveOperation.objects.filter(
+            work=work, kind=ArchiveKind.PUBLISH, state=ArchiveState.PENDING,
+        ).exists(),
         "document_links": Paginator(work.document_links.select_related(
             "document", "document__document_type",
         ).order_by("-document__registered_at", "document_id", "role", "pk"), 30).get_page(

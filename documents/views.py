@@ -1,38 +1,36 @@
 import logging
 from uuid import UUID
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import InterfaceError, OperationalError
 from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_safe
 
-from common.context import filter_context
+from common.context import classifier_ids, filter_context
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, search_return, selected_id
 from work import services as work_services
-from work.forms import ActionForm, CompleteForm
 from work.models import Work, WorkDocument, WorkStatus
 
-from . import batch, corrections, links, services, storage
+from . import corrections, links, services, storage
 from .forms import (
     ArchiveFilterForm,
     AttachForm,
-    BatchItemForm,
-    BatchKeyForm,
     CorrectionForm,
     HistoricalAttachForm,
     HistoricalOriginalForm,
     LinkCorrectionForm,
     OriginalForm,
-    batch_formset,
+    original_formset,
     selected_originals,
     submitted_classifiers,
 )
 from .models import (
-    ArchiveBatch,
     ArchiveKind,
     ArchiveOperation,
     Document,
@@ -144,7 +142,7 @@ def attach(request, work_pk, pk, historical=False):
     if not post and (work.status == WorkStatus.OPEN) == historical:
         return render(request, "documents/closed.html", {"work": work, "historical": historical}, status=409)
     form_type = HistoricalAttachForm if historical else AttachForm
-    form = form_type(request.POST if post else None)
+    form = form_type(request.POST if post else None, initial={"revision": work.revision})
     status = 200
     if post and form.is_valid():
         try:
@@ -154,10 +152,13 @@ def attach(request, work_pk, pk, historical=False):
                     form.cleaned_data["command_key"], form.cleaned_data["note"],
                 )
             else:
-                services.attach(
+                created = services.attach(
                     request.user, work.pk, document.pk,
                     form.cleaned_data["command_key"], form.cleaned_data["role"],
+                    revision=form.cleaned_data["revision"],
                 )
+                if not created:
+                    messages.info(request, "Этот оригинал уже прикреплён с выбранным назначением. Изменений нет.")
         except ValidationError as exc:
             form.add_error(None, exc)
             status = 409
@@ -343,112 +344,54 @@ def download(request, pk):
     return response
 
 
-@login_required
-@require_http_methods(["GET", "POST"])
-def register_batch(request, work_pk):
-    work = get_object_or_404(Work, pk=work_pk)
-    post = request.method == "POST"
-    if not post and work.status != WorkStatus.OPEN:
-        return render(request, "documents/closed.html", {"work": work}, status=409)
-    form = BatchKeyForm(request.POST if post else None)
-    originals = batch_formset(request)
-    if post:
-        form_valid, originals_valid = form.is_valid(), originals.is_valid()
-        if form_valid and originals_valid:
-            try:
-                registration, _ = batch.submit(
-                    request.user, form.cleaned_data["command_key"], selected_originals(originals),
-                    work_id=work.pk,
-                )
-            except ValidationError as exc:
-                form.add_error(None, exc)
-            else:
-                return redirect("documents:batch", key=registration.pk)
-    return render(request, "documents/batch_register.html", {
-        "work": work, "form": form, "originals": originals,
-    }, status=400 if post else 200)
-
-
-@login_required
-@require_http_methods(["GET", "POST"])
-def batch_result(request, key):
-    registration = get_object_or_404(ArchiveBatch.objects.select_related("work"), pk=key)
-    work = registration.work
-    actor = request.user
-    actor_owns_batch = registration.actor_id == actor.pk
-    form = BatchItemForm()
-    completion = withdrawal = None
-    status = 200
-    if request.method == "POST":
-        action = request.POST.get("action")
-        navigating = "originals_page" in request.POST and "item" not in request.POST
-        if navigating:
-            if not work_services.can_finish(actor, work, registration.pk):
-                raise PermissionDenied
-            completion = CompleteForm(request.POST, work=work, actor=actor)
-        elif action in ("complete", "withdraw") and "item" not in request.POST:
-            if action == "complete":
-                completion = decision = CompleteForm(request.POST, work=work, actor=actor)
-            else:
-                withdrawal = decision = ActionForm(request.POST, work=work, auto_id="withdraw_%s")
-            if decision.is_valid():
-                data = decision.cleaned_data
-                try:
-                    batch.resolve(
-                        actor, key, data["command_key"], data["revision"], action,
-                        text=data.get("text", ""), completed_on=data.get("completed_on"),
-                        document_ids=[document.pk for document in data.get("documents", ())],
-                    )
-                except ValidationError as exc:
-                    decision.add_error(None, exc)
-                else:
-                    return redirect("documents:batch", key=key)
-            status = 409
-        else:
-            if not actor_owns_batch:
-                raise PermissionDenied
-            # Even a key-only reconciliation POST needs a bound form for a controlled
-            # non-field error when the group session lock is held by another request.
-            form = BatchItemForm(request.POST, request.FILES)
-            try:
-                if "item" not in request.POST:
-                    batch.resume(actor, key)
-                else:
-                    if not form.is_valid():
-                        raise ValidationError("Проверьте выбранное действие и файл.")
-                    try:
-                        item_key = UUID(request.POST["item"])
-                    except ValueError as exc:
-                        raise ValidationError("Недопустимый ключ файла.") from exc
-                    data = form.cleaned_data
-                    batch.resume(
-                        actor, key, item_key, upload=data["original"] if data["action"] == "retry" else None,
-                        reuse=data["reuse"] if data["action"] == "reuse" else None,
-                        discard=data["action"] == "discard", confirm=data["confirm"],
-                    )
-            except ValidationError as exc:
-                form.add_error(None, exc)
-                status = 409
-            else:
-                return redirect("documents:batch", key=key)
-        registration.refresh_from_db()
-
-    items = batch.item_states(registration, suggestions=actor_owns_batch)
-    pending = any(item["state"] in ("pending", "conflict") for item in items)
-    intended_date = registration.payload["completed_on"]
-    resolution_needed = registration.active and bool(intended_date) and not pending
-    if resolution_needed:
-        if completion is None and work_services.can_finish(actor, work, registration.pk):
-            completion = CompleteForm(
-                work=work, actor=actor, initial={
-                    "text": registration.payload["result"], "completed_on": intended_date,
-                    "documents": batch.result_ids(items),
-                },
+def publish_originals(request, work, rows, *, context=None):
+    """Report only the outcome of this HTTP request; each publication commits independently."""
+    inherited = context if context is not None else {
+        "direction_id": work.direction_id,
+        "organizations": classifier_ids(work, "organizations"),
+        "sites": classifier_ids(work, "sites"),
+        "period_start": work.period_start,
+        "period_end": work.period_end,
+        "subject": work.subject,
+    }
+    results = []
+    uncertain = False
+    for key, data, upload in rows:
+        result = {"name": upload.name, "role": data["role"]}
+        try:
+            result["document"] = services.register(
+                request.user, work.pk, key, {**inherited, **data}, upload,
             )
-        if withdrawal is None and (actor_owns_batch or work_services.can_manage(actor, work)):
-            withdrawal = ActionForm(work=work, auto_id="withdraw_%s")
-    return render(request, "documents/batch_result.html", {
-        "registration": registration, "items": items, "pending": pending,
-        "actor_owns_batch": actor_owns_batch, "form": form,
-        "resolution_needed": resolution_needed, "completion": completion, "withdrawal": withdrawal,
-    }, status=status)
+        except services.DuplicateOriginal as exc:
+            result["duplicates"] = exc.documents
+            result["error"] = "Выберите существующий оригинал или зарегистрируйте отдельный документ."
+        except ValidationError as exc:
+            result["error"] = " ".join(exc.messages)
+        except (OSError, storage.ArchiveError, InterfaceError, OperationalError):
+            logger.exception("Archive registration interrupted for %s", key)
+            result["error"] = "Результат публикации не подтверждён. Проверьте карточку и обратитесь за сверкой архива."
+            uncertain = True
+        results.append(result)
+    if all("document" in result for result in results):
+        return redirect("work:detail", pk=work.pk)
+    return render(request, "documents/upload_result.html", {"work": work, "results": results},
+                  status=503 if uncertain else 409)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def register_originals(request, work_pk):
+    work = get_object_or_404(Work.objects.prefetch_related("organizations", "sites"), pk=work_pk)
+    post = request.method == "POST"
+    if work.status != WorkStatus.OPEN:
+        return render(request, "documents/closed.html", {"work": work}, status=409)
+    originals = original_formset(request)
+    error = ""
+    if post and originals.is_valid():
+        rows = selected_originals(originals)
+        if rows:
+            return publish_originals(request, work, rows)
+        error = "Выберите хотя бы один файл."
+    return render(request, "documents/batch_register.html", {
+        "work": work, "originals": originals, "error": error,
+    }, status=400 if post else 200)

@@ -28,8 +28,9 @@
   </details>
   {% if register %}
   {% include "documents/batch_fields.html" %}
+  <p class="text-body-secondary">При добавлении файлов работа регистрируется открытой. После загрузки подтвердите результат отдельным действием.</p>
   <details class="border-top pt-3 mb-3" {% if form.already_completed.value or form.already_completed.errors or form.result.errors or form.completed_on.errors %}open{% endif %}>
-    <summary class="fw-semibold mb-3">Регистрация выполненной работы</summary>
+    <summary class="fw-semibold mb-3">Регистрация выполненной работы без файлов</summary>
     {% include "portal/components/field.html" with field=form.already_completed %}
     {% include "portal/components/field.html" with field=form.completed_on %}
     {% include "portal/components/field.html" with field=form.result %}

@@ -5,7 +5,7 @@
 <h1 class="mb-3">Регистрация оригиналов</h1>
 <form class="veqta-panel p-3" method="post" enctype="multipart/form-data">
   {% csrf_token %}
-  {% include "portal/components/form_fields.html" %}
+  {% if error %}<p class="text-danger" role="alert">{{ error }}</p>{% endif %}
   {% include "documents/batch_fields.html" %}
   <button class="btn btn-primary" type="submit">Зарегистрировать оригиналы</button>
 </form>

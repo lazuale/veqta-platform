@@ -399,6 +399,22 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         self.assertFalse(target.document_links.exists())
         self.assertEqual(list(document.work_event_links.values_list("pk", flat=True)), before)
 
+    def test_attachment_key_conflict_rolls_back_link_history_and_revision(self):
+        document = self.upload()
+        key = uuid4()
+        revision = self.work.revision
+        before = list(self.work.events.values_list("pk", flat=True))
+
+        def attach():
+            with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
+                archive_services.attach(self.actor, self.work.pk, document.pk, key,
+                                        "material", revision=revision)
+
+        self.collide(key, attach)
+        self.assert_open_revision(revision)
+        self.assertEqual(list(self.work.events.values_list("pk", flat=True)), before)
+        self.assertEqual(document.work_links.get(work=self.work).role, "basis")
+
     def test_independent_document_commands_contend_on_same_event_uuid(self):
         first = self.upload()
         second_actor = User.objects.create_user(username="second-document-actor")
@@ -448,6 +464,7 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
             self.assertEqual(document.work_links.get(work=work).role, "material" if success else "basis")
             self.assertEqual(work.events.filter(kind=EventKind.DOCUMENT_DETACHED).count(), int(success))
         for actor, work, _ in pairs:
+            work.refresh_from_db()
             services.act(actor, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
                          text="Готово", completed_on=timezone.localdate())
         key = uuid4()

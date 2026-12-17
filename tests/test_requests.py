@@ -7,13 +7,12 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connections, transaction
 from django.test import TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from documents import batch, links
+from documents import links
 from documents.services import ArchiveConflict
 from tests.test_documents import ArchiveFixture
 from work import request_services, services
@@ -312,30 +311,19 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(self.work.requests.filter(status="cancelled").count(), 2)
         self.assertEqual(self.work.requests.get(pk=fulfilled.pk).status, "fulfilled")
 
-    def test_batch_waits_for_request_and_finishes_after_response(self):
-        work_data = {
-            "direction_id": self.work.direction_id, "operation_id": self.work.operation_id, "priority": 1,
-            "subject": "", "description": "", "due_on": None, "assignee_id": self.actor.pk,
-            "period_start": None, "period_end": None, "organizations": [], "sites": [], "identifiers": [],
-        }
-        key = uuid4()
-        with patch("documents.batch.try_finish"):
-            manifest, work = batch.submit(
-                self.actor, key, [(uuid4(), {"document_type_id": self.document_type.pk, "role": "result",
-                                           "number": "", "identifiers": [], "includes_result": True},
-                                   SimpleUploadedFile("result.pdf", b"result"))],
-                work_data=work_data, completed_on=timezone.localdate(),
-            )
-        obligation = self.register(work=work)
-        batch.resume(self.actor, key)
-        work.refresh_from_db()
-        manifest.refresh_from_db()
-        self.assertEqual(work.status, "open")
-        self.assertTrue(manifest.active)
+    def test_documented_completion_waits_for_request_and_is_explicit(self):
+        proof = self.upload(role="result")
+        obligation = self.register()
+        with self.assertRaises(ValidationError):
+            services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
+                         completed_on=timezone.localdate(), document_ids=[proof.pk])
         self.contact(obligation, response_kind="sufficient")
-        batch.resume(self.actor, key)
-        work.refresh_from_db()
-        self.assertEqual(work.status, "completed")
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.status, "open")
+        services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
+                     completed_on=timezone.localdate(), document_ids=[proof.pk])
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.status, "completed")
 
     def test_active_employee_records_contacts_but_only_work_manager_changes_request(self):
         employee = get_user_model().objects.create_user(username="employee-other")

@@ -77,10 +77,12 @@ class ArchiveFixture:
         }
 
     def upload(self, key=None, *, content=CONTENT, **overrides):
-        return services.register(
+        document = services.register(
             self.actor, self.work.pk, key or uuid4(), self.data(**overrides),
             SimpleUploadedFile("Акт.pdf", content),
         )
+        self.work.refresh_from_db()
+        return document
 
     def upload_url(self):
         return reverse("documents:register", args=[self.work.pk])
@@ -198,12 +200,18 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         another = self.make_work()
         url = reverse("documents:attach", args=[another.pk, document.pk])
         key = uuid4()
-        for attempt in (key, key, uuid4()):
-            self.assertRedirects(
-                self.client.post(url, {"command_key": attempt, "role": "material"}),
-                reverse("work:detail", args=[another.pk]),
-            )
-        self.assertEqual(self.client.post(url, {"command_key": key, "role": "result"}).status_code, 409)
+        revision = another.revision
+        self.assertRedirects(
+            self.client.post(url, {"command_key": key, "role": "material", "revision": revision}),
+            reverse("work:detail", args=[another.pk]),
+        )
+        self.assertEqual(self.client.post(url, {"command_key": key, "role": "material", "revision": revision}).status_code, 409)
+        another.refresh_from_db()
+        self.assertRedirects(
+            self.client.post(url, {"command_key": uuid4(), "role": "material", "revision": another.revision}),
+            reverse("work:detail", args=[another.pk]),
+        )
+        self.assertEqual(self.client.post(url, {"command_key": key, "role": "result", "revision": another.revision}).status_code, 409)
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(WorkDocument.objects.filter(work=another, document=document).count(), 1)
         self.assertEqual(another.events.get().document_links.get().document_id, document.pk)
@@ -323,6 +331,7 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertFalse(Document.objects.exists())
         self.assertEqual(ArchiveOperation.objects.get(pk=key).state, ArchiveState.PENDING)
         self.assertEqual(services.recover(key), ArchiveState.DONE)
+        self.work.refresh_from_db()
         work_services.act(
             self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
             text="Выполнено", completed_on=timezone.localdate(),
@@ -656,7 +665,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         document = self.upload()
         current = document.work_links.get()
         target = self.make_work()
-        services.attach(self.actor, target.pk, document.pk, uuid4(), "material")
+        services.attach(self.actor, target.pk, document.pk, uuid4(), "material", revision=target.revision)
         url = reverse("documents:correct_link", args=[self.work.pk, current.pk, document.pk])
         data = {"target": target.pk, "role": "material", "command_key": uuid4(), "reason": "Неверная работа"}
         for _ in range(2):
@@ -675,7 +684,8 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
     def test_historical_material_preserves_completed_result_and_is_available_to_employee(self):
         original = self.upload()
         closed = self.close()
-        fields = ("status", "completed_on", "closed_at", "closed_by_id", "revision")
+        fields = ("status", "completed_on", "closed_at", "closed_by_id")
+        revision = self.work.revision
         snapshot = [getattr(self.work, field) for field in fields]
         self.client.force_login(get_user_model().objects.create_user(username="ordinary-employee"))
         url = reverse("documents:historical_register", args=[self.work.pk])
@@ -688,6 +698,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
             self.assertEqual(self.client.post(url, form).status_code, 302)
         self.work.refresh_from_db()
         self.assertEqual([getattr(self.work, field) for field in fields], snapshot)
+        self.assertEqual(self.work.revision, revision + 2)
         closed.refresh_from_db()
         self.assertEqual(closed.text, "Исходный результат")
         self.assertFalse(closed.document_links.exists())

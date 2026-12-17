@@ -1,0 +1,25 @@
+{% extends "portal/shell.html" %}
+{% block title %}Результат регистрации оригиналов — VEQTA{% endblock %}
+{% block content %}
+<h1 class="mb-3">Результат регистрации оригиналов</h1>
+<p>Работа <a href="{% url 'work:detail' work.pk %}">№{{ work.pk }}</a> зарегистрирована. Успешные оригиналы сохранены. Проверьте карточку перед завершением.</p>
+<section class="veqta-panel p-3">
+  {% for item in results %}
+  <div class="border-bottom py-2">
+    <strong>{{ item.name }}</strong>
+    {% if item.document %}
+      <p class="mb-0">Зарегистрирован: <a href="{% url 'documents:detail' item.document.pk %}">{{ item.document.title }}</a></p>
+    {% else %}
+      <p class="text-danger mb-0">{{ item.error }}</p>
+      {% for candidate in item.duplicates %}
+      <p class="mb-0"><a href="{% url 'documents:attach' work.pk candidate.pk %}">Использовать {{ candidate.title }}</a></p>
+      {% endfor %}
+    {% endif %}
+  </div>
+  {% endfor %}
+  <div class="mt-3 d-flex gap-2">
+    <a class="btn btn-primary" href="{% url 'work:detail' work.pk %}">Открыть работу</a>
+    <a class="btn btn-outline-secondary" href="{% url 'documents:register_originals' work.pk %}">Загрузить недостающие файлы</a>
+  </div>
+</section>
+{% endblock %}

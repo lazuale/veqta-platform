@@ -10,24 +10,20 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, connections
-from django.db.models import Q
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
 from directories.models import Direction, DocumentType, Operation, Organization, Site
-from documents import batch
 from documents import services as archive_services
 from documents.models import (
-    ArchiveBatch,
     ArchiveOperation,
-    AttachmentReceipt,
     Document,
     DocumentCorrectionReceipt,
     DocumentEvent,
@@ -75,8 +71,8 @@ def analyze():
 def profile():
     counts = {}
     for model in (Work, Document, Request, Reminder, WorkEvent, RequestEntry, WorkIdentifier,
-                  DocumentIdentifier, WorkDocument, DocumentEvent, ArchiveBatch, RequestEntryDocument,
-                  ArchiveOperation, AttachmentReceipt, DocumentCorrectionReceipt):
+                  DocumentIdentifier, WorkDocument, DocumentEvent, RequestEntryDocument,
+                  ArchiveOperation, DocumentCorrectionReceipt):
         counts[model.__name__] = model.objects.count()
     counts.update(open=Work.objects.filter(status="open").count(), waiting=Request.objects.filter(status="waiting").count(),
                   active_reminders=Reminder.objects.filter(resolved_at__isnull=True).count())
@@ -261,55 +257,6 @@ analyze()
 append(root/"profile.jsonl",{"phase":"history",**profile()})
 run_reads("history")
 
-# Measure actual authorize_item() with deterministic row keys and 4 items per group.
-key=uuid4()
-active_group=ArchiveBatch(id=uuid4(),work=active[0],actor=actor,active=True,payload={})
-def manifest(group, count=4):
-    items=[]
-    for i in range(count):
-        item={"key":str(UUID(int=i+1)),"attempt":0,"data":{"role":"basis"},"reuse_document_id":docs[0].pk}
-        item["operation_key"]=str(batch.publication_key(group,item))
-        items.append(item)
-    return {"items":items}
-active_group.payload=manifest(active_group)
-active_group.save(force_insert=True)
-reserved=batch.publication_key(active_group,active_group.payload["items"][0])
-previous=0
-for size in (100,1000,10000,50000):
-    groups=[]
-    for i in range(previous,size):
-        g=ArchiveBatch(id=UUID(int=1000000+i),work=closed[i%len(closed)],actor=actor,active=False,payload={})
-        g.payload=manifest(g)
-        groups.append(g)
-    ArchiveBatch.objects.bulk_create(groups,batch_size=1000)
-    old=groups[-1]
-    old_key=batch.publication_key(old,old.payload["items"][0])
-    previous=size
-    analyze()
-    for label,work_id,probe,group_id,expected in (
-        ("standalone",active[1].pk,key,None,"ok"),
-        ("active_reserved",active[0].pk,reserved,None,"conflict"),
-        ("active_internal",active[0].pk,reserved,active_group.pk,"ok"),
-        ("historical_reserved",active[1].pk,old_key,None,"conflict"),
-    ):
-        durations=[]
-        for _ in range(7):
-            start=perf_counter()
-            outcome="ok"
-            try:
-                batch.authorize_item(work_id,actor.pk,probe,batch_id=group_id,mode="reuse",role="basis",
-                                     document_id=docs[0].pk)
-            except batch.ManifestConflict:
-                outcome="conflict"
-            assert outcome==expected
-            durations.append((perf_counter()-start)*1000)
-        queryset=ArchiveBatch.objects.filter(Q(work_id=work_id,active=True)|Q(payload__items__contains=[{"operation_key":str(probe)}]))
-        plan=json.loads(queryset.explain(analyze=True,buffers=True,format="json"))
-        value={"size":size,"items_per_group":4,"active":1,"scenario":label,"outcome":outcome,
-               "median_ms":median(durations[1:]),"samples_ms":durations,"matching_batches":queryset.count(),
-               "sql":str(queryset.query),"plan":plan}
-        append(root/"batch-plans.jsonl",value)
-        print("C09_BATCH",json.dumps({k:v for k,v in value.items() if k not in ("plan","sql")}),flush=True)
 # Independent connections exercising mixed reads and writes in the isolated database.
 def worker(index):
     started=perf_counter()

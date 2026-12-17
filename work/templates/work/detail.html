@@ -20,7 +20,7 @@
   <div class="border-top p-3 d-flex gap-2 flex-wrap">
     {% if work.status == "open" %}
       {% if work.assignee_id != user.pk %}<form method="post" action="{% url 'work:action' work.pk 'take' %}">{% csrf_token %}{% for field in take_form.hidden_fields %}{{ field }}{% endfor %}<button class="btn btn-outline-secondary" type="submit">Принять на себя</button></form>{% endif %}
-      {% if manageable and not archive_batch %}<a class="btn btn-primary" href="{% url 'work:action' work.pk 'complete' %}">Завершить работу</a><a class="btn btn-outline-secondary" href="{% url 'work:action' work.pk 'cancel' %}">Отменить работу</a>{% endif %}
+      {% if manageable %}<a class="btn btn-primary" href="{% url 'work:action' work.pk 'complete' %}">Завершить работу</a><a class="btn btn-outline-secondary" href="{% url 'work:action' work.pk 'cancel' %}">Отменить работу</a>{% endif %}
     {% elif manageable %}<a class="btn btn-outline-secondary" href="{% url 'work:action' work.pk 'reopen' %}">Возобновить</a>{% endif %}
   </div>
 </section>

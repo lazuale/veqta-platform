@@ -4,13 +4,12 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TransactionTestCase
 from django.utils import timezone
 
-from documents import batch, corrections, services
+from documents import corrections, services
 from documents.models import ArchiveOperation, ArchiveState, Document
 from tests.test_documents import CONTENT, ArchiveFixture
 from work import services as work_services
@@ -87,43 +86,21 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(document.revision, 1)
         self.assertFalse(document.events.exists())
 
-    def test_operator_can_release_group_owned_by_deactivated_actor_and_keep_registered_original(self):
-        confirmed = uuid4()
-        interrupted = uuid4()
+    def test_operator_can_abort_one_failed_publication_without_losing_confirmed_original(self):
+        original = self.upload()
         key = uuid4()
-        publish = services.storage.published_original
-
-        def fail_second(archive, staging, operation):
-            if operation.payload["data"]["original_filename"] == "interrupted.pdf":
-                raise OSError("Перерыв")
-            return publish(archive, staging, operation)
-
-        with patch("documents.storage.published_original", side_effect=fail_second), self.assertLogs("documents.batch"):
-            registration, _ = batch.submit(
-                self.actor, key, [
-                    (confirmed, self.data(), SimpleUploadedFile("confirmed.pdf", CONTENT)),
-                    (interrupted, self.data(), SimpleUploadedFile("interrupted.pdf", b"staged original")),
-                ], work_id=self.work.pk,
-            )
+        with patch("documents.services.commit_document", side_effect=RuntimeError("DB rollback")), self.assertRaises(RuntimeError):
+            self.upload(key, content=b"staged original")
         replacement = self.deactivate_actor()
         with self.assertRaises(PermissionDenied):
-            batch.resume(self.actor, key)
+            services.recover(key)
         with self.assertRaises(ValidationError):
             self.close(replacement)
-        original = self.work.document_links.get().document
-        with self.assertRaises(CommandError):
-            call_command(
-                "reconcile_archive", str(original.archive_operations.get().pk),
-                abort=True, reason="Уже зарегистрировано", stderr=StringIO(),
-            )
-
         for _ in range(2):
-            call_command("reconcile_archive", str(key), abort_batch=True, reason="Автор недоступен", stdout=StringIO())
-        registration.refresh_from_db()
-        self.assertFalse(registration.active)
-        self.assertEqual([item["state"] for item in batch.item_states(registration)], ["registered", "discarded"])
-        operation = ArchiveOperation.objects.get(work=self.work, state=ArchiveState.ABORTED)
-        self.assertEqual((self.staging / operation.pk.hex).read_bytes(), b"staged original")
+            call_command("reconcile_archive", str(key), abort=True, reason="Автор недоступен", stdout=StringIO())
+        operation = ArchiveOperation.objects.get(pk=key)
+        self.assertEqual(operation.state, ArchiveState.ABORTED)
+        self.assertEqual((self.staging / key.hex).read_bytes(), b"staged original")
         self.assertEqual((self.archive / original.relative_path).read_bytes(), CONTENT)
         self.assertEqual(self.work.document_links.count(), 1)
         self.work.refresh_from_db()

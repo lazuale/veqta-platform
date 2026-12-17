@@ -71,8 +71,6 @@ GRANT DELETE ON documents_documentidentifier, documents_document_organizations, 
 GRANT INSERT ON documents_documentevent, documents_documentcorrectionreceipt TO veqta_clean_runtime;
 GRANT UPDATE (state, document_id, finished_at, reason, payload) ON documents_archiveoperation
     TO veqta_clean_runtime;
-GRANT INSERT ON documents_archivebatch, documents_attachmentreceipt TO veqta_clean_runtime;
-GRANT UPDATE (active, payload) ON documents_archivebatch TO veqta_clean_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO veqta_clean_runtime;
 SQL
 
@@ -97,6 +95,8 @@ with connection.cursor() as cursor:
     assert cursor.fetchone() == ("veqta_clean_ci", "veqta_clean_runtime", "veqta_clean_runtime")
     cursor.execute("SELECT has_schema_privilege(current_user, 'public', 'CREATE')")
     assert cursor.fetchone() == (False,)
+    cursor.execute("SELECT to_regclass(%s), to_regclass(%s)", ["documents_archive" + "batch", "documents_attachment" + "receipt"])
+    assert cursor.fetchone() == (None, None)
 
 for statement in (
     "CREATE TABLE forbidden_probe (id integer)",
@@ -139,10 +139,6 @@ for statement in (
     "UPDATE work_workdocument SET role = role WHERE false",
     "DELETE FROM work_workeventdocument WHERE false",
     "UPDATE work_workeventdocument SET document_id = document_id WHERE false",
-    "DELETE FROM documents_archivebatch WHERE false",
-    "UPDATE documents_archivebatch SET work_id = work_id WHERE false",
-    "UPDATE documents_attachmentreceipt SET role = role WHERE false",
-    "DELETE FROM documents_attachmentreceipt WHERE false",
 ):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
@@ -190,8 +186,9 @@ document = Document.objects.get()
 assert ArchiveOperation.objects.get(document=document).state == "done"
 assert WorkDocument.objects.get(document=document).work_id == work.pk
 assert WorkEventDocument.objects.get(document=document).event.work_id == work.pk
+work.refresh_from_db()
 response = client.post(f"/archive/work/{work.pk}/attach/{document.pk}/", {
-    "command_key": str(uuid4()), "role": "material",
+    "command_key": str(uuid4()), "role": "material", "revision": work.revision,
 })
 assert response.status_code == 302, response.content[:4000]
 assert WorkDocument.objects.filter(document=document, work=work).count() == 2
@@ -245,32 +242,37 @@ assert WorkEventDocument.objects.filter(document=document, event__work=work).cou
 print("Runtime archive metadata, physical movement, recovery and link correction: PASS")
 
 from django.urls import reverse
-from documents.models import ArchiveBatch
 from work.models import WorkStatus
 
-batch_key = uuid4()
-batch_form = {
-    "command_key": batch_key, "direction": work.direction_id,
+registration_key = uuid4()
+originals_form = {
+    "command_key": registration_key, "direction": work.direction_id,
     "operation": work.operation_id, "priority": 1, "assignee": user.pk,
-    "already_completed": "on", "result": "Групповая регистрация",
     "originals-TOTAL_FORMS": 2, "originals-INITIAL_FORMS": 0,
 }
 for index in range(2):
-    batch_form.update({
+    originals_form.update({
         f"originals-{index}-command_key": uuid4(),
-        f"originals-{index}-original": SimpleUploadedFile(f"batch-{index}.pdf", f"batch {index}".encode()),
+        f"originals-{index}-original": SimpleUploadedFile(f"independent-{index}.pdf", f"independent {index}".encode()),
         f"originals-{index}-document_type": DocumentType.objects.get(code="act").pk,
         f"originals-{index}-role": "result",
     })
-response = client.post("/work/register/", batch_form)
+response = client.post("/work/register/", originals_form)
 assert response.status_code == 302, response.content[:4000]
-assert response.url == reverse("documents:batch", args=[batch_key])
-registration = ArchiveBatch.objects.get(pk=batch_key)
-assert not registration.active and registration.work.status == WorkStatus.COMPLETED
-assert registration.work.document_links.count() == 2
-assert ArchiveOperation.objects.filter(work=registration.work, state="done").count() == 2
-assert client.get(response.url).status_code == 200
-print("Runtime batch registration and deferred completion: PASS")
+registered = Work.objects.get(events__command_key=registration_key)
+assert response.url == reverse("work:detail", args=[registered.pk])
+assert registered.status == WorkStatus.OPEN and registered.document_links.count() == 2
+assert ArchiveOperation.objects.filter(work=registered, state="done").count() == 2
+from django.utils import timezone
+response = client.post(reverse("work:action", args=[registered.pk, "complete"]), {
+    "command_key": uuid4(), "revision": registered.revision, "completed_on": timezone.localdate(),
+    "documents": list(registered.document_links.values_list("document_id", flat=True)),
+})
+assert response.status_code == 302, response.content[:4000]
+registered.refresh_from_db()
+assert registered.status == WorkStatus.COMPLETED
+assert registered.events.get(kind="completed").document_links.count() == 2
+print("Runtime independent originals and explicit completion: PASS")
 
 from django.utils import timezone
 from work.models import EventKind

@@ -14,7 +14,7 @@ from work.models import (
 )
 
 from . import services
-from .models import AttachmentReceipt, Document
+from .models import Document
 
 
 def lock_document(document_id):
@@ -42,9 +42,6 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     digest = work_services.fingerprint({
         "link": link_id, "document": document_id, "target": target_id, "role": role, "reason": reason,
     })
-    services.check_batch_key(work.pk, actor.pk, key, mode="link", role=role)
-    if AttachmentReceipt.objects.filter(pk=key).exists():
-        raise services.ArchiveConflict("Ключ уже использован для прикрепления.")
     if work_services.replay(actor, key, EventKind.DOCUMENT_DETACHED, digest, work_id):
         return
     document = lock_document(document_id)
@@ -68,6 +65,9 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     }
     _, created = WorkDocument.objects.get_or_create(work=target, document=document, role=role)
     current.delete()
+    services.bump_link_revision(work)
+    if target.pk != work.pk and created:
+        services.bump_link_revision(target)
     services.linked_event(
         work, document, actor, EventKind.DOCUMENT_DETACHED, current.role,
         key=key, digest=digest, text=reason, changes=changes,
@@ -87,14 +87,13 @@ def add_historical(actor, work_id, document_id, key, note):
     actor = work_services.locked_actor(actor)
     role = DocumentRole.MATERIAL
     digest = work_services.fingerprint({"document": document_id, "note": note})
-    services.check_batch_key(work.pk, actor.pk, key, mode="historical", role=role)
-    if AttachmentReceipt.objects.filter(pk=key).exists():
-        raise services.ArchiveConflict("Ключ уже использован для прикрепления.")
     if work_services.replay(actor, key, EventKind.DOCUMENT_HISTORICAL, digest, work_id):
         return
     services.check_publication(work, note)
     document = lock_document(document_id)
-    WorkDocument.objects.get_or_create(work=work, document=document, role=role)
+    _, created = WorkDocument.objects.get_or_create(work=work, document=document, role=role)
+    if created:
+        services.bump_link_revision(work)
     services.linked_event(
         work, document, actor, EventKind.DOCUMENT_HISTORICAL, role, key=key, digest=digest, text=note,
     )

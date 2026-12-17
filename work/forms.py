@@ -32,7 +32,6 @@ class WorkForm(ContextFormFields, BootstrapFields, forms.ModelForm):
         super().__init__(*args, **kwargs)
         instance = self.instance
         self.anchor = None
-        self.previous_batch = None
         self.date_defaulted = False
         if self.is_bound:
             try:
@@ -46,12 +45,6 @@ class WorkForm(ContextFormFields, BootstrapFields, forms.ModelForm):
                 else:
                     anchors = anchors.filter(kind=EventKind.REGISTERED)
                 self.anchor = anchors.first()
-                if self.anchor is not None and not instance.pk:
-                    from documents.models import ArchiveBatch
-
-                    self.previous_batch = ArchiveBatch.objects.filter(
-                        pk=key, actor=actor, work_id=self.anchor.work_id,
-                    ).first()
         # Retain submitted choices only for an existing actor-owned anchor. The service
         # still compares the complete fingerprint and validates new commands under lock.
         def submitted(name):
@@ -133,9 +126,7 @@ class RegistrationForm(WorkForm):
                 return data
             if not data.get("completed_on"):
                 self.date_defaulted = True
-                previous = self.previous_batch.payload if self.previous_batch else (
-                    self.anchor.details if self.anchor else None
-                )
+                previous = self.anchor.details if self.anchor else None
                 try:
                     data["completed_on"] = services.registration_date(previous, None, True)
                 except forms.ValidationError as exc:

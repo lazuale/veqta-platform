@@ -7,7 +7,6 @@ from datetime import date
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from django.utils import timezone
 from psycopg.errors import UniqueViolation
 
@@ -161,27 +160,10 @@ def command_event(work, actor, kind, *, key, digest, text="", occurred_on=None, 
 def check_archive_idle(work):
     from documents.models import ArchiveKind, ArchiveOperation, ArchiveState
 
-    if work.archive_batches.filter(active=True).exists() or ArchiveOperation.objects.filter(
+    if ArchiveOperation.objects.filter(
         kind=ArchiveKind.PUBLISH, work=work, state=ArchiveState.PENDING,
     ).exists():
         raise ValidationError("Сначала завершите регистрацию документов или выполните сверку архива.")
-
-
-def can_finish(actor, work, registration_key=None):
-    if can_manage(actor, work):
-        return True
-    if not actor.is_active or registration_key is None:
-        return False
-    # The initial registration may record a completed fact even with a different assignee.
-    registration = work.events.filter(
-        kind=EventKind.REGISTERED, command_key=registration_key, actor=actor,
-    ).first()
-    if registration is None:
-        return False
-    assignee = registration.details["context"]["assignee"]
-    return work.assignee_id == (assignee["id"] if assignee else None) and not work.events.filter(
-        Q(kind=EventKind.ASSIGNED) | Q(kind=EventKind.EDITED, details__changes__has_key="assignee"),
-    ).exists()
 
 
 def result_originals(work):
@@ -207,9 +189,9 @@ def result_snapshot(document):
     return {"title": document.title, "filename": document.original_filename, "context": " · ".join(context)}
 
 
-def finish(work, actor, result, completed_on, *, document_ids=(), registration_key=None, key=None, digest=None):
+def finish(work, actor, result, completed_on, *, document_ids=(), initial_registration=False, key=None, digest=None):
     """Called within the transaction that locked Work and the current actor or created Work."""
-    if not can_finish(actor, work, registration_key):
+    if not (initial_registration or can_manage(actor, work)):
         raise PermissionDenied
     if work.status != WorkStatus.OPEN:
         raise ValidationError("Работа уже закрыта.")
@@ -260,7 +242,7 @@ def registration_date(previous, completed_on, date_defaulted):
     return completed_on or timezone.localdate()
 
 
-def register(actor, key, data, *, result="", completed_on=None, date_defaulted=False):
+def register(actor, key, data, *, result="", completed_on=None, date_defaulted=False, reject_replay=False):
     try:
         with transaction.atomic():
             actor, target = lock_actors(actor, data["assignee_id"])
@@ -276,6 +258,8 @@ def register(actor, key, data, *, result="", completed_on=None, date_defaulted=F
             })
             previous = replay(actor, key, EventKind.REGISTERED, digest)
             if previous:
+                if reject_replay:
+                    raise ValidationError("Работа уже зарегистрирована. Откройте её карточку.")
                 return previous
             check_assignee(target, data["assignee_id"])
             validate_context(data)
@@ -287,7 +271,7 @@ def register(actor, key, data, *, result="", completed_on=None, date_defaulted=F
                       **({"default_completed_on": completed_on.isoformat()} if date_defaulted else {}),
                   })
             if completed_on is not None or result:
-                finish(work, actor, result, completed_on, registration_key=key)
+                finish(work, actor, result, completed_on, initial_registration=True)
             return work
     except IntegrityError as exc:
         if not is_unique_violation(exc, "work_workevent_command_key_key"):
@@ -296,6 +280,8 @@ def register(actor, key, data, *, result="", completed_on=None, date_defaulted=F
             actor = locked_actor(actor)
             previous = replay(actor, key, EventKind.REGISTERED, digest)
             if previous:
+                if reject_replay:
+                    raise ValidationError("Работа уже зарегистрирована. Откройте её карточку.")
                 return previous
         raise
 

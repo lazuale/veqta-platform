@@ -6,7 +6,6 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
 from urllib.request import urlopen
 from uuid import uuid4
 
@@ -20,7 +19,6 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from directories.models import Direction, DocumentType, Operation
-from documents import batch
 from documents import services as archive
 from documents.models import Document
 from work import request_services, services
@@ -57,13 +55,6 @@ contact_work=services.register(actor,uuid4(),{**data,"subject":"Browser contact 
 WorkDocument.objects.bulk_create([WorkDocument(work=contact_work,document=d,role="result") for d in docs])
 request=request_services.register(actor,contact_work.pk,uuid4(),subject="Browser request",recipient="Synthetic",
                                   occurred_on=day,due_on=day)
-with patch("documents.batch.try_finish"):
-    deferred,deferred_work=batch.submit(actor,uuid4(),[(uuid4(),{
-        "document_type_id":dtype.pk,"role":"result","includes_result":True,"number":"DEFERRED",
-        "identifiers":[],"confirm_duplicate":False,
-    },SimpleUploadedFile("deferred.pdf",b"deferred synthetic proof"))],
-        work_data={**data,"subject":"Browser deferred fixture","identifiers":[]},completed_on=day)
-WorkDocument.objects.bulk_create([WorkDocument(work=deferred_work,document=d,role="result") for d in docs])
 server=subprocess.Popen([sys.executable,"manage.py","runserver","127.0.0.1:8765","--noreload","--insecure"],
                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 base="http://127.0.0.1:8765"
@@ -234,34 +225,41 @@ try:
             assert db(lambda:request.entries.get(command_key=key).document_links.get().document_id)==int(second_value)
         record("request-contact-picker","two pages, search, remove, retain fields and submit after error",contact_picker)
 
-        def deferred_picker():
-            goto(reverse("documents:batch",args=[deferred.pk]))
-            form=page.locator("main form").filter(has=page.locator("button[value=complete]"))
-            form.locator("[name=text]").fill("Browser deferred result")
-            form.locator("[name=completed_on]").fill(day.isoformat())
-            key=form.locator("[name=command_key]").input_value()
-            first=form.locator("input[id*='_candidate_']").first
-            first_value=first.input_value()
-            first.check()
-            before=db(lambda:deferred_work.events.count())
-            form.get_by_role("button",name="Далее").click()
-            second=form.locator("input[id*='_candidate_']").first
-            second_value=second.input_value()
-            second.check()
-            form.locator("[name=originals_q]").fill("Browser candidate")
-            form.get_by_role("button",name="Найти").click()
-            form.locator(f"input[name=documents][value='{first_value}']").uncheck()
-            form.get_by_role("button",name="Найти").click()
-            assert form.locator("[name=command_key]").input_value()==key
-            assert form.locator("[name=text]").input_value()=="Browser deferred result"
-            assert db(lambda:deferred_work.events.count())==before
-            form.locator("[name=completed_on]").fill(day.replace(year=day.year+1).isoformat())
-            form.get_by_role("button",name="Завершить работу").click()
-            assert form.locator(f"input[name=documents][value='{second_value}']").is_checked()
-            form.locator("[name=completed_on]").fill(day.isoformat())
-            form.get_by_role("button",name="Завершить работу").click()
-            assert db(lambda:Work.objects.get(pk=deferred_work.pk).status)=="completed"
-        record("deferred-picker","two pages, search, remove, retain form, error, actual completion",deferred_picker)
+        def multiple_originals():
+            goto(reverse("work:register"))
+            form=page.locator("main form")
+            form.locator("[name=direction]").select_option(str(direction.pk))
+            form.locator("[name=operation]").select_option(str(operation.pk))
+            form.locator("[name=subject]").fill("Browser independent originals")
+            form.locator("#archive-file-picker").set_input_files([
+                {"name":"one.pdf","mimeType":"application/pdf","buffer":b"browser first independent original"},
+                {"name":"remove.pdf","mimeType":"application/pdf","buffer":b"not registered"},
+                {"name":"two.pdf","mimeType":"application/pdf","buffer":b"browser second independent original"},
+            ])
+            rows=form.locator("[data-original-row]")
+            assert rows.count()==3
+            rows.nth(1).locator("[data-remove-file]").click()
+            assert rows.count()==2
+            for index in range(2):
+                rows.nth(index).locator('select[name$="-document_type"]').select_option(str(dtype.pk))
+                rows.nth(index).locator('select[name$="-role"]').select_option("result")
+            form.get_by_role("button",name="Зарегистрировать").click()
+            def registered():
+                item=Work.objects.get(subject="Browser independent originals")
+                return item.pk,item.status,list(item.document_links.values_list("document__original_filename",flat=True))
+            pk,status,names=db(registered)
+            assert status=="open" and set(names)=={"one.pdf","two.pdf"}
+            goto(reverse("work:action",args=[pk,"complete"]))
+            completion=page.locator("main form")
+            completion.locator("[name=completed_on]").fill(day.isoformat())
+            for option in completion.locator("input[name=documents]").all():
+                option.check()
+            completion.get_by_role("button",name="Подтвердить").click()
+            def completed():
+                item=Work.objects.get(pk=pk)
+                return item.status,item.events.get(kind="completed").document_links.count()
+            assert db(completed)==("completed",2)
+        record("independent-originals","multiple browser files, removal and reindexing, open Work, explicit completion",multiple_originals)
         browser.close()
 finally:
     server.terminate()

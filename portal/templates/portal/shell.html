@@ -37,7 +37,7 @@
     </nav>
   </aside>
   <main id="main-content" class="veqta-main" tabindex="-1">
-    <div class="veqta-page">{% block content %}{% endblock %}</div>
+    <div class="veqta-page">{% for message in messages %}<p class="text-body-secondary mb-3" role="status">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</div>
   </main>
 </div>
 {% endblock %}

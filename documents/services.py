@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import date
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, connection, transaction
+from django.db import connection, transaction
 from django.db.models import Value
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -29,7 +29,6 @@ from .models import (
     ArchiveKind,
     ArchiveOperation,
     ArchiveState,
-    AttachmentReceipt,
     Document,
     DocumentCorrectionReceipt,
     DocumentEvent,
@@ -114,13 +113,19 @@ def linked_event(work, document, actor, kind, role, *, key=None, digest=None, te
     WorkEventDocument.objects.create(event=entry, document=document)
 
 
-def record_link(work, document, actor, role, *, note=None):
+def bump_link_revision(work):
+    work.revision += 1
+    work.save(update_fields=["revision"])
+
+
+def record_link(work, document, actor, role, *, note=None, key=None, digest=None):
     WorkDocument.objects.create(work=work, document=document, role=role)
     linked_event(
         work, document, actor,
         EventKind.DOCUMENT_HISTORICAL if note is not None else EventKind.DOCUMENT_ATTACHED,
-        role, text=note or "",
+        role, text=note or "", key=key, digest=digest,
     )
+    bump_link_revision(work)
 
 
 def validate_existing(operation, actor, work_id, digest):
@@ -182,10 +187,9 @@ def restore_dates(data):
 
 
 @transaction.atomic(durable=True)
-def reserve(actor, work_id, key, data, size, sha256, digest, *, note=None, batch_id=None):
+def reserve(actor, work_id, key, data, size, sha256, digest, *, note=None):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor = work_services.locked_actor(actor)
-    check_batch_key(work_id, actor.pk, key, batch_id=batch_id, mode="publish", role=data["role"])
     check_publication(work, note)
     choices = checked_classifiers(data)
     now = timezone.now()
@@ -249,21 +253,14 @@ def finish_operation(operation, archive, staging):
     return operation.document
 
 
-def check_batch_key(work_id, actor_id, key, **options):
-    from .batch import authorize_item
-
-    return authorize_item(work_id, actor_id, key, **options)
-
-
-def publication_fingerprint(data, size, sha256, *, note=None, batch_id=None):
+def publication_fingerprint(data, size, sha256, *, note=None):
     return work_services.fingerprint({
         "data": data, "size": size, "sha256": sha256,
         **({"historical_note": note} if note is not None else {}),
-        **({"batch": str(batch_id)} if batch_id is not None else {}),
     })
 
 
-def register(actor, work_id, key, data, upload, *, inspected=None, note=None, batch_id=None):
+def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
     if not actor.is_active:
         raise PermissionDenied
     note = historical_note(note)
@@ -272,19 +269,7 @@ def register(actor, work_id, key, data, upload, *, inspected=None, note=None, ba
     size, sha256 = inspected if inspected else storage.inspect_upload(upload)
     data = {**data, "original_filename": upload.name}
     with operation_lock(key):
-        item = check_batch_key(work_id, actor.pk, key, batch_id=batch_id, mode="publish", role=data["role"])
-        digest = publication_fingerprint(
-            data, size, sha256, note=note,
-            batch_id=batch_id if item is not None and "operation_key" in item else None,
-        )
-        if item is not None:
-            from .batch import expected_publication
-
-            _, expected = expected_publication(batch_id, item)
-            if digest != expected:
-                raise ArchiveConflict("Публикация не соответствует намерению строки регистрации.")
-        if AttachmentReceipt.objects.filter(pk=key).exists():
-            raise ArchiveConflict("Ключ уже использован для прикрепления.")
+        digest = publication_fingerprint(data, size, sha256, note=note)
         operation = ArchiveOperation.objects.filter(pk=key).first()
         if operation:
             validate_existing(operation, actor, work_id, digest)
@@ -303,7 +288,7 @@ def register(actor, work_id, key, data, upload, *, inspected=None, note=None, ba
                 created = storage.stage_upload(staging, key.hex, upload, size, sha256)
                 try:
                     operation = reserve(
-                        actor, work_id, key, data, size, sha256, digest, note=note, batch_id=batch_id,
+                        actor, work_id, key, data, size, sha256, digest, note=note,
                     )
                 except (ValidationError, PermissionDenied):
                     if created:
@@ -350,82 +335,23 @@ def recover(key):
             return ArchiveState.DONE
 
 
-def attachment_replay(actor, work_id, document_id, key, role):
-    receipt = AttachmentReceipt.objects.filter(pk=key).first()
-    if receipt is not None:
-        if (receipt.actor_id, receipt.work_id, receipt.document_id, receipt.role) != (
-            actor.pk, work_id, document_id, role,
-        ):
-            raise ArchiveConflict("Ключ прикрепления уже использован для другого запроса.")
-        return True
-    digest = work_services.fingerprint({"document": document_id, "role": role})
-    return work_services.replay(actor, key, EventKind.DOCUMENT_ATTACHED, digest, work_id)
-
-
-def attach(actor, work_id, document_id, key, role, *, batch_id=None):
+@transaction.atomic
+def attach(actor, work_id, document_id, key, role, *, revision):
     check_role(role)
-    with operation_lock(key):
-        try:
-            with transaction.atomic():
-                work = Work.objects.select_for_update().get(pk=work_id)
-                actor = work_services.locked_actor(actor)
-                item = check_batch_key(
-                    work_id, actor.pk, key, batch_id=batch_id, mode="reuse",
-                    role=role, document_id=document_id,
-                )
-                operation = ArchiveOperation.objects.filter(pk=key).first()
-                if operation is not None and (
-                    batch_id is None or operation.state != ArchiveState.ABORTED
-                    or operation.kind != ArchiveKind.PUBLISH or operation.work_id != work_id
-                    or operation.actor_id != actor.pk
-                ):
-                    raise ArchiveConflict("Ключ уже использован для архивной операции.")
-                if item is not None and not AttachmentReceipt.objects.filter(pk=key).exists():
-                    if WorkEvent.objects.filter(command_key=key).exists():
-                        raise ArchiveConflict("Ключ уже использован для другой команды.")
-                elif attachment_replay(actor, work_id, document_id, key, role):
-                    return
-                check_work(work)
-                document = Document.objects.select_for_update(of=("self",)).select_related("document_type").get(
-                    pk=document_id,
-                )
-                if item is not None and (document.size_bytes, document.sha256) != (item["size"], item["sha256"]):
-                    raise ArchiveConflict("Оригинал не соответствует намерению строки регистрации.")
-                AttachmentReceipt.objects.create(
-                    id=key, actor=actor, work=work, document=document, role=role,
-                )
-                if not WorkDocument.objects.filter(work=work, document=document, role=role).exists():
-                    record_link(work, document, actor, role)
-        except IntegrityError as exc:
-            if not work_services.is_unique_violation(exc, "documents_attachmentreceipt_pkey"):
-                raise
-            if not attachment_replay(actor, work_id, document_id, key, role):
-                raise
-
-
-def abandon_publication(actor, work_id, key):
-    """Release an unpublished batch item without touching an archive entry."""
-    with operation_lock(key):
-        operation = ArchiveOperation.objects.filter(pk=key).first()
-        if operation is None:
-            return
-        if operation.kind != ArchiveKind.PUBLISH or operation.actor_id != actor.pk or operation.work_id != work_id:
-            raise ArchiveConflict("Ключ регистрации уже используется другой операцией.")
-        if operation.state == ArchiveState.ABORTED:
-            return
-        if operation.state != ArchiveState.PENDING:
-            raise ArchiveConflict("Оригинал уже зарегистрирован.")
-        with storage.storage_roots() as (archive, staging):
-            if storage.archive_file_exists(archive, operation.target_path):
-                raise ArchiveConflict(
-                    "По архивному пути уже есть файл. Сначала выполните сверку публикации."
-                )
-            try:
-                storage.discard_staged(staging, key.hex, operation.size_bytes, operation.sha256)
-            except FileNotFoundError:
-                pass
-            mark_aborted(operation, "Пользователь подтвердил отказ от неопубликованного оригинала.")
-
+    work = Work.objects.select_for_update().get(pk=work_id)
+    actor = work_services.locked_actor(actor)
+    check_work(work)
+    work_services.check_revision(work, revision)
+    if WorkEvent.objects.filter(command_key=key).exists():
+        raise ArchiveConflict("Ключ операции уже использован для другого действия.")
+    document = Document.objects.select_for_update(of=("self",)).select_related("document_type").get(
+        pk=document_id,
+    )
+    if WorkDocument.objects.filter(work=work, document=document, role=role).exists():
+        return False
+    record_link(work, document, actor, role, key=key,
+                digest=work_services.fingerprint({"document": document_id, "role": role}))
+    return True
 
 
 def mark_aborted(operation, reason):
@@ -437,21 +363,10 @@ def mark_aborted(operation, reason):
     return ArchiveState.ABORTED
 
 
-def abort_pending(key, reason, *, batch=None):
+def abort_pending(key, reason):
     """Stop an unpublished operation under its existing recovery lock."""
     with operation_lock(key):
-        if batch is None:
-            operation = ArchiveOperation.objects.get(pk=key)
-        else:
-            operation = ArchiveOperation.objects.filter(pk=key).first()
-            if operation is None:
-                return None
-            if (operation.kind, operation.work_id, operation.actor_id) != (
-                ArchiveKind.PUBLISH, batch.work_id, batch.actor_id,
-            ):
-                raise ArchiveConflict("Намерение не принадлежит этой регистрации.")
-            if operation.state != ArchiveState.PENDING:
-                return operation.state
+        operation = ArchiveOperation.objects.get(pk=key)
         if operation.state == ArchiveState.ABORTED:
             return ArchiveState.ABORTED
         if operation.state != ArchiveState.PENDING:

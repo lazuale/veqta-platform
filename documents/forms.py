@@ -1,4 +1,4 @@
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from django import forms
 from django.conf import settings
@@ -9,7 +9,7 @@ from directories.models import DocumentType
 from portal.forms import BootstrapFields
 from work.models import DocumentRole
 
-from .models import ArchiveBatch, Document
+from .models import Document
 
 
 def submitted_classifiers(data):
@@ -130,6 +130,7 @@ class LinkCorrectionForm(BootstrapFields, forms.Form):
 
 
 class AttachForm(BootstrapFields, forms.Form):
+    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     role = forms.ChoiceField(label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL)
 
@@ -142,20 +143,15 @@ class ArchiveFilterForm(BootstrapFields, ContextFilterForm):
     number = forms.CharField(label="Номер или идентификатор", required=False, max_length=255)
 
 
-class BatchOriginalForm(OriginalForm):
-    includes_result = forms.BooleanField(label="Включить в результат выполнения", required=False)
+class OriginalRowForm(OriginalForm):
 
     own_organizations = forms.BooleanField(label="Уточнить организации", required=False)
     own_sites = forms.BooleanField(label="Уточнить участки", required=False)
     own_period = forms.BooleanField(label="Уточнить отчётный период", required=False)
     own_subject = forms.BooleanField(label="Уточнить предмет", required=False)
 
-    class Meta(OriginalForm.Meta):
-        fields = tuple(field for field in OriginalForm.Meta.fields if field != "confirm_duplicate")
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields.pop("confirm_duplicate")
         self.fields["direction"].required = False
         self.fields["direction"].empty_label = "Как в работе"
 
@@ -165,8 +161,7 @@ class BatchOriginalForm(OriginalForm):
     def payload(self):
         data = self.cleaned_data
         values = self.document_payload()
-        if data["includes_result"]:
-            values["includes_result"] = True
+        values["confirm_duplicate"] = data["confirm_duplicate"]
         if data["direction"]:
             values["direction_id"] = data["direction"].pk
         for name in ("organizations", "sites"):
@@ -179,55 +174,39 @@ class BatchOriginalForm(OriginalForm):
         return values
 
 
-class BaseBatchFormSet(forms.BaseFormSet):
-    def __init__(self, *args, retained=None, **kwargs):
-        self.retained = retained or {}
-        super().__init__(*args, **kwargs)
-
-    def get_form_kwargs(self, index):
-        kwargs = super().get_form_kwargs(index)
-        if self.is_bound and index is not None:
-            key = self.data.get(f"{self.add_prefix(index)}-command_key")
-            try:
-                key = str(UUID(str(key)))
-            except ValueError:
-                return kwargs
-            kwargs["retained"] = self.retained.get(key)
-        return kwargs
-
+class OriginalFormSet(forms.BaseFormSet):
     def clean(self):
         super().clean()
         if any(self.errors):
             return
-        expected = sum(bool(form.cleaned_data.get("original")) for form in self.forms)
+        rows = [form.cleaned_data for form in self.forms if form.has_changed()]
+        expected = sum(bool(row.get("original")) for row in rows)
         received = sum(len(self.files.getlist(name)) for name in self.files)
         if expected != received:
             raise forms.ValidationError("Для каждого выбранного файла нужна одна строка регистрации.")
+        keys = [row["command_key"] for row in rows]
+        if len(set(keys)) != len(keys):
+            raise forms.ValidationError("Две строки используют один ключ регистрации.")
+        sizes = [row["original"].size for row in rows]
+        if any(size <= 0 or size > settings.ARCHIVE_MAX_UPLOAD_BYTES for size in sizes):
+            raise forms.ValidationError("Недопустимый размер файла.")
+        if sum(sizes) > settings.ARCHIVE_BATCH_MAX_BYTES:
+            raise forms.ValidationError("Суммарный размер оригиналов превышает 250 МиБ.")
 
 
-def batch_formset(request):
+def original_formset(request):
     limit = settings.ARCHIVE_BATCH_MAX_FILES
     formset_class = forms.formset_factory(
-        BatchOriginalForm, formset=BaseBatchFormSet, extra=1,
+        OriginalRowForm, formset=OriginalFormSet, extra=1,
         max_num=limit, absolute_max=limit, validate_max=True,
     )
     if request.method != "POST":
         return formset_class(prefix="originals")
     data = request.POST
     if "originals-TOTAL_FORMS" not in data and not request.FILES:
-        # Keep the existing work-only POST contract usable.
         data = data.copy()
         data.update({"originals-TOTAL_FORMS": "0", "originals-INITIAL_FORMS": "0"})
-    retained = {}
-    try:
-        key = UUID(str(data.get("command_key", "")))
-    except ValueError:
-        pass
-    else:
-        previous = ArchiveBatch.objects.filter(pk=key, actor=request.user).first()
-        if previous is not None:
-            retained = {item["key"]: item["data"] for item in previous.payload["items"]}
-    return formset_class(data, request.FILES, prefix="originals", retained=retained)
+    return formset_class(data, request.FILES, prefix="originals")
 
 
 def selected_originals(formset):
@@ -235,20 +214,3 @@ def selected_originals(formset):
         (form.cleaned_data["command_key"], form.payload(), form.cleaned_data["original"])
         for form in formset if form.has_changed()
     ]
-
-
-class BatchKeyForm(forms.Form):
-    command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
-
-
-class BatchItemForm(BootstrapFields, forms.Form):
-    original = forms.FileField(label="Исходный файл", required=False)
-    confirm = forms.BooleanField(label="Зарегистрировать как отдельный оригинал", required=False)
-    reuse = forms.IntegerField(min_value=1, required=False)
-    action = forms.ChoiceField(choices=[(name, name) for name in ("retry", "reuse", "discard")])
-
-    def clean(self):
-        data = super().clean()
-        if data.get("action") == "reuse" and not data.get("reuse"):
-            self.add_error("reuse", "Выберите архивный оригинал.")
-        return data
