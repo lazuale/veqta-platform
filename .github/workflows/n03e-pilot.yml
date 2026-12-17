@@ -1,4 +1,4 @@
-name: N03-E isolated PostgreSQL pilot
+name: N03-E isolated PostgreSQL main
 on:
   push:
     branches: [diagnostic/n03-e-postgresql]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   pilot:
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -20,7 +20,7 @@ jobs:
           printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/n03e.sources
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-19 postgresql-client-19 python3-psycopg
-      - name: Synthetic diagnostic pilot
+      - name: Synthetic diagnostic main
         run: |
           mkdir -p "$RUNNER_TEMP/n03e"
           PGDATA="$(mktemp -d /tmp/veqta-n03e-pg.XXXXXX)"
@@ -29,18 +29,18 @@ jobs:
           sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p 55439 -c fsync=on -c shared_buffers=128MB" -w start
           trap 'sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
           set -o pipefail
-          /usr/bin/python3 diagnostics/n03e/pilot.py "$RUNNER_TEMP/n03e" | tee "$RUNNER_TEMP/n03e/run.log"
+          /usr/bin/python3 diagnostics/n03e/main.py "$RUNNER_TEMP/n03e" | tee "$RUNNER_TEMP/n03e/run.log"
       - name: Primary evidence
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/n03e"
-          cp diagnostics/n03e/pilot.py "$RUNNER_TEMP/n03e/"
+          cp diagnostics/n03e/main.py "$RUNNER_TEMP/n03e/"
           cp .github/workflows/n03e-pilot.yml "$RUNNER_TEMP/n03e/"
           cd "$RUNNER_TEMP/n03e"
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: n03e-pilot
+          name: n03e-main
           path: ${{ runner.temp }}/n03e
           retention-days: 30
