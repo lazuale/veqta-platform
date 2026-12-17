@@ -16,7 +16,6 @@ from .models import (
     RequestEntryDocument,
     RequestStatus,
     ResponseKind,
-    Work,
     WorkStatus,
 )
 
@@ -32,15 +31,6 @@ def lock_originals(work, document_ids):
     if len(documents) != len(document_ids):
         raise ValidationError("Выберите зарегистрированные оригиналы этой работы.")
     return documents
-
-
-def lock_context(actor, work_id, request_id=None):
-    work = Work.objects.select_for_update().get(pk=work_id)
-    actor = services.locked_actor(actor)
-    request = None
-    if request_id is not None:
-        request = Request.objects.select_for_update().get(pk=request_id, work=work)
-    return work, actor, request
 
 
 def check_date(occurred_on, now, first_sent=None):
@@ -107,7 +97,7 @@ def write_contact(request, actor, key, kind, response_kind, occurred_on, now, te
 def register(
     actor, work_id, key, *, subject, recipient, occurred_on, due_on, text="", document_ids=()
 ):
-    work, actor, _ = lock_context(actor, work_id)
+    work, actor, _ = services.lock_work_request(actor, work_id)
     subject, recipient = identity(subject, recipient)
     text, document_ids = text.strip(), sorted(set(document_ids))
     check_contact_key(key)
@@ -144,7 +134,7 @@ def contact(
     text="",
     document_ids=(),
 ):
-    work, actor, request = lock_context(actor, work_id, request_id)
+    work, actor, request = services.lock_work_request(actor, work_id, request_id)
     text, document_ids = text.strip(), sorted(set(document_ids))
     check_contact_key(key)
     waiting = work.status == WorkStatus.OPEN and request.status == RequestStatus.WAITING
@@ -204,6 +194,7 @@ def cancel(work, request, actor, now, cancellation_kind, reason, *, key=None, vi
         request=request,
         key=key,
         text=reason,
+        recorded_at=now,
         details={"cancellation_kind": cancellation_kind, "via_work": via_work},
     )
 
@@ -217,7 +208,7 @@ def cancel_waiting(work, actor, cancellation_kind, reason, now):
 
 @transaction.atomic
 def change(actor, work_id, request_id, key, kind, *, reason, **data):
-    work, actor, request = lock_context(actor, work_id, request_id)
+    work, actor, request = services.lock_work_request(actor, work_id, request_id)
     reason = reason.strip()
     if not services.can_manage(actor, work):
         raise PermissionDenied

@@ -13,9 +13,7 @@ from .models import (
     EventKind,
     Reminder,
     ReminderResolution,
-    Request,
     RequestStatus,
-    Work,
     WorkStatus,
 )
 
@@ -31,17 +29,6 @@ def check_parents(work, request):
         raise CommandConflict("Напоминания обрабатываются в открытой работе.")
     if request is not None and request.status != RequestStatus.WAITING:
         raise CommandConflict("По этому запросу уже не ожидается ответ.")
-
-
-def lock_parents(actor, work_id, request_id):
-    work = Work.objects.select_for_update().get(pk=work_id)
-    actor = services.locked_actor(actor)
-    request = None
-    if request_id is not None:
-        request = Request.objects.select_for_update().filter(pk=request_id, work=work).first()
-        if request is None:
-            raise ValidationError("Запрос не принадлежит этой работе.")
-    return work, actor, request
 
 
 def schedule(remind_at, text):
@@ -68,7 +55,7 @@ def write_event(work, reminder, actor, kind, now, *, key=None, text="", details=
 
 @transaction.atomic
 def create(actor, work_id, key, *, remind_at, text="", request_id=None):
-    work, actor, request = lock_parents(actor, work_id, request_id)
+    work, actor, request = services.lock_work_request(actor, work_id, request_id)
     remind_at, text = schedule(remind_at, text)
     kind = EventKind.REMINDER_CREATED
     services.check_command_key(key)
@@ -102,7 +89,7 @@ def lock_reminder(actor, work_id, reminder_id):
     request_id = Reminder.objects.values_list("request_id", flat=True).get(
         pk=reminder_id, work_id=work_id
     )
-    work, actor, request = lock_parents(actor, work_id, request_id)
+    work, actor, request = services.lock_work_request(actor, work_id, request_id)
     reminder = Reminder.objects.select_for_update().get(pk=reminder_id, work=work)
     return work, actor, request, reminder
 

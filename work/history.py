@@ -55,9 +55,9 @@ def prepare_event_history(event):
                 event.history_context[field] = text
                 event.history_incomplete |= not valid
             start, end = context.get("period_start"), context.get("period_end")
-            if (start is None) != (end is None):
-                event.history_incomplete = True
-            elif isinstance(start, str) and isinstance(end, str) and start > end:
+            if (start is None) != (end is None) or (
+                isinstance(start, str) and isinstance(end, str) and start > end
+            ):
                 event.history_incomplete = True
         else:
             event.history_incomplete = True

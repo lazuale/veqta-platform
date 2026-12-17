@@ -98,11 +98,12 @@ def register(request):
                     "Сначала зарегистрируйте оригиналы, затем явно завершите работу.",
                 )
             else:
+                payload = form.payload()
                 try:
                     work = services.register(
                         request.user,
                         form.cleaned_data["command_key"],
-                        form.payload(),
+                        payload,
                         result=form.cleaned_data["result"],
                         completed_on=form.cleaned_data.get("completed_on"),
                     )
@@ -118,7 +119,7 @@ def register(request):
                             work,
                             rows,
                             context={
-                                name: form.payload()[name]
+                                name: payload[name]
                                 for name in (
                                     "direction_id",
                                     "organizations",

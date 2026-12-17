@@ -3,14 +3,19 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 
-from common.context import classifier_ids, lock_choices, locked_context
+from common.context import (
+    classifier_ids,
+    context_snapshot,
+    lock_choices,
+    locked_context,
+    saved_reference,
+)
 from common.identifiers import normalized_identifier
 from directories.models import DocumentType
 from work import services as work_services
 
 from . import services
 from .models import (
-    Document,
     DocumentEvent,
     DocumentEventKind,
     DocumentIdentifier,
@@ -49,7 +54,7 @@ def check_revision(document, revision):
 
 def locked_document(actor, document_id):
     actor = work_services.locked_actor(actor)
-    document = Document.objects.select_for_update().get(pk=document_id)
+    document = services.lock_document(document_id)
     if not can_correct(actor, document):
         raise PermissionDenied
     return actor, document
@@ -66,20 +71,12 @@ def checked_classifiers(document, data):
 
 
 def readable_values(document):
-    def reference(item):
-        return {"id": item.pk, "name": str(item)}
-
     return {
-        **{
-            name: value.isoformat()
-            if name in ("period_start", "period_end", "document_date") and value
-            else value
-            for name, value in current_values(document).items()
-        },
-        "direction": reference(document.direction),
-        "document_type": reference(document.document_type),
-        "organizations": [reference(item) for item in document.organizations.order_by("pk")],
-        "sites": [reference(item) for item in document.sites.order_by("pk")],
+        **context_snapshot(document),
+        "document_type": saved_reference(document.document_type),
+        "number": document.number,
+        "document_date": document.document_date.isoformat() if document.document_date else None,
+        "identifiers": sorted(document.identifiers.values_list("value", flat=True)),
     }
 
 

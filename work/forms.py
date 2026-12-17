@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from common.context import ContextFilterForm, ContextFormFields, usable_choices
-from common.forms import BootstrapFields
+from common.forms import BootstrapFields, date_field
 from common.identifiers import IdentifierField
 
 from . import services
@@ -87,11 +87,7 @@ class RegistrationForm(WorkForm):
     result = forms.CharField(
         label="Результат", required=False, widget=forms.Textarea(attrs={"rows": 3})
     )
-    completed_on = forms.DateField(
-        label="Дата выполнения",
-        required=False,
-        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
-    )
+    completed_on = date_field("Дата выполнения", required=False)
 
     def clean(self):
         data = super().clean()
@@ -140,11 +136,7 @@ class CompleteForm(OriginalPickerForm, ActionForm):
             "invalid_choice": "Выберите оригиналы этой работы с назначением «Результат»."
         },
     )
-    completed_on = forms.DateField(
-        label="Дата выполнения",
-        initial=timezone.localdate,
-        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
-    )
+    completed_on = date_field("Дата выполнения", initial=timezone.localdate)
 
     def __init__(self, *args, work, **kwargs):
         super().__init__(*args, work=work, **kwargs)
