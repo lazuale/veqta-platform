@@ -14,17 +14,6 @@ from work.models import (
 )
 
 from . import services
-from .models import Document
-
-
-def lock_document(document_id):
-    return (
-        Document.objects.select_for_update(of=("self",))
-        .select_related("document_type")
-        .get(
-            pk=document_id,
-        )
-    )
 
 
 @transaction.atomic
@@ -46,7 +35,7 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     if any(not work_services.can_manage(actor, item) for item in works.values()):
         raise PermissionDenied
     work_services.check_command_key(key)
-    document = lock_document(document_id)
+    document = services.lock_document(document_id)
     current = WorkDocument.objects.filter(work=work, document=document, pk=link_id).first()
     if current is None or (work_id == target_id and current.role == role):
         raise services.ArchiveConflict("Связь уже исправлена или назначение совпадает.")
@@ -111,7 +100,7 @@ def add_historical(actor, work_id, document_id, key, note):
     role = DocumentRole.MATERIAL
     work_services.check_command_key(key)
     services.check_publication(work, note)
-    document = lock_document(document_id)
+    document = services.lock_document(document_id)
     _, created = WorkDocument.objects.get_or_create(work=work, document=document, role=role)
     if created:
         services.bump_link_revision(work)

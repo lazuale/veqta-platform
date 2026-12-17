@@ -23,9 +23,6 @@ class ReminderActionForm(BootstrapFields, forms.Form):
                 expected_at=reminder.remind_at.isoformat(), expected_text=reminder.text
             )
 
-    def payload(self):
-        return {name: value for name, value in self.cleaned_data.items() if name != "command_key"}
-
 
 class ReminderScheduleForm(ReminderActionForm):
     control_date = date_field("Дата контроля", initial=timezone.localdate)
@@ -53,13 +50,6 @@ class ReminderScheduleForm(ReminderActionForm):
             except forms.ValidationError as exc:
                 self.add_error("control_time", exc)
         return data
-
-    def payload(self):
-        return {
-            name: value
-            for name, value in super().payload().items()
-            if name not in ("control_date", "control_time")
-        }
 
 
 class ReminderStopForm(ReminderActionForm):

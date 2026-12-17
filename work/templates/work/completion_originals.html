@@ -2,7 +2,11 @@
 {% if originals %}
 <ul class="mb-0 mt-2">
   {% for document_id, snapshot in originals %}
-  <li class="text-break"><a href="{% url 'documents:detail' document_id %}">{% if snapshot %}{{ snapshot.title }} · {{ snapshot.filename }}{% else %}Оригинал №{{ document_id }}{% endif %}</a>{% if snapshot.context %}<div class="small text-body-secondary">{{ snapshot.context }}</div>{% endif %}</li>
+  <li class="text-break">
+    <a href="{% url 'documents:detail' document_id %}">{% if snapshot %}{{ snapshot.title }} · {{ snapshot.filename }}{% else %}Оригинал №{{ document_id }}{% endif %}</a>
+    {% if snapshot %}<div class="small text-body-secondary">{{ snapshot.context }}</div>
+    {% else %}<div class="small text-danger" role="alert">Исторические реквизиты оригинала не подтверждены: снимок отсутствует или некорректен.</div>{% endif %}
+  </li>
   {% endfor %}
 </ul>
 {% endif %}

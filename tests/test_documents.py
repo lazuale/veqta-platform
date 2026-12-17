@@ -15,7 +15,7 @@ from django.core.management import call_command
 from django.db import IntegrityError, OperationalError, connection, connections, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TransactionTestCase
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from directories.models import Direction, DocumentType, Operation, Organization, Site
@@ -104,9 +104,21 @@ class ArchiveFixture:
         return document
 
     def upload_url(self):
-        return reverse("documents:register", args=[self.work.pk])
+        return reverse("documents:register_originals", args=[self.work.pk])
 
     def form_data(self, key, **overrides):
+        data = self.historical_form_data(key, **overrides)
+        context = ("direction", "organizations", "sites", "period_start", "period_end", "subject")
+        for field in context:
+            if field not in overrides and f"{field}_id" not in overrides:
+                data.pop(field)
+        return {
+            "originals-TOTAL_FORMS": 1,
+            "originals-INITIAL_FORMS": 0,
+            **{f"originals-0-{name}": value for name, value in data.items()},
+        }
+
+    def historical_form_data(self, key, **overrides):
         data = self.data(**overrides)
         data["direction"] = data.pop("direction_id")
         data["document_type"] = data.pop("document_type_id")
@@ -137,27 +149,22 @@ class ArchiveFixture:
 
 
 class ArchiveTests(ArchiveFixture, TransactionTestCase):
+    def test_removed_registration_route_has_no_alias(self):
+        with self.assertRaises(NoReverseMatch):
+            reverse("documents:register", args=[self.work.pk])
+        old_url = f"/archive/work/{self.work.pk}/register/"
+        self.assertEqual(self.client.get(old_url).status_code, 404)
+        self.assertEqual(self.client.post(old_url, self.form_data(uuid4())).status_code, 404)
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(ArchiveOperation.objects.exists())
+
     def test_registration_inherits_complete_context_and_keeps_independent_snapshot(self):
-        form = self.client.get(self.upload_url()).context["form"]
-        for field in (
-            "direction",
-            "organizations",
-            "sites",
-            "period_start",
-            "period_end",
-            "subject",
-        ):
-            self.assertEqual(
-                form.initial[field],
-                {
-                    "direction": self.direction.pk,
-                    "organizations": [item.pk for item in self.organizations],
-                    "sites": [item.pk for item in self.sites],
-                    "period_start": self.period_start,
-                    "period_end": self.period_end,
-                    "subject": self.work.subject,
-                }[field],
-            )
+        response = self.client.get(self.upload_url())
+        self.assertEqual(response.status_code, 200)
+        formset = response.context["originals"]
+        self.assertEqual(formset.total_form_count(), 1)
+        self.assertIsNone(formset.forms[0]["direction"].value())
+        self.assertContains(response, "Архивные реквизиты наследуются из работы.")
         response = self.client.post(
             self.upload_url(), self.form_data(uuid4(), subject="Архивное уточнение")
         )
@@ -327,6 +334,28 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(first.sha256, second.sha256)
         self.assertNotEqual(first.relative_path, second.relative_path)
         self.assertTrue((self.archive / first.relative_path).is_file())
+
+    def test_document_lock_does_not_lock_related_document_type(self):
+        document = self.upload()
+        another = self.make_work()
+
+        def attach():
+            try:
+                return services.attach(
+                    self.actor,
+                    another.pk,
+                    document.pk,
+                    uuid4(),
+                    "material",
+                    revision=another.revision,
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+            DocumentType.objects.select_for_update().get(pk=document.document_type_id)
+            self.assertTrue(pool.submit(attach).result(timeout=10))
+        self.assertTrue(another.document_links.filter(document=document, role="material").exists())
 
     def test_reuse_keeps_one_original_and_one_link_per_role(self):
         document = self.upload()
@@ -1052,7 +1081,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         snapshot = [getattr(self.work, field) for field in fields]
         self.client.force_login(get_user_model().objects.create_user(username="ordinary-employee"))
         url = reverse("documents:historical_register", args=[self.work.pk])
-        data = self.form_data(uuid4(), role="material")
+        data = self.historical_form_data(uuid4(), role="material")
         data.update(
             note="Получен после закрытия", original=SimpleUploadedFile("Дополнение.pdf", b"new")
         )

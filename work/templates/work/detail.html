@@ -24,12 +24,14 @@
     {% elif manageable %}<a class="btn btn-outline-secondary" href="{% url 'work:action' work.pk 'reopen' %}">Возобновить</a>{% endif %}
   </div>
 </section>
-{% if result %}
+{% if work.status == "completed" %}
 <section class="veqta-panel p-3 mb-3">
   <h2>Результат</h2>
+  {% if result %}
   <p class="text-body-secondary">Выполнено {{ result.occurred_on|date:"d.m.Y" }} · {{ result.actor }}</p>
   {% if result.text %}<p>{{ result.text|linebreaksbr }}</p>{% endif %}
   {% include "work/completion_originals.html" with completion=result only %}
+  {% else %}<p class="text-danger" role="alert">Нарушена полнота истории: событие завершения работы отсутствует. Исторический результат не подтверждён.</p>{% endif %}
 </section>
 {% endif %}
 {% include "documents/work_links.html" %}

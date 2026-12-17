@@ -25,7 +25,6 @@ from .forms import (
     HistoricalAttachForm,
     HistoricalOriginalForm,
     LinkCorrectionForm,
-    OriginalForm,
     original_formset,
     selected_originals,
 )
@@ -92,18 +91,17 @@ def index(request, work_pk=None, historical=False):
 
 @login_required
 @require_http_methods(["GET", "POST"])
-def register(request, work_pk, historical=False):
+def historical_register(request, work_pk):
     work = get_object_or_404(
         Work.objects.prefetch_related("organizations", "sites"),
         pk=work_pk,
     )
     post = request.method == "POST"
-    if not post and (work.status == WorkStatus.OPEN) == historical:
+    if not post and work.status == WorkStatus.OPEN:
         return render(
-            request, "documents/closed.html", {"work": work, "historical": historical}, status=409
+            request, "documents/closed.html", {"work": work, "historical": True}, status=409
         )
-    form_type = HistoricalOriginalForm if historical else OriginalForm
-    form = form_type(
+    form = HistoricalOriginalForm(
         request.POST if post else None,
         request.FILES if post else None,
         context_source=work,
@@ -118,7 +116,7 @@ def register(request, work_pk, historical=False):
                 form.cleaned_data["command_key"],
                 form.payload(),
                 form.cleaned_data["original"],
-                note=form.cleaned_data.get("note"),
+                note=form.cleaned_data["note"],
             )
         except services.DuplicateOriginal as exc:
             duplicates = exc.documents
@@ -150,7 +148,6 @@ def register(request, work_pk, historical=False):
             "work": work,
             "form": form,
             "duplicates": duplicates,
-            "historical": historical,
             "show_confirmation": duplicates or bool(request.POST.get("confirm_duplicate")),
         },
         status=status,
