@@ -25,3 +25,12 @@ def control_return(request):
     if "control" in request.GET:
         return reverse("control_facts", query=QueryDict(request.GET["control"]))
     return None
+
+
+def request_location(work_id, request_id, *, query=None, contact=None):
+    return reverse(
+        "work:detail",
+        args=[work_id],
+        query={**(query or {}), "request": request_id},
+        fragment=f"contact-{contact}" if contact else f"request-{request_id}",
+    )

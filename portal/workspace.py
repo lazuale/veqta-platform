@@ -6,8 +6,8 @@ from django.db.models.functions import Cast, TruncDate
 from django.urls import reverse
 from django.utils import timezone
 
+from common.navigation import request_location
 from work.models import Reminder, Request, RequestStatus, Work, WorkStatus
-from work.request_views import request_location
 
 from .forms import GROUPS, RECORD_TYPES
 

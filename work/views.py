@@ -13,7 +13,7 @@ from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, control_return, search_return, selected_id
 from documents.forms import original_formset, selected_originals
 from documents.models import ArchiveOperation, ArchiveState
-from documents.views import publish_originals
+from documents.publication import publish_originals
 
 from . import services
 from .forms import (
@@ -27,8 +27,8 @@ from .forms import (
     WorkFilterForm,
 )
 from .models import EventKind, RequestEntry, Work, WorkIdentifier, WorkStatus
+from .queries import requests_with_sent
 from .reminder_forms import ReminderActionForm
-from .request_views import requests_with_sent
 
 
 def works():

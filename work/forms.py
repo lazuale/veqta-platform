@@ -6,8 +6,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from common.context import ContextFilterForm, ContextFormFields, usable_choices
+from common.forms import BootstrapFields
 from common.identifiers import IdentifierField
-from portal.forms import BootstrapFields
 
 from . import services
 from .models import CancellationKind, Work, WorkStatus

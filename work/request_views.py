@@ -1,27 +1,26 @@
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db.models import OuterRef, Subquery
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_safe
 
 from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier
+from common.navigation import request_location
 
 from . import request_services, services
 from .models import (
     ContactKind,
     EventKind,
     Request,
-    RequestEntry,
     RequestStatus,
     Work,
     WorkIdentifier,
     WorkStatus,
 )
+from .queries import requests_with_sent
 from .request_forms import (
     RequestCancelForm,
     RequestContactForm,
@@ -32,20 +31,6 @@ from .request_forms import (
     RequestReopenForm,
     RequestResponseForm,
 )
-
-
-def requests_with_sent(queryset):
-    sent = RequestEntry.objects.filter(request_id=OuterRef("pk"), kind=ContactKind.SENT).order_by()
-    return queryset.annotate(sent_on=Subquery(sent.values("occurred_on")[:1]))
-
-
-def request_location(work_id, request_id, *, query=None, contact=None):
-    return reverse(
-        "work:detail",
-        args=[work_id],
-        query={**(query or {}), "request": request_id},
-        fragment=f"contact-{contact}" if contact else f"request-{request_id}",
-    )
 
 
 @login_required

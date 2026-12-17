@@ -20,6 +20,7 @@ from django.utils import timezone
 
 from directories.models import Direction, DocumentType, Operation, Organization, Site
 from documents import corrections, links, services, storage
+from documents.forms import CorrectionForm
 from documents.models import (
     ArchiveOperation,
     ArchiveState,
@@ -660,6 +661,29 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         )
         self.work.refresh_from_db()
         return self.work.events.get(kind=kind)
+
+    def test_correction_form_preserves_registered_instance_and_inactive_choices(self):
+        document = self.upload()
+        self.document_type.is_active = False
+        self.document_type.save(update_fields=["is_active"])
+        self.direction.is_active = False
+        self.direction.save(update_fields=["is_active"])
+        before = self.correction_data(document)
+        form = CorrectionForm(
+            self.form_correction(uuid4(), document, number="Новый номер"),
+            document=document,
+        )
+        self.assertIsNot(form.instance, document)
+        self.assertEqual(form.initial["document_type"], self.document_type.pk)
+        self.assertEqual(form.initial["direction"], self.direction.pk)
+        self.assertEqual(form.initial["organizations"], before["organizations"])
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.payload()["number"], "Новый номер")
+        self.assertEqual(self.correction_data(document), before)
+        self.assertEqual(document.revision, 1)
+        self.assertFalse(document.events.exists())
+        document.refresh_from_db()
+        self.assertEqual(self.correction_data(document), before)
 
     def test_metadata_history_immutable_fields_and_independent_work(self):
         document = self.upload()

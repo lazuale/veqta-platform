@@ -10,7 +10,7 @@ from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_safe
 
-from common.context import classifier_ids, filter_context
+from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, search_return, selected_id
 from work import services as work_services
@@ -32,6 +32,7 @@ from .models import (
     Document,
     DocumentIdentifier,
 )
+from .publication import publish_originals
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +104,7 @@ def register(request, work_pk, historical=False):
     form = form_type(
         request.POST if post else None,
         request.FILES if post else None,
-        work=work,
+        context_source=work,
     )
     status = 200
     duplicates = []
@@ -387,56 +388,6 @@ def download(request, pk):
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "private, no-store"
     return response
-
-
-def publish_originals(request, work, rows, *, context=None):
-    """Report only the outcome of this HTTP request; each publication commits independently."""
-    inherited = (
-        context
-        if context is not None
-        else {
-            "direction_id": work.direction_id,
-            "organizations": classifier_ids(work, "organizations"),
-            "sites": classifier_ids(work, "sites"),
-            "period_start": work.period_start,
-            "period_end": work.period_end,
-            "subject": work.subject,
-        }
-    )
-    results = []
-    uncertain = False
-    for key, data, upload in rows:
-        result = {"name": upload.name, "role": data["role"]}
-        try:
-            result["document"] = services.register(
-                request.user,
-                work.pk,
-                key,
-                {**inherited, **data},
-                upload,
-            )
-        except services.DuplicateOriginal as exc:
-            result["duplicates"] = exc.documents
-            result["error"] = (
-                "Выберите существующий оригинал или зарегистрируйте отдельный документ."
-            )
-        except ValidationError as exc:
-            result["error"] = " ".join(exc.messages)
-        except OSError, storage.ArchiveError, InterfaceError, OperationalError:
-            logger.exception("Archive registration interrupted for %s", key)
-            result["error"] = (
-                "Результат публикации не подтверждён. Проверьте карточку и обратитесь за сверкой архива."
-            )
-            uncertain = True
-        results.append(result)
-    if all("document" in result for result in results):
-        return redirect("work:detail", pk=work.pk)
-    return render(
-        request,
-        "documents/upload_result.html",
-        {"work": work, "results": results},
-        status=503 if uncertain else 409,
-    )
 
 
 @login_required

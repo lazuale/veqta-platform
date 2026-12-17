@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
 
 from common.context import ContextFilterForm
+from common.forms import BootstrapFields
 from common.identifiers import IdentifierField
 from directories.models import Direction, DocumentType, Operation
 from work.models import RequestStatus, WorkStatus
@@ -17,23 +18,6 @@ GROUPS = {
 }
 RECORD_TYPES = {"work": "Работа", "request": "Запрос", "reminder": "Напоминание"}
 SEARCH_TABS = {"": "Всё", "work": "Работы", "document": "Документы", "request": "Запросы"}
-
-
-class BootstrapFields:
-    """Use native Django form fields with Bootstrap presentation."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        for field in self.fields.values():
-            widget = field.widget
-            if widget.is_hidden:
-                continue
-            if isinstance(widget, forms.CheckboxInput):
-                widget.attrs["class"] = "form-check-input"
-            elif isinstance(widget, forms.Select):
-                widget.attrs["class"] = "form-select"
-            else:
-                widget.attrs["class"] = "form-control"
 
 
 class LoginForm(BootstrapFields, AuthenticationForm):

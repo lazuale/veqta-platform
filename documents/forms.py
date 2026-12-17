@@ -4,9 +4,9 @@ from django import forms
 from django.conf import settings
 
 from common.context import ContextFilterForm, ContextFormFields, classifier_ids, usable_choices
+from common.forms import BootstrapFields
 from common.identifiers import IdentifierField
 from directories.models import DocumentType
-from portal.forms import BootstrapFields
 from work.models import DocumentRole
 
 from .models import Document
@@ -31,23 +31,25 @@ class DocumentMetadataForm(ContextFormFields, BootstrapFields, forms.ModelForm):
             "identifiers",
         )
 
-    def __init__(self, *args, work=None, **kwargs):
+    def __init__(self, *args, context_source=None, retained_document_type_id=None, **kwargs):
         super().__init__(*args, **kwargs)
-        current = self.instance if self.instance.pk else work
+        current = self.instance if self.instance.pk else context_source
         self.configure_context(current)
         self.date_widget("document_date")
         document_type = self.fields["document_type"]
-        current_type = getattr(current, "document_type_id", None)
+        current_type = (
+            self.instance.document_type_id if self.instance.pk else retained_document_type_id
+        )
         types = [current_type] if current_type else []
         document_type.queryset = usable_choices(document_type.queryset, types)
-        if work:
+        if context_source is not None:
             self.initial.update(
-                direction=work.direction_id,
-                organizations=classifier_ids(work, "organizations"),
-                sites=classifier_ids(work, "sites"),
-                period_start=work.period_start,
-                period_end=work.period_end,
-                subject=work.subject,
+                direction=context_source.direction_id,
+                organizations=classifier_ids(context_source, "organizations"),
+                sites=classifier_ids(context_source, "sites"),
+                period_start=context_source.period_start,
+                period_end=context_source.period_end,
+                subject=context_source.subject,
             )
 
     def document_payload(self):
@@ -104,7 +106,12 @@ class CorrectionForm(DocumentMetadataForm):
 
     def __init__(self, *args, document, **kwargs):
         # Use initial values instead of a bound ModelForm instance, which Django mutates on validation.
-        super().__init__(*args, work=document, **kwargs)
+        super().__init__(
+            *args,
+            context_source=document,
+            retained_document_type_id=document.document_type_id,
+            **kwargs,
+        )
         self.initial.update(
             document_type=document.document_type_id,
             number=document.number,

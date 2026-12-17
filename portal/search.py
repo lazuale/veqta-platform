@@ -8,6 +8,7 @@ from django.utils.dateparse import parse_date
 
 from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier, plate_variants
+from common.navigation import request_location
 from documents.models import Document, DocumentEvent, DocumentIdentifier
 from work.models import (
     ContactKind,
@@ -22,7 +23,6 @@ from work.models import (
     WorkEventDocument,
     WorkIdentifier,
 )
-from work.request_views import request_location
 
 PAGE_SIZE = 25
 LABELS = {

@@ -5,9 +5,7 @@ from django import forms
 from django.forms.utils import from_current_timezone
 from django.utils import timezone
 
-from portal.forms import BootstrapFields
-
-from .request_forms import date_field
+from common.forms import BootstrapFields, date_field
 
 
 class ReminderActionForm(BootstrapFields, forms.Form):

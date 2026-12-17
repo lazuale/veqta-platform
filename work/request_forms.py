@@ -4,17 +4,11 @@ from django import forms
 from django.utils import timezone
 
 from common.context import ContextFilterForm
-from portal.forms import BootstrapFields
+from common.forms import BootstrapFields, date_field
 
 from . import request_services
 from .models import CancellationKind, RequestStatus, ResponseKind
 from .original_picker import OriginalPickerForm, ResultOriginalField
-
-
-def date_field(label, **kwargs):
-    return forms.DateField(
-        label=label, widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}), **kwargs
-    )
 
 
 class RequestCommandForm(BootstrapFields, forms.Form):
