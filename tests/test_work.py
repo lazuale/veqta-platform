@@ -114,6 +114,13 @@ class WorkTests(TestCase):
         work = self.register()
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(reverse("work:detail", args=[work.pk])).status_code, 200)
+        for action in ("take", "comment"):
+            url = reverse("work:action", args=[work.pk, action])
+            self.assertEqual(self.client.get(url).status_code, 405)
+        for action in ("complete", "cancel", "reopen"):
+            url = reverse("work:action", args=[work.pk, action])
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(self.client.post(url, {}).status_code, 403)
         self.assertEqual(
             self.action(work, "cancel", cancellation_kind="unnecessary", text="Нет").status_code,
             403,
