@@ -685,6 +685,23 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         document.refresh_from_db()
         self.assertEqual(self.correction_data(document), before)
 
+    def test_revision_is_validated_before_conflict_and_noop(self):
+        document = self.upload()
+        url = reverse("documents:correct", args=[document.pk])
+        data = self.form_correction(uuid4(), document)
+        for revision in ("", "bad", 0, -1):
+            with self.subTest(revision=revision):
+                self.assertEqual(self.client.post(url, {**data, "revision": revision}).status_code, 400)
+        self.assertEqual(self.client.post(url, {**data, "revision": 2}).status_code, 409)
+        self.assertEqual(self.client.post(url, {**data, "revision": "01"}).status_code, 302)
+        document.refresh_from_db()
+        self.assertEqual(document.revision, 1)
+        self.assertFalse(document.events.exists())
+        response = self.client.get(reverse("documents:index"), {"direction": "bad"})
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.context["form"].errors)
+        self.assertEqual(response.context["page"].paginator.count, 0)
+
     def test_metadata_history_immutable_fields_and_independent_work(self):
         document = self.upload()
         old_direction = document.direction
@@ -1139,7 +1156,7 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         )
         self.direction.is_active = False
         self.direction.save(update_fields=["is_active"])
-        self.assertEqual(self.client.post(url, noop).status_code, 409)
+        self.assertEqual(self.client.post(url, noop).status_code, 400)
         self.assertEqual(
             self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 409
         )

@@ -4,7 +4,8 @@
 <h1 class="mb-3">Поиск по департаменту</h1>
 <form id="search-filters" method="{% if batch %}post{% else %}get{% endif %}" action="{{ search_path }}"{% if batch %} enctype="multipart/form-data"{% endif %} class="veqta-panel p-3 mb-3">
   {% if batch %}{% csrf_token %}{% endif %}
-  {{ form.tab }}
+  {% include "portal/components/form_errors.html" %}
+  {{ form.tab }}{{ form.tab.errors }}{{ form.batch_only.errors }}
   <div class="d-flex align-items-end flex-wrap gap-2">
     <div class="flex-grow-1">{% include "portal/components/field.html" with field=form.q %}</div>
     <div class="mb-3"><button class="btn btn-primary" type="submit">Найти</button></div>
@@ -16,7 +17,7 @@
     {% endif %}
     {% endfor %}
   </div>
-  <details{% if form.operation.value or form.work_status.value or form.assignee.value or form.document_type.value or form.number.value or form.request_status.value or form.recipient.value %} open{% endif %}>
+  <details{% if form.operation.value or form.work_status.value or form.assignee.value or form.document_type.value or form.number.value or form.request_status.value or form.recipient.value or form.errors %} open{% endif %}>
     <summary class="text-body-secondary">Дополнительные реквизиты</summary>
     <div class="row g-2 mt-1">
       {% for field in form %}
@@ -40,7 +41,7 @@
   <summary>Найти по списку идентификаторов</summary>
   <form method="post" enctype="multipart/form-data" action="{{ search_path }}" class="mt-2">
     {% csrf_token %}
-    {% for field in form %}{% if field.name != "identifiers" and field.name != "q" %}{{ field.as_hidden }}{% endif %}{% endfor %}
+    {% for field in form %}{% if field.name != "identifiers" and field.name != "q" and field.name != "batch_only" %}{{ field.as_hidden }}{% endif %}{% endfor %}
     {% include "portal/components/field.html" with field=form.identifiers %}
     <button class="btn btn-outline-secondary" type="submit">Найти по списку</button>
     <p class="text-body-secondary small mt-2 mb-0">До 2000 значений, по одному на строку. Учитываются применённые фильтры.</p>

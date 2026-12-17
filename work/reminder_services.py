@@ -6,6 +6,8 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from common.errors import CommandConflict
+
 from . import services
 from .models import (
     EventKind,
@@ -26,9 +28,9 @@ def can_change(actor, reminder, work):
 
 def check_parents(work, request):
     if work.status != WorkStatus.OPEN:
-        raise ValidationError("Напоминания обрабатываются в открытой работе.")
+        raise CommandConflict("Напоминания обрабатываются в открытой работе.")
     if request is not None and request.status != RequestStatus.WAITING:
-        raise ValidationError("По этому запросу уже не ожидается ответ.")
+        raise CommandConflict("По этому запросу уже не ожидается ответ.")
 
 
 def lock_parents(actor, work_id, request_id):
@@ -108,9 +110,9 @@ def lock_reminder(actor, work_id, reminder_id):
 def check_current(work, request, reminder, expected_at, expected_text):
     check_parents(work, request)
     if reminder.resolved_at is not None:
-        raise ValidationError("Напоминание уже обработано.")
+        raise CommandConflict("Напоминание уже обработано.")
     if reminder.remind_at != expected_at or reminder.text != expected_text:
-        raise ValidationError("Напоминание изменилось. Откройте актуальную форму.")
+        raise CommandConflict("Напоминание изменилось. Откройте актуальную форму.")
 
 
 @transaction.atomic
@@ -132,7 +134,7 @@ def change(actor, work_id, reminder_id, key, *, expected_at, expected_text, remi
     if text != reminder.text:
         changes["Содержание"] = {"old": reminder.text, "new": text}
     if not changes:
-        raise ValidationError("Время и содержание напоминания не изменились.")
+        return False
     reminder.remind_at, reminder.text = remind_at, text
     reminder.save(update_fields=["remind_at", "text"])
     write_event(work, reminder, actor, kind, timezone.now(), key=key, details={"changes": changes})

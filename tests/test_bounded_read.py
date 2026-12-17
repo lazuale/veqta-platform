@@ -267,7 +267,7 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         data = {**fields, "documents": [first.pk, last.pk, first.pk]}
         counts = (Document.objects.count(), ArchiveOperation.objects.count())
         self.assertEqual(self.client.post(url, data).status_code, 302)
-        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
         event = self.work.events.get(kind=EventKind.COMPLETED)
         self.assertEqual(
             set(event.document_links.values_list("document_id", flat=True)), {first.pk, last.pk}
@@ -323,10 +323,7 @@ class PickerTests(CollectionFixture, TransactionTestCase):
             self.assertEqual(obligation.entries.count(), before)
             payload = {**fields, "documents": [first.pk, last.pk]}
             self.assertEqual(self.client.post(contact_url, payload).status_code, 302)
-            self.assertEqual(
-                self.client.post(contact_url, payload).status_code,
-                400 if response_kind == "sufficient" else 409,
-            )
+            self.assertEqual(self.client.post(contact_url, payload).status_code, 409)
             self.assertEqual(obligation.entries.count(), before + 1)
         self.work.refresh_from_db()
         services.act(

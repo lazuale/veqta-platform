@@ -189,6 +189,11 @@ class OriginalRowForm(OriginalForm):
 class OriginalFormSet(forms.BaseFormSet):
     def clean(self):
         super().clean()
+        if not self.management_form.is_valid():
+            return
+        management = self.management_form.cleaned_data
+        if management["TOTAL_FORMS"] < 0 or management["INITIAL_FORMS"] != 0:
+            raise forms.ValidationError("Некорректные управляющие поля регистрации оригиналов.")
         if any(self.errors):
             return
         rows = [form.cleaned_data for form in self.forms if form.has_changed()]
@@ -220,11 +225,7 @@ def original_formset(request):
     )
     if request.method != "POST":
         return formset_class(prefix="originals")
-    data = request.POST
-    if "originals-TOTAL_FORMS" not in data and not request.FILES:
-        data = data.copy()
-        data.update({"originals-TOTAL_FORMS": "0", "originals-INITIAL_FORMS": "0"})
-    return formset_class(data, request.FILES, prefix="originals")
+    return formset_class(request.POST, request.FILES, prefix="originals")
 
 
 def selected_originals(formset):

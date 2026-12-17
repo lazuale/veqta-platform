@@ -5,6 +5,7 @@
   <div><h1 class="mb-1">Работы</h1><p class="text-body-secondary mb-0">Операционная работа департамента</p></div>
 </div>
 <form method="get" class="row align-items-end g-2 mb-3">
+  {% include "portal/components/form_errors.html" %}
   {% for field in form %}{% if field.name != 'organization' and field.name != 'site' and field.name != 'period_from' and field.name != 'period_to' %}<div class="col-md-3">{% include "portal/components/field.html" with field=field %}</div>{% endif %}{% endfor %}
   <div class="col-md-3 mb-3 d-flex gap-2"><button class="btn btn-outline-secondary" type="submit">Применить</button><a class="btn btn-link" href="{% url 'work:index' %}">Сбросить</a></div>
 

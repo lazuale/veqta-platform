@@ -9,6 +9,7 @@ from django.db.models import Value
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from common.errors import CommandConflict
 from common.context import lock_choices, locked_context
 from common.identifiers import normalized_identifier
 from directories.models import DocumentType
@@ -18,7 +19,6 @@ from work.models import (
     EventKind,
     Work,
     WorkDocument,
-    WorkEvent,
     WorkEventDocument,
     WorkStatus,
 )
@@ -34,7 +34,7 @@ from .models import (
 logger = logging.getLogger(__name__)
 
 
-class ArchiveConflict(ValidationError):
+class ArchiveConflict(CommandConflict):
     pass
 
 
@@ -283,8 +283,7 @@ def attach(actor, work_id, document_id, key, role, *, revision):
     actor = work_services.locked_actor(actor)
     check_work(work)
     work_services.check_revision(work, revision)
-    if WorkEvent.objects.filter(command_key=key).exists():
-        raise ArchiveConflict("Ключ операции уже использован для другого действия.")
+    work_services.check_command_key(key)
     document = (
         Document.objects.select_for_update(of=("self",))
         .select_related("document_type")

@@ -110,7 +110,7 @@ def search(request):
     if valid and any(value for key, value in form.cleaned_data.items() if key != "tab"):
         params = QueryDict(mutable=True)
         for key in form.fields:
-            if key != "identifiers" and form.cleaned_data[key]:
+            if key not in ("identifiers", "batch_only") and form.cleaned_data[key]:
                 params[key] = data[key]
         current = params.copy()
         if number := data.get("page"):
@@ -120,7 +120,7 @@ def search(request):
             form.cleaned_data,
             number,
             None if batch else current.urlencode(),
-            data.get("batch_only", "") if batch else "",
+            form.cleaned_data["batch_only"] if batch else "",
         )
     tabs = []
     for key, label in SEARCH_TABS.items():
@@ -141,10 +141,11 @@ def search(request):
             "params": return_params,
             "search_path": path,
             "search_q": form["q"].value(),
-            "batch_only": data.get("batch_only", "") if batch else "",
+            "batch_only": form.cleaned_data.get("batch_only", "") if valid and batch else "",
             "matched": matched,
             "unmatched": len(report) - matched,
         },
+        status=200 if valid else 400,
     )
 
 
