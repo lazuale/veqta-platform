@@ -1,6 +1,6 @@
 # VEQTA — Clean Foundation
 
-Рабочая ветка `veqta-clean-foundation`. C00–C07, Documentary Foundation и Operational Control Foundation приняты в изолированном контуре. C08.1 реализует единый рабочий центр сотрудника. C08.2 (поиск) и C08.3 (управленческий контроль) — HOLD. Production Readiness — BLOCKED, DEV и PROD заморожены. [Рабочий центр](docs/clean-foundation.md#c081--единый-рабочий-центр) · [C07-R1](docs/clean-foundation.md#c07-r1--адресные-исправления)
+Рабочая ветка `veqta-clean-foundation`. C00–C07, Documentary Foundation, Operational Control Foundation и рабочий центр C08.1 приняты в изолированном контуре. C08.2 реализует глобальный поиск по текущим реквизитам, истории и связанным основаниям. C08.3 (управленческий контроль) — HOLD. Production Readiness — BLOCKED, DEV и PROD заморожены. [Поиск](docs/clean-foundation.md#c082--глобальный-и-исторический-поиск) · [Рабочий центр](docs/clean-foundation.md#c081--единый-рабочий-центр)
 
 Действующие источники:
 - [Продуктовый канон](docs/target-canon.md)

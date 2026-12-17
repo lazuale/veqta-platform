@@ -8,6 +8,9 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from common.context import filter_context
+from common.identifiers import identifier_condition, normalized_identifier
+from common.navigation import before_fact, search_return, selected_id
 from documents import batch
 from documents.forms import batch_formset, selected_originals
 
@@ -22,7 +25,7 @@ from .forms import (
     ReopenForm,
     WorkFilterForm,
 )
-from .models import EventKind, RequestEntry, Work, WorkStatus
+from .models import EventKind, RequestEntry, Work, WorkIdentifier, WorkStatus
 from .reminder_forms import ReminderActionForm
 from .request_views import requests_with_sent
 
@@ -45,8 +48,11 @@ def index(request):
             queryset = queryset.filter(assignee=request.user)
         elif data["scope"] == "unassigned":
             queryset = queryset.filter(assignee__isnull=True)
-        if data["direction"]:
-            queryset = queryset.filter(direction=data["direction"])
+        queryset = filter_context(queryset, data)
+        if data["identifier"]:
+            queryset = queryset.filter(**identifier_condition(
+                WorkIdentifier, "work", [normalized_identifier(data["identifier"])],
+            ))
     else:
         queryset = queryset.none()
     page = Paginator(queryset, 50).get_page(request.GET.get("page"))
@@ -80,12 +86,17 @@ def register(request):
     return render(request, "work/form.html", {"form": form, "register": True, "originals": originals})
 
 
-def timeline(work, events, number):
+def timeline(work, events, number, target=None):
     contacts = RequestEntry.objects.filter(request__work=work)
     event_rows = events.order_by().annotate(source=Value("event")).values_list("recorded_at", "pk", "source")
     contact_rows = contacts.annotate(source=Value("contact")).values_list("recorded_at", "pk", "source")
     ordered = event_rows.union(contact_rows, all=True).order_by("-recorded_at", "source", "-pk")
-    page = Paginator(ordered, 30).get_page(number)
+    paginator = Paginator(ordered, 30)
+    if target:
+        fact = get_object_or_404(events, pk=selected_id(target))
+        earlier = before_fact(events, fact).count() + contacts.filter(recorded_at__gte=fact.recorded_at).count()
+        number = earlier // paginator.per_page + 1
+    page = paginator.get_page(number)
     rows = list(page.object_list)
     items = {
         "event": events.in_bulk([pk for _, pk, source in rows if source == "event"]),
@@ -95,12 +106,6 @@ def timeline(work, events, number):
     }
     page.object_list = [(source, items[source][pk]) for _, pk, source in rows]
     return page
-
-
-def selected_id(value):
-    if not value.isascii() or not value.isdigit() or len(value) > 19 or int(value) >= 2**63:
-        raise Http404
-    return int(value)
 
 
 @login_required
@@ -131,16 +136,20 @@ def detail(request, pk):
     request_page = Paginator(obligations, 20).get_page(request.GET.get("requests"))
     contacts = None
     if selected:
-        contacts = Paginator(
-            selected.entries.select_related("actor", "request").prefetch_related("document_links__document")
-            .order_by("-recorded_at", "-pk"), 20,
-        ).get_page(request.GET.get("contacts"))
+        entries = selected.entries.select_related("actor", "request").prefetch_related("document_links__document")
+        contact_pages = Paginator(entries.order_by("-recorded_at", "-pk"), 20)
+        contact_number = request.GET.get("contacts")
+        if target := request.GET.get("contact"):
+            fact = get_object_or_404(entries, pk=selected_id(target))
+            contact_number = before_fact(entries, fact).count() // contact_pages.per_page + 1
+        contacts = contact_pages.get_page(contact_number)
     params = {}
     for parameter in ("page", "requests", "contacts", "reminders"):
         preserved = request.GET.copy()
         preserved.pop(parameter, None)
-        if parameter == "reminders" and "reminder" in preserved:
-            preserved.pop("reminder")
+        target_key = {"page": "fact", "contacts": "contact", "reminders": "reminder"}.get(parameter)
+        if target_key and target_key in preserved:
+            preserved.pop(target_key)
         params[parameter] = preserved.urlencode()
     workspace_url = None
     if "workspace" in request.GET:
@@ -152,13 +161,14 @@ def detail(request, pk):
         "document_links": work.document_links.select_related(
             "document", "document__document_type",
         ).order_by("-document__registered_at", "document_id", "role"),
-        "events": timeline(work, events, request.GET.get("page")),
+        "events": timeline(work, events, request.GET.get("page"), request.GET.get("fact")),
         "result": events.filter(kind=EventKind.COMPLETED).first() if work.status == WorkStatus.COMPLETED else None,
         "comment_form": CommentForm(work=work),
         "take_form": ActionForm(work=work),
         "requests": request_page, "selected_request": selected, "request_contacts": contacts,
         "reminders": reminder_page, "now": now,
         "pagination_params": params, "today": timezone.localdate(now), "workspace_url": workspace_url,
+        "search_url": search_return(request),
     })
 
 

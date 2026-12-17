@@ -1,0 +1,9 @@
+<details class="w-100 mb-2"{% if form.organization.value or form.site.value or form.period_from.value or form.period_to.value %} open{% endif %}>
+  <summary class="text-body-secondary">Организация, участок и отчётный период</summary>
+  <div class="row g-2 mt-1">
+    <div class="col-sm-6 col-lg-3">{% include "portal/components/field.html" with field=form.organization %}</div>
+    <div class="col-sm-6 col-lg-3">{% include "portal/components/field.html" with field=form.site %}</div>
+    <div class="col-sm-6 col-lg-3">{% include "portal/components/field.html" with field=form.period_from %}</div>
+    <div class="col-sm-6 col-lg-3">{% include "portal/components/field.html" with field=form.period_to %}</div>
+  </div>
+</details>

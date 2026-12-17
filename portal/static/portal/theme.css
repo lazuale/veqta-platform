@@ -76,6 +76,10 @@ a { text-underline-offset: .18em; }
 .workspace-table th:nth-child(3), .workspace-table th:nth-child(4) { width: 21%; }
 .workspace-table td { overflow-wrap: anywhere; }
 .veqta-target:target { background: var(--veqta-selected); }
+.veqta-global-search { flex: 0 1 32rem; min-width: 13rem; }
+.veqta-global-search .form-control { min-width: 0; }
+.search-result a { color: var(--veqta-accent); }
+.search-result:last-child { border-bottom: 0 !important; }
 @media (max-width: 767px) {
   .veqta-shell { grid-template-columns: minmax(0, 1fr); }
   .veqta-sidebar { border-right: 0; border-bottom: 1px solid var(--veqta-line); }

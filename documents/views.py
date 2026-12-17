@@ -4,12 +4,14 @@ from uuid import UUID
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_safe
 
-from common.identifiers import normalized_identifier
+from common.context import filter_context
+from common.identifiers import identifier_condition, normalized_identifier
+from common.navigation import before_fact, search_return, selected_id
 from work import services as work_services
 from work.forms import ActionForm, CompleteForm
 from work.models import Work, WorkDocument, WorkStatus
@@ -58,15 +60,13 @@ def index(request, work_pk=None, historical=False):
     queryset = originals().order_by("-registered_at", "-pk")
     if form.is_valid():
         data = form.cleaned_data
-        if data["direction"]:
-            queryset = queryset.filter(direction=data["direction"])
+        queryset = filter_context(queryset, data)
         if data["document_type"]:
             queryset = queryset.filter(document_type=data["document_type"])
         if data["number"]:
-            identifiers = DocumentIdentifier.objects.filter(
-                document_id=OuterRef("pk"), normalized=normalized_identifier(data["number"]),
-            )
-            queryset = queryset.filter(Q(number__iexact=data["number"]) | Exists(identifiers))
+            queryset = queryset.filter(Q(number__iexact=data["number"]) | Q(**identifier_condition(
+                DocumentIdentifier, "document", [normalized_identifier(data["number"])],
+            )))
     else:
         queryset = queryset.none()
     page = Paginator(queryset, 50).get_page(request.GET.get("page"))
@@ -292,7 +292,12 @@ def detail(request, pk):
         "work__organizations", "work__sites",
     ).order_by("work_id", "role")
     events = document.events.select_related("actor").order_by("-recorded_at", "-pk")
-    history = Paginator(events, 20).get_page(request.GET.get("history"))
+    history_pages = Paginator(events, 20)
+    number = request.GET.get("history")
+    if target := request.GET.get("fact"):
+        fact = get_object_or_404(events, pk=selected_id(target))
+        number = before_fact(events, fact).count() // history_pages.per_page + 1
+    history = history_pages.get_page(number)
     for entry in history:
         entry.display_changes = [
             (DOCUMENT_HISTORY_LABELS[name], history_value(change["old"]), history_value(change["new"]))
@@ -301,9 +306,15 @@ def detail(request, pk):
     work_links = Paginator(links, 30).get_page(request.GET.get("page"))
     for link in work_links:
         link.manageable = work_services.can_manage(request.user, link.work)
+    params = request.GET.copy()
+    params.pop("history", None)
+    params.pop("fact", None)
+    link_params = request.GET.copy()
+    link_params.pop("page", None)
     return render(request, "documents/detail.html", {
         "document": document, "can_correct": corrections.can_correct(request.user, document),
-        "links": work_links, "history": history,
+        "links": work_links, "history": history, "history_params": params.urlencode(),
+        "link_params": link_params.urlencode(), "search_url": search_return(request),
     })
 
 

@@ -310,6 +310,7 @@ work.refresh_from_db()
 response = client.post(reverse("work:edit", args=[work.pk]), {
     "command_key": uuid4(), "revision": work.revision, "direction": work.direction_id,
     "operation": work.operation_id, "assignee": user.pk, "priority": 1, "subject": "Сверено",
+    "identifiers": "0001\n0002",
 })
 assert response.status_code == 302, response.content[:4000]
 coworker = get_user_model().objects.create_user(username="runtime-assignee")
@@ -401,6 +402,14 @@ assert workspace.status_code == 200
 for key in (f"work-{work.pk}", f"request-{open_request.pk}", f"reminder-{linked.pk}"):
     assert f'id="workspace-{key}"'.encode() in workspace.content
 print("Runtime unified workspace reads three sources without writes: PASS")
+
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    response = client.get(reverse("search"), {"q": "0001"})
+    assert response.status_code == 200 and f'id="search-work-{work.pk}"'.encode() in response.content
+    response = client.post(reverse("search"), {"identifiers": "0001\n009900"})
+    assert response.status_code == 200 and "Принято 2 · найдено 1 · не найдено 1".encode() in response.content
+print("Runtime global and batch searches in READ ONLY: PASS")
 
 work_url = reverse("work:reminder_register", args=[work.pk])
 response = client.post(work_url, {**reminder_form, "command_key": uuid4()})

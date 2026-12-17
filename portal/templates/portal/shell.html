@@ -2,6 +2,11 @@
 {% block layout %}
 <header class="veqta-header border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2 px-3 py-2">
   <a class="veqta-brand text-decoration-none" href="{% url 'home' %}">VEQTA</a>
+  <form class="veqta-global-search d-flex gap-2" role="search" method="get" action="{% url 'search' %}">
+    <label class="visually-hidden" for="global-query">Поиск по департаменту</label>
+    <input id="global-query" class="form-control" type="search" name="q" maxlength="255" value="{{ search_q|default:'' }}" placeholder="Поиск по департаменту">
+    <button class="btn btn-outline-secondary" type="submit">Найти</button>
+  </form>
   <div class="d-flex align-items-center gap-3 flex-wrap">
     <a class="btn btn-primary" href="{% url 'work:register' %}">+ Регистрация</a>
     <span class="veqta-account-name text-body-secondary">{{ user.get_full_name|default:user.username }}</span>

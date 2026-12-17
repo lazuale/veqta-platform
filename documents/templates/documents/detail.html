@@ -1,26 +1,7 @@
 {% extends "portal/shell.html" %}
-{% block title %}Документ №{{ document.pk }} — VEQTA<section class="veqta-panel mt-3" aria-labelledby="document-history">
-  <h2 id="document-history" class="p-3 mb-0">История изменений</h2>
-  {% for entry in history %}
-  <article class="border-top p-3">
-    <h3 class="h6 mb-1">{{ entry.get_kind_display }}</h3>
-    <p class="text-body-secondary small mb-2">{{ entry.recorded_at|date:"d.m.Y H:i" }} · {{ entry.actor }}</p>
-    <p>{{ entry.text }}</p>
-    <dl class="veqta-details row g-2 mb-0">
-      {% for label, old, new in entry.display_changes %}
-      <dt class="col-md-3">{{ label }}</dt>
-      <dd class="col-md-9 text-break"><span class="text-body-secondary">Было</span> {{ old|default:"—" }}<br><span class="text-body-secondary">Стало</span> {{ new|default:"—" }}</dd>
-      {% endfor %}
-    </dl>
-  </article>
-  {% empty %}
-  <p class="px-3 pb-3 mb-0 text-body-secondary">Исправлений пока нет.</p>
-  {% endfor %}
-  {% include "portal/components/pagination.html" with page=history page_param="history" %}
-</section>
-{% endblock %}
+{% block title %}Документ №{{ document.pk }} — VEQTA{% endblock %}
 {% block content %}
-<p class="mb-3"><a href="{% url 'documents:index' %}">Архив</a> / №{{ document.pk }}</p>
+<p class="mb-3">{% if search_url %}<a href="{{ search_url }}">К результатам поиска</a>{% else %}<a href="{% url 'documents:index' %}">Архив</a>{% endif %} / №{{ document.pk }}</p>
 <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
   <h1>{{ document.title }}</h1>
   <div class="d-flex gap-2 flex-wrap">
@@ -59,12 +40,12 @@
       </tbody>
     </table>
   </div>
-  {% include "portal/components/pagination.html" with page=links %}
+  {% include "portal/components/pagination.html" with page=links params=link_params %}
 </section>
 <section class="veqta-panel mt-3" aria-labelledby="document-history">
   <h2 id="document-history" class="p-3 mb-0">История изменений</h2>
   {% for entry in history %}
-  <article class="border-top p-3">
+  <article class="border-top p-3 veqta-target" id="document-event-{{ entry.pk }}" tabindex="-1">
     <h3 class="h6 mb-1">{{ entry.get_kind_display }}</h3>
     <p class="text-body-secondary small mb-2">{{ entry.recorded_at|date:"d.m.Y H:i" }} · {{ entry.actor }}</p>
     <p>{{ entry.text }}</p>
@@ -78,6 +59,6 @@
   {% empty %}
   <p class="px-3 pb-3 mb-0 text-body-secondary">Исправлений пока нет.</p>
   {% endfor %}
-  {% include "portal/components/pagination.html" with page=history page_param="history" %}
+  {% include "portal/components/pagination.html" with page=history page_param="history" params=history_params %}
 </section>
 {% endblock %}

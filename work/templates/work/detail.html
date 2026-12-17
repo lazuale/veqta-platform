@@ -1,7 +1,7 @@
 {% extends "portal/shell.html" %}
 {% block title %}Работа №{{ work.pk }} — VEQTA{% endblock %}
 {% block content %}
-<p class="mb-3">{% if workspace_url %}<a href="{{ workspace_url }}">Рабочий центр</a>{% else %}<a href="{% url 'work:index' %}">Работы</a>{% endif %} <span class="text-body-secondary">/ №{{ work.pk }}</span></p>
+<p class="mb-3">{% if search_url %}<a href="{{ search_url }}">К результатам поиска</a>{% elif workspace_url %}<a href="{{ workspace_url }}">Рабочий центр</a>{% else %}<a href="{% url 'work:index' %}">Работы</a>{% endif %} <span class="text-body-secondary">/ №{{ work.pk }}</span></p>
 <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap mb-3">
   <div><div class="text-body-secondary small mb-1">{{ work.get_status_display }} · №{{ work.pk }}</div><h1 class="mb-2">{{ work.title }}</h1><p class="text-body-secondary mb-0">Зарегистрирована {{ work.created_at|date:"d.m.Y H:i" }} · {{ work.created_by }}</p></div>
   {% if manageable %}<a class="btn btn-outline-secondary" href="{% url 'work:edit' work.pk %}">Изменить</a>{% endif %}
@@ -45,7 +45,7 @@
   {% if source == "contact" %}
     {% include "work/request_contact.html" with contact=item timeline=True %}
   {% else %}
-  <article class="p-3 border-bottom{% if item.kind == "document_historical" %} bg-body-tertiary{% endif %}">
+  <article id="work-event-{{ item.pk }}" tabindex="-1" class="p-3 border-bottom veqta-target{% if item.kind == "document_historical" %} bg-body-tertiary{% endif %}">
     <div class="d-flex justify-content-between gap-2 flex-wrap"><strong>{{ item.get_kind_display }}</strong><span class="text-body-secondary small">{{ item.recorded_at|date:"d.m.Y H:i" }} · {{ item.actor }}</span></div>
     {% if item.request_id %}<p class="small mb-1"><a href="?request={{ item.request_id }}#request-{{ item.request_id }}">Запрос №{{ item.request_id }}</a></p>{% endif %}
     {% if item.reminder_id %}

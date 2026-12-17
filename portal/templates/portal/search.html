@@ -1,0 +1,96 @@
+{% extends "portal/shell.html" %}
+{% block title %}Поиск — VEQTA{% endblock %}
+{% block content %}
+<h1 class="mb-3">Поиск по департаменту</h1>
+<form id="search-filters" method="{% if batch %}post{% else %}get{% endif %}" action="{{ search_path }}"{% if batch %} enctype="multipart/form-data"{% endif %} class="veqta-panel p-3 mb-3">
+  {% if batch %}{% csrf_token %}{% endif %}
+  {{ form.tab }}
+  <div class="d-flex align-items-end flex-wrap gap-2">
+    <div class="flex-grow-1">{% include "portal/components/field.html" with field=form.q %}</div>
+    <div class="mb-3"><button class="btn btn-primary" type="submit">Найти</button></div>
+  </div>
+  <div class="row g-2">
+    {% for field in form %}
+    {% if field.name == "direction" or field.name == "organization" or field.name == "site" or field.name == "period_from" or field.name == "period_to" %}
+    <div class="col-6 col-lg">{% include "portal/components/field.html" %}</div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  <details{% if form.operation.value or form.work_status.value or form.assignee.value or form.document_type.value or form.number.value or form.request_status.value or form.recipient.value %} open{% endif %}>
+    <summary class="text-body-secondary">Дополнительные реквизиты</summary>
+    <div class="row g-2 mt-1">
+      {% for field in form %}
+      {% if field.name == "operation" or field.name == "work_status" or field.name == "assignee" or field.name == "document_type" or field.name == "number" or field.name == "request_status" or field.name == "recipient" %}
+      <div class="col-sm-6 col-lg-4">{% include "portal/components/field.html" %}</div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </details>
+  {% if batch %}
+    <details class="mt-2"{% if form.identifiers.errors or not report %} open{% endif %}>
+      <summary>Список идентификаторов</summary>
+      <div class="mt-2">{% include "portal/components/field.html" with field=form.identifiers %}</div>
+      <p class="small text-body-secondary mb-0">При заполненном списке совпадения определяются по введённым идентификаторам.</p>
+    </details>
+    {% if batch_only %}<input type="hidden" name="batch_only" value="{{ batch_only }}">{% endif %}
+  {% endif %}
+</form>
+{% if not batch %}
+<details class="veqta-panel p-3 mb-3">
+  <summary>Найти по списку идентификаторов</summary>
+  <form method="post" enctype="multipart/form-data" action="{{ search_path }}" class="mt-2">
+    {% csrf_token %}
+    {% for field in form %}{% if field.name != "identifiers" and field.name != "q" %}{{ field.as_hidden }}{% endif %}{% endfor %}
+    {% include "portal/components/field.html" with field=form.identifiers %}
+    <button class="btn btn-outline-secondary" type="submit">Найти по списку</button>
+    <p class="text-body-secondary small mt-2 mb-0">До 2000 значений, по одному на строку. Учитываются применённые фильтры.</p>
+  </form>
+</details>
+{% endif %}
+{% if report %}
+<details class="veqta-panel p-3 mb-3">
+  <summary>Принято {{ report|length }} · найдено {{ matched }} · не найдено {{ unmatched }}</summary>
+  <div class="table-responsive mt-2">
+    <table class="table align-middle mb-0">
+      <thead><tr><th scope="col">Идентификатор</th><th scope="col">Совпадения в работах</th><th scope="col">Документ</th><th scope="col">Результаты</th></tr></thead>
+      <tbody>{% for match in report %}<tr>
+        <td class="text-break">{{ match.value }}</td>
+        <td>{% if match.work %}<a target="_blank" rel="noopener" href="{% url 'work:detail' match.work.first %}">Работа №{{ match.work.first }}</a> · {{ match.work.count }}{% else %}—{% endif %}</td>
+        <td>{% if match.document %}<a target="_blank" rel="noopener" href="{% url 'documents:detail' match.document %}">Документ №{{ match.document }}</a>{% else %}—{% endif %}</td>
+        <td>{% if match.work or match.document %}<button class="btn btn-link p-0" type="submit" form="search-filters" name="batch_only" value="{{ match.key }}">Все совпадения</button>{% else %}Не найден{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</details>
+{% if batch_only %}<p>Идентификатор {{ batch_only }} · <button class="btn btn-link p-0" type="submit" form="search-filters" name="batch_only" value="">Показать весь список</button></p>{% endif %}
+{% endif %}
+{% if page is not None %}
+<nav class="nav nav-underline mb-2" aria-label="Тип результата">
+  {% for key, label, url in tabs %}
+    {% if batch %}<button type="submit" class="nav-link{% if tab == key %} active{% endif %}" form="search-filters" name="change_tab" value="{{ key }}"{% if tab == key %} aria-current="true"{% endif %}>{{ label }}</button>
+    {% else %}<a href="{{ url }}" class="nav-link{% if tab == key %} active{% endif %}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endif %}
+  {% endfor %}
+</nav>
+<section class="veqta-panel" aria-labelledby="results-title">
+  <h2 class="px-3 py-2 mb-0 border-bottom" id="results-title">Результаты <span class="text-body-secondary">{{ page.paginator.count }}</span></h2>
+  {% for row in page %}
+  <article class="px-3 py-2 border-bottom search-result" id="search-{{ row.id }}">
+    <div class="small text-body-secondary">{{ row.label }} · {{ row.context }}{% if row.state %} · {{ row.state }}{% endif %}</div>
+    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2">
+      <a class="fw-semibold text-break" href="{{ row.url }}"{% if batch %} target="_blank" rel="noopener"{% endif %}>{{ row.name }}</a>
+      <span class="small">{{ row.date_label }} {{ row.day|date:"d.m.Y" }} · {{ row.match }}{% if row.basis %} {{ row.basis }}{% endif %}{% if row.historical %} · исторический факт{% endif %}</span>
+    </div>
+    {% if row.snippet %}<div class="text-body-secondary small text-break">{{ row.snippet|truncatechars:180 }}</div>{% endif %}
+  </article>
+  {% empty %}<p class="text-body-secondary p-3 mb-0">Совпадений нет.</p>{% endfor %}
+  {% if batch and page.has_other_pages %}
+    <nav class="d-flex align-items-center justify-content-between p-3" aria-label="Страницы">
+      {% if page.has_previous %}<button class="btn btn-link" form="search-filters" name="page" value="{{ page.previous_page_number }}">Назад</button>{% else %}<span></span>{% endif %}
+      <span>Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}<button class="btn btn-link" form="search-filters" name="page" value="{{ page.next_page_number }}">Далее</button>{% else %}<span></span>{% endif %}
+    </nav>
+  {% elif not batch %}{% include "portal/components/pagination.html" %}{% endif %}
+</section>
+{% endif %}
+<p class="text-body-secondary small mt-3">Поиск использует зарегистрированные реквизиты и историю. Идентификатор, указанный только внутри PDF или Excel, появится в поиске после его регистрации.</p>
+{% endblock %}

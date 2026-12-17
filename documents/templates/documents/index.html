@@ -4,9 +4,11 @@
   {% if work %}<p class="mb-3"><a href="{% url 'work:detail' work.pk %}">Работа №{{ work.pk }}</a></p>{% endif %}
   <h1 class="mb-3">{% if work %}Выбор документа{% else %}Архив{% endif %}</h1>
   <form method="get" class="d-flex align-items-end flex-wrap gap-3 mb-3">
-    {% for field in form %}{% include "portal/components/field.html" %}{% endfor %}
+    {% for field in form %}{% if field.name != 'organization' and field.name != 'site' and field.name != 'period_from' and field.name != 'period_to' %}{% include "portal/components/field.html" %}{% endif %}{% endfor %}
     <button class="btn btn-outline-secondary" type="submit">Найти</button>
-  </form>
+
+  {% include "portal/components/context_filters.html" %}
+</form>
   <div class="veqta-panel">
     <div class="table-responsive">
       <table class="table mb-0">

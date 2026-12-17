@@ -8,8 +8,20 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_safe
 
+from common.context import filter_context
+from common.identifiers import identifier_condition, normalized_identifier
+
 from . import request_services, services
-from .models import ContactKind, EventKind, Request, RequestEntry, RequestStatus, Work, WorkStatus
+from .models import (
+    ContactKind,
+    EventKind,
+    Request,
+    RequestEntry,
+    RequestStatus,
+    Work,
+    WorkIdentifier,
+    WorkStatus,
+)
 from .request_forms import (
     RequestCancelForm,
     RequestContactForm,
@@ -27,9 +39,9 @@ def requests_with_sent(queryset):
     return queryset.annotate(sent_on=Subquery(sent.values("occurred_on")[:1]))
 
 
-def request_location(work_id, request_id, *, query=None):
+def request_location(work_id, request_id, *, query=None, contact=None):
     return reverse("work:detail", args=[work_id], query={**(query or {}), "request": request_id},
-                   fragment=f"request-{request_id}")
+                   fragment=f"contact-{contact}" if contact else f"request-{request_id}")
 
 
 @login_required
@@ -50,8 +62,11 @@ def index(request):
         if values["due"]:
             queryset = queryset.filter(status=RequestStatus.WAITING)
             queryset = queryset.filter(due_on__lt=today) if values["due"] == "overdue" else queryset.filter(due_on=today)
-        if values["direction"]:
-            queryset = queryset.filter(work__direction=values["direction"])
+        queryset = filter_context(queryset, values, parent="work")
+        if values["identifier"]:
+            queryset = queryset.filter(work__in=Work.objects.filter(**identifier_condition(
+                WorkIdentifier, "work", [normalized_identifier(values["identifier"])],
+            )))
     else:
         queryset = queryset.none()
     params = request.GET.copy()

@@ -1,6 +1,6 @@
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 from directories.models import Direction, Organization, Site
 
@@ -10,6 +10,42 @@ CONTEXT_CLASSIFIERS = (
     ("sites", Site),
 )
 PERIOD_FIELDS = ("period_start", "period_end")
+
+
+class ContextFilterForm(forms.Form):
+    direction = forms.ModelChoiceField(label="Направление", queryset=Direction.objects.all(), required=False)
+    organization = forms.ModelChoiceField(label="Организация", queryset=Organization.objects.all(), required=False)
+    site = forms.ModelChoiceField(label="Участок", queryset=Site.objects.all(), required=False)
+    period_from = forms.DateField(label="Отчётный период с", required=False, input_formats=["%Y-%m-%d"],
+                                  widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
+    period_to = forms.DateField(label="Отчётный период по", required=False, input_formats=["%Y-%m-%d"],
+                                widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
+
+    def clean(self):
+        data = super().clean()
+        if data.get("period_from") and data.get("period_to") and data["period_from"] > data["period_to"]:
+            self.add_error("period_to", "Конец периода должен быть не раньше начала.")
+        return data
+
+
+def filter_context(queryset, data, *, parent=""):
+    def prefix(field):
+        return f"{parent}__{field}" if parent else field
+
+    if data.get("direction"):
+        queryset = queryset.filter(**{prefix("direction"): data["direction"]})
+    for field, relation in (("organization", "organizations"), ("site", "sites")):
+        if data.get(field):
+            model = queryset.model._meta.get_field(parent).related_model if parent else queryset.model
+            through = getattr(model, relation).through
+            queryset = queryset.filter(Exists(through.objects.filter(**{
+                f"{model._meta.model_name}_id": OuterRef(f"{parent}_id" if parent else "pk"), field: data[field],
+            })))
+    if data.get("period_from"):
+        queryset = queryset.filter(**{prefix("period_end__gte"): data["period_from"]})
+    if data.get("period_to"):
+        queryset = queryset.filter(**{prefix("period_start__lte"): data["period_to"]})
+    return queryset
 
 
 def classifier_ids(record, name):

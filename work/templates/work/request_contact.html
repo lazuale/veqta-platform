@@ -1,4 +1,4 @@
-<article class="p-3 border-bottom">
+<article {% if not timeline %}id="contact-{{ contact.pk }}" tabindex="-1" {% endif %}class="p-3 border-bottom veqta-target">
   <div class="d-flex justify-content-between gap-2 flex-wrap">
     <strong>{{ contact.get_kind_display }}{% if contact.response_kind %} · {{ contact.get_response_kind_display }}{% endif %}</strong>
     <span class="text-body-secondary small">{{ contact.recorded_at|date:"d.m.Y H:i" }} · {{ contact.actor }}</span>

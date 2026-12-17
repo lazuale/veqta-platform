@@ -3,9 +3,9 @@ from uuid import uuid4
 from django import forms
 from django.conf import settings
 
-from common.context import ContextFormFields, classifier_ids, usable_choices
+from common.context import ContextFilterForm, ContextFormFields, classifier_ids, usable_choices
 from common.identifiers import IdentifierField
-from directories.models import Direction, DocumentType
+from directories.models import DocumentType
 from portal.forms import BootstrapFields
 from work.models import DocumentRole
 
@@ -134,11 +134,7 @@ class AttachForm(BootstrapFields, forms.Form):
     role = forms.ChoiceField(label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL)
 
 
-class ArchiveFilterForm(BootstrapFields, forms.Form):
-    direction = forms.ModelChoiceField(
-        label="Направление", queryset=Direction.objects.all(), required=False,
-        empty_label="Все направления",
-    )
+class ArchiveFilterForm(BootstrapFields, ContextFilterForm):
     document_type = forms.ModelChoiceField(
         label="Вид документа", queryset=DocumentType.objects.all(), required=False,
         empty_label="Все виды",

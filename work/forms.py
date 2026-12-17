@@ -5,9 +5,8 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 from django.utils import timezone
 
-from common.context import ContextFormFields, usable_choices
+from common.context import ContextFilterForm, ContextFormFields, usable_choices
 from common.identifiers import IdentifierField
-from directories.models import Direction
 from portal.forms import BootstrapFields
 
 from . import services
@@ -160,7 +159,7 @@ class CommentForm(ActionForm):
     text = forms.CharField(label="Комментарий", widget=forms.Textarea(attrs={"rows": 2}))
 
 
-class WorkFilterForm(BootstrapFields, forms.Form):
+class WorkFilterForm(BootstrapFields, ContextFilterForm):
     status = forms.ChoiceField(
         label="Состояние", required=False,
         choices=[("all", "Все состояния"), *WorkStatus.choices],
@@ -169,7 +168,4 @@ class WorkFilterForm(BootstrapFields, forms.Form):
         label="Ответственность", required=False,
         choices=[("all", "Департамент"), ("mine", "Моя работа"), ("unassigned", "Без ответственного")],
     )
-    direction = forms.ModelChoiceField(
-        label="Направление", queryset=Direction.objects.all(),
-        required=False, empty_label="Все направления",
-    )
+    identifier = forms.CharField(label="Идентификатор", required=False, max_length=255)

@@ -3,7 +3,7 @@ from uuid import uuid4
 from django import forms
 from django.utils import timezone
 
-from directories.models import Direction
+from common.context import ContextFilterForm
 from portal.forms import BootstrapFields
 
 from . import request_services
@@ -121,7 +121,7 @@ class RequestReopenForm(RequestChangeForm):
     expected_closed_at = forms.DateTimeField(widget=forms.HiddenInput)
 
 
-class RequestFilterForm(BootstrapFields, forms.Form):
+class RequestFilterForm(BootstrapFields, ContextFilterForm):
     status = forms.ChoiceField(
         label="Состояние", choices=[*RequestStatus.choices, ("all", "Все состояния")], required=False,
     )
@@ -130,6 +130,4 @@ class RequestFilterForm(BootstrapFields, forms.Form):
         label="Срок", choices=[("", "Все сроки"), ("overdue", "Просроченные"), ("today", "Срок сегодня")],
         required=False,
     )
-    direction = forms.ModelChoiceField(
-        label="Направление", queryset=Direction.objects.all(), empty_label="Все направления", required=False,
-    )
+    identifier = forms.CharField(label="Идентификатор работы", required=False, max_length=255)
