@@ -82,7 +82,7 @@ def index(request):
 def register(request, pk):
     work = get_object_or_404(Work, pk=pk)
     post = request.method == "POST"
-    form = RequestRegisterForm(request.POST if post else None, work=work, actor=request.user)
+    form = RequestRegisterForm(request.POST if post else None, work=work)
     navigating = form.picker_navigation
     status = 200
     if (not post or navigating) and work.status != WorkStatus.OPEN:
@@ -129,9 +129,9 @@ def action(request, pk, request_pk, action_name):
     post = request.method == "POST"
     contact = action_name in CONTACT_ACTIONS
     kind, form_class, title = (CONTACT_ACTIONS if contact else CHANGE_ACTIONS)[action_name]
-    options = {
-        "work": work, "actor": request.user, "obligation": obligation, "kind": kind,
-    } if contact else {"obligation": obligation}
+    options = {"work": work} if contact else {"obligation": obligation}
+    if action_name == "respond":
+        options["obligation"] = obligation
     form = form_class(request.POST if post else None, **options)
     navigating = contact and form.picker_navigation
     status = 200

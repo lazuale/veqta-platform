@@ -82,7 +82,6 @@ def register(request):
                     work = services.register(
                         request.user, form.cleaned_data["command_key"], form.payload(),
                         result=form.cleaned_data["result"], completed_on=form.cleaned_data.get("completed_on"),
-                        date_defaulted=form.date_defaulted, reject_replay=bool(rows),
                     )
                 except ValidationError as exc:
                     form.add_error(None, exc)
@@ -190,14 +189,13 @@ def detail(request, pk):
 @require_http_methods(["GET", "POST"])
 def edit(request, pk):
     work = get_object_or_404(works(), pk=pk)
-    # POST authority is rechecked after locking; an already committed retry may succeed.
-    if request.method == "GET" and not services.can_manage(request.user, work):
+    if not services.can_manage(request.user, work):
         raise PermissionDenied
     form = EditForm(request.POST if request.method == "POST" else None, instance=work, actor=request.user)
     if request.method == "POST" and form.is_valid():
         try:
             services.edit(request.user, pk, form.cleaned_data["command_key"],
-                          form.cleaned_data["revision"], form.payload(), obligations_omitted=form.obligations_omitted)
+                          form.cleaned_data["revision"], form.payload())
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
@@ -226,8 +224,7 @@ def action(request, pk, action_name):
             return HttpResponseNotAllowed(["POST"])
         if not services.can_manage(request.user, work):
             raise PermissionDenied
-    form_options = {"actor": request.user} if kind == EventKind.COMPLETED else {}
-    form = form_class(request.POST if request.method == "POST" else None, work=work, **form_options)
+    form = form_class(request.POST if request.method == "POST" else None, work=work)
     navigating = kind == EventKind.COMPLETED and form.picker_navigation
     if navigating and not services.can_manage(request.user, work):
         raise PermissionDenied

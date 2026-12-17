@@ -145,7 +145,7 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         self.assertContains(response, "Скачать")
         self.assertContains(response, "Исправить связь")
 
-    def test_completion_picker_navigation_selection_validation_and_replay(self):
+    def test_completion_picker_navigation_selection_validation_and_duplicate_rejection(self):
         first = self.upload(role="result", subject="Первый оригинал")
         self.add_metadata(30)
         last = self.upload(role="result", subject="Последний оригинал", content=b"last")
@@ -193,12 +193,12 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         data = {**fields, "documents": [first.pk, last.pk, first.pk]}
         counts = (Document.objects.count(), ArchiveOperation.objects.count())
         self.assertEqual(self.client.post(url, data).status_code, 302)
-        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 200)
         event = self.work.events.get(kind=EventKind.COMPLETED)
         self.assertEqual(set(event.document_links.values_list("document_id", flat=True)), {first.pk, last.pk})
         self.assertEqual((Document.objects.count(), ArchiveOperation.objects.count()), counts)
 
-    def test_request_picker_all_contacts_and_exact_replay(self):
+    def test_request_picker_all_contacts_and_duplicate_rejection(self):
         first = self.upload(role="basis", subject="Первый")
         self.add_metadata(30, role="material")
         last = self.upload(role="material", content=b"last", subject="Последний")
@@ -235,7 +235,8 @@ class PickerTests(CollectionFixture, TransactionTestCase):
             self.assertEqual(obligation.entries.count(), before)
             payload = {**fields, "documents": [first.pk, last.pk]}
             self.assertEqual(self.client.post(contact_url, payload).status_code, 302)
-            self.assertEqual(self.client.post(contact_url, payload).status_code, 302)
+            self.assertEqual(self.client.post(contact_url, payload).status_code,
+                             400 if response_kind == "sufficient" else 409)
             self.assertEqual(obligation.entries.count(), before + 1)
         self.work.refresh_from_db()
         services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
@@ -246,13 +247,15 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         self.assertEqual(self.selected(response), {last.pk})
         payload = {**fields, "documents": [last.pk]}
         self.assertEqual(self.client.post(contact_url, payload).status_code, 302)
-        # Simulate a historical-only association for replay (not a permitted service mutation).
+        # A historical-only association must not be a current eligible original.
         WorkDocument.objects.filter(work=self.work, document=last).delete()
         WorkDocument.objects.create(work=self.make_work(), document=last, role="material")
-        self.assertEqual(self.client.post(contact_url, payload).status_code, 302)
+        rejected = self.client.post(contact_url, payload)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertTrue(self.picker(rejected)["invalid_selection"])
         self.assertEqual(self.client.post(contact_url, {**payload, "command_key": uuid4()}).status_code, 400)
         self.assertEqual(RequestEntry.objects.filter(command_key=fields["command_key"]).count(), 1)
-        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 400)
         self.assertEqual(self.work.requests.count(), 1)
 
     def test_technical_field_limit_is_controlled_without_truncation(self):

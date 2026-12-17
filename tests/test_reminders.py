@@ -57,7 +57,7 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         }
         return reminders.change(actor or self.actor, item.work_id, item.pk, key or uuid4(), **values)
 
-    def test_creation_in_work_and_request_uses_moscow_time_and_replays(self):
+    def test_creation_in_work_and_request_uses_moscow_time_and_rejects_repeat(self):
         self.work.due_on = timezone.localdate() + timedelta(days=5)
         self.work.save(update_fields=["due_on"])
         obligation = self.request()
@@ -66,8 +66,8 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         values = {"command_key": uuid4(), "control_date": "2026-01-03", "control_time": "17:25:16"}
         self.assertEqual(self.client.post(entry, values).status_code, 302)
         values["command_key"] = uuid4()
-        for _ in range(2):
-            self.assertEqual(self.client.post(linked, values).status_code, 302)
+        self.assertEqual(self.client.post(linked, values).status_code, 302)
+        self.assertEqual(self.client.post(linked, values).status_code, 409)
         self.assertContains(self.client.post(linked, {**values, "text": "Иное"}), "Ключ операции", status_code=409)
         one = self.work.reminders.get(request=None)
         related = obligation.reminders.get()
@@ -118,7 +118,8 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         obligation = self.request()
         reminder = self.create(request=obligation, text="Исходный контроль")
         retry = uuid4()
-        for _ in range(2):
+        self.transfer(reminder, key=retry, text="Новый контроль")
+        with self.assertRaises(ValidationError):
             self.transfer(reminder, key=retry, text="Новый контроль")
         change_event = reminder.events.get(kind="reminder_changed")
         self.assertEqual(change_event.details["changes"]["Содержание"], {"old": "Исходный контроль", "new": "Новый контроль"})
@@ -144,7 +145,8 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         reminder = self.create(request=obligation)
         employee = get_user_model().objects.create_user(username="control-employee")
         key = uuid4()
-        for _ in range(2):
+        self.resolve(reminder, actor=employee, key=key)
+        with self.assertRaises(ValidationError):
             self.resolve(reminder, actor=employee, key=key)
         self.work.refresh_from_db()
         obligation.refresh_from_db()

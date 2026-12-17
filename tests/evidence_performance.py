@@ -148,7 +148,7 @@ def add_requests(works, count, closed):
     ], batch_size=1000)
     RequestEntry.objects.bulk_create([
         RequestEntry(request=r, kind=kind, response_kind="sufficient" if kind=="response" else "",
-                     actor=actor, occurred_on=day, text="Evidence contact", command_key=uuid4(), fingerprint="b"*64)
+                     actor=actor, occurred_on=day, text="Evidence contact", command_key=uuid4())
         for r in rows for kind in (("sent","response") if closed else ("sent",))
     ], batch_size=1000)
     return rows

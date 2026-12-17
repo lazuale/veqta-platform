@@ -1,9 +1,5 @@
 """One transactional write path for each operation; no model signals."""
 
-import hashlib
-import json
-from datetime import date
-
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
@@ -39,24 +35,9 @@ def can_manage(actor, work):
     )
 
 
-def fingerprint(data):
-    return hashlib.sha256(
-        json.dumps(data, sort_keys=True, ensure_ascii=False, default=str).encode()
-    ).hexdigest()
-
-
-def replay(actor, key, kind, digest, work_id=None, *, legacy_digest=None):
-    event = WorkEvent.objects.filter(command_key=key).first()
-    if event is None:
-        return None
-    if (
-        event.actor_id != actor.pk or event.kind != kind
-        or (work_id is not None and event.work_id != work_id)
-        or (event.details.get("fingerprint") != digest
-            and (legacy_digest is None or event.details.get("fingerprint") != legacy_digest))
-    ):
-        raise ValidationError("Ключ операции уже использован для другого действия.")
-    return event.work
+def check_command_key(key):
+    if WorkEvent.objects.filter(command_key=key).exists():
+        raise ValidationError("Ключ операции уже использован для другого действия. Откройте актуальную карточку.")
 
 
 def lock_actors(actor, assignee_id=None):
@@ -128,12 +109,10 @@ def apply_context(work, data):
 
 
 def event(
-    work, actor, kind, *, key=None, digest=None, text="", occurred_on=None, details=None,
+    work, actor, kind, *, key=None, text="", occurred_on=None, details=None,
     request=None, reminder=None, recorded_at=None,
 ):
     details = dict(details or {})
-    if key is not None:
-        details["fingerprint"] = digest
     return WorkEvent.objects.create(
         work=work, actor=actor, kind=kind, command_key=key, text=text, request=request,
         occurred_on=occurred_on, details=details, reminder=reminder,
@@ -146,11 +125,10 @@ def is_unique_violation(exc, constraint):
     return isinstance(cause, UniqueViolation) and cause.diag.constraint_name == constraint
 
 
-def command_event(work, actor, kind, *, key, digest, text="", occurred_on=None, details=None):
+def command_event(work, actor, kind, *, key, **values):
+    # All callers execute inside their subject transaction. A conflict aborts it.
     try:
-        with transaction.atomic():
-            return event(work, actor, kind, key=key, digest=digest, text=text,
-                         occurred_on=occurred_on, details=details)
+        return event(work, actor, kind, key=key, **values)
     except IntegrityError as exc:
         if is_unique_violation(exc, "work_workevent_command_key_key"):
             raise ValidationError("Ключ операции уже использован для другого действия.") from exc
@@ -189,7 +167,7 @@ def result_snapshot(document):
     return {"title": document.title, "filename": document.original_filename, "context": " · ".join(context)}
 
 
-def finish(work, actor, result, completed_on, *, document_ids=(), initial_registration=False, key=None, digest=None):
+def finish(work, actor, result, completed_on, *, document_ids=(), initial_registration=False, key=None):
     """Called within the transaction that locked Work and the current actor or created Work."""
     if not (initial_registration or can_manage(actor, work)):
         raise PermissionDenied
@@ -213,7 +191,7 @@ def finish(work, actor, result, completed_on, *, document_ids=(), initial_regist
             str(document.pk): result_snapshot(document) for document in documents
         }
     completed = command_event(
-        work, actor, EventKind.COMPLETED, key=key, digest=digest,
+        work, actor, EventKind.COMPLETED, key=key,
         text=result, occurred_on=completed_on, details=details,
     )
     WorkEventDocument.objects.bulk_create([
@@ -231,59 +209,19 @@ def finish(work, actor, result, completed_on, *, document_ids=(), initial_regist
 
 
 
-def registration_date(previous, completed_on, date_defaulted):
-    if not date_defaulted:
-        return completed_on
-    if previous is not None:
-        original = previous.get("default_completed_on")
-        if original is None:
-            raise ValidationError("Первоначальный способ выбора даты не подтверждён. Укажите исходную дату.")
-        return date.fromisoformat(original)
-    return completed_on or timezone.localdate()
-
-
-def register(actor, key, data, *, result="", completed_on=None, date_defaulted=False, reject_replay=False):
-    try:
-        with transaction.atomic():
-            actor, target = lock_actors(actor, data["assignee_id"])
-            anchor = WorkEvent.objects.filter(
-                command_key=key, actor=actor, kind=EventKind.REGISTERED,
-            ).first() if date_defaulted else None
-            completed_on = registration_date(
-                anchor.details if anchor else None, completed_on, date_defaulted,
-            )
-            digest = fingerprint({
-                "data": data, "result": result, "completed_on": completed_on,
-                **({"date_defaulted": True} if date_defaulted else {}),
-            })
-            previous = replay(actor, key, EventKind.REGISTERED, digest)
-            if previous:
-                if reject_replay:
-                    raise ValidationError("Работа уже зарегистрирована. Откройте её карточку.")
-                return previous
-            check_assignee(target, data["assignee_id"])
-            validate_context(data)
-            work = Work(created_by=actor)
-            apply_context(work, data)
-            event(work, actor, EventKind.REGISTERED, key=key, digest=digest,
-                  details={
-                      "context": snapshot(work),
-                      **({"default_completed_on": completed_on.isoformat()} if date_defaulted else {}),
-                  })
-            if completed_on is not None or result:
-                finish(work, actor, result, completed_on, initial_registration=True)
-            return work
-    except IntegrityError as exc:
-        if not is_unique_violation(exc, "work_workevent_command_key_key"):
-            raise
-        with transaction.atomic():
-            actor = locked_actor(actor)
-            previous = replay(actor, key, EventKind.REGISTERED, digest)
-            if previous:
-                if reject_replay:
-                    raise ValidationError("Работа уже зарегистрирована. Откройте её карточку.")
-                return previous
-        raise
+@transaction.atomic
+def register(actor, key, data, *, result="", completed_on=None):
+    actor, target = lock_actors(actor, data["assignee_id"])
+    if WorkEvent.objects.filter(command_key=key).exists():
+        raise ValidationError("Работа уже зарегистрирована или ключ операции использован. Откройте актуальную карточку.")
+    check_assignee(target, data["assignee_id"])
+    validate_context(data)
+    work = Work(created_by=actor)
+    apply_context(work, data)
+    command_event(work, actor, EventKind.REGISTERED, key=key, details={"context": snapshot(work)})
+    if completed_on is not None or result:
+        finish(work, actor, result, completed_on, initial_registration=True)
+    return work
 
 
 def check_revision(work, revision):
@@ -292,15 +230,12 @@ def check_revision(work, revision):
 
 
 @transaction.atomic
-def edit(actor, work_id, key, revision, data, *, obligations_omitted=False):
+def edit(actor, work_id, key, revision, data):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor, target = lock_actors(actor, data["assignee_id"])
-    digest = fingerprint({"revision": revision, "data": data})
-    previous = replay(actor, key, EventKind.EDITED, digest, work_id)
-    if previous:
-        return previous
     if not can_manage(actor, work):
         raise PermissionDenied
+    check_command_key(key)
     check_assignee(target, data["assignee_id"], work.assignee_id)
     check_revision(work, revision)
     if work.status != WorkStatus.OPEN and any(
@@ -320,13 +255,7 @@ def edit(actor, work_id, key, revision, data, *, obligations_omitted=False):
     }
     if not changes:
         raise ValidationError("Реквизиты не изменены.")
-    command_event(work, actor, EventKind.EDITED, key=key, digest=digest, details={
-        "changes": changes,
-        "command_obligations": {
-            "assignee_id": data["assignee_id"], "priority": data["priority"], "omitted": obligations_omitted,
-            "due_on": data["due_on"].isoformat() if data["due_on"] else None,
-        },
-    })
+    command_event(work, actor, EventKind.EDITED, key=key, details={"changes": changes})
     return work
 
 
@@ -336,21 +265,9 @@ def act(
 ):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor = locked_actor(actor)
-    parameters = {
-        "revision": revision, "text": text, "completed_on": completed_on,
-        "cancellation_kind": cancellation_kind,
-    }
-    legacy_digest = None
-    if kind == EventKind.COMPLETED:
-        if not document_ids:
-            legacy_digest = fingerprint(parameters)
-        parameters.update(work=work_id, text=text.strip(), document_ids=sorted(set(document_ids)))
-    digest = fingerprint(parameters)
-    previous = replay(actor, key, kind, digest, work_id, legacy_digest=legacy_digest)
-    if previous:
-        return previous
     if kind not in (EventKind.COMMENT, EventKind.ASSIGNED) and not can_manage(actor, work):
         raise PermissionDenied
+    check_command_key(key)
     if kind != EventKind.COMMENT:
         check_revision(work, revision)
     if (
@@ -361,7 +278,7 @@ def act(
     if kind in (EventKind.COMMENT, EventKind.CANCELLED, EventKind.REOPENED) and not text.strip():
         raise ValidationError("Укажите содержание действия.")
     if kind == EventKind.COMPLETED:
-        finish(work, actor, text, completed_on, document_ids=document_ids, key=key, digest=digest)
+        finish(work, actor, text, completed_on, document_ids=document_ids, key=key)
         return work
     details = {}
     if kind == EventKind.CANCELLED:
@@ -402,5 +319,5 @@ def act(
             ("status", "completed_on", "closed_at", "closed_by", "cancellation_kind", "revision")
         )
         work.save(update_fields=fields)
-    command_event(work, actor, kind, key=key, digest=digest, text=text, details=details)
+    command_event(work, actor, kind, key=key, text=text, details=details)
     return work

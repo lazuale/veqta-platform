@@ -1,5 +1,7 @@
 """Publish original bytes outside short, independent PostgreSQL transactions."""
 
+import hashlib
+import json
 import logging
 from contextlib import contextmanager
 from datetime import date
@@ -95,10 +97,10 @@ def checked_classifiers(data):
     return choices
 
 
-def linked_event(work, document, actor, kind, role, *, key=None, digest=None, text="", changes=None):
+def linked_event(work, document, actor, kind, role, *, key=None, text="", changes=None):
     writer = work_services.command_event if key is not None else work_services.event
     entry = writer(
-        work, actor, kind, key=key, digest=digest, text=text,
+        work, actor, kind, key=key, text=text,
         details={
             "role": role, "role_display": DocumentRole(role).label,
             "document": {
@@ -116,12 +118,12 @@ def bump_link_revision(work):
     work.save(update_fields=["revision"])
 
 
-def record_link(work, document, actor, role, *, note=None, key=None, digest=None):
+def record_link(work, document, actor, role, *, note=None, key=None):
     WorkDocument.objects.create(work=work, document=document, role=role)
     linked_event(
         work, document, actor,
         EventKind.DOCUMENT_HISTORICAL if note is not None else EventKind.DOCUMENT_ATTACHED,
-        role, text=note or "", key=key, digest=digest,
+        role, text=note or "", key=key,
     )
     bump_link_revision(work)
 
@@ -249,10 +251,13 @@ def finish_operation(operation, archive, staging):
 
 
 def publication_fingerprint(data, size, sha256, *, note=None):
-    return work_services.fingerprint({
+    parameters = {
         "data": data, "size": size, "sha256": sha256,
         **({"historical_note": note} if note is not None else {}),
-    })
+    }
+    return hashlib.sha256(
+        json.dumps(parameters, sort_keys=True, ensure_ascii=False, default=str).encode()
+    ).hexdigest()
 
 
 def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
@@ -335,8 +340,7 @@ def attach(actor, work_id, document_id, key, role, *, revision):
     )
     if WorkDocument.objects.filter(work=work, document=document, role=role).exists():
         return False
-    record_link(work, document, actor, role, key=key,
-                digest=work_services.fingerprint({"document": document_id, "role": role}))
+    record_link(work, document, actor, role, key=key)
     return True
 
 

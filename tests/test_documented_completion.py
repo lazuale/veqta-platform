@@ -76,7 +76,8 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         revision = self.work.revision
         key = uuid4()
         self.complete((a, b), key=key, text="Проверено")
-        self.complete((b, a), key=key, text="Проверено")
+        with self.assertRaises(ValidationError):
+            self.complete((b, a), key=key, text="Проверено")
         event = self.result()
         self.assertEqual(event.text, "Проверено")
         self.assertEqual(set(event.document_links.values_list("document_id", flat=True)), {a.pk, b.pk})
@@ -91,7 +92,8 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
             "command_key": key, "revision": revision, "text": "Проверено",
             "completed_on": timezone.localdate(), "documents": [b.pk, a.pk],
         })
-        self.assertEqual(unchanged_retry.status_code, 302)
+        self.assertEqual(unchanged_retry.status_code, 200)
+        self.assertTrue(unchanged_retry.context['form'].errors)
         with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
             self.complete((b,), key=key, text="Проверено", revision=revision)
         self.work.refresh_from_db()

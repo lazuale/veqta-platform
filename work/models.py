@@ -267,7 +267,6 @@ class RequestEntry(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     text = models.TextField(blank=True, default="")
     command_key = models.UUIDField(unique=True)
-    fingerprint = models.CharField(max_length=64)
     documents = models.ManyToManyField("documents.Document", through="RequestEntryDocument")
 
     class Meta:

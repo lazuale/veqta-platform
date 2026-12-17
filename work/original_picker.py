@@ -1,7 +1,5 @@
 """Bounded candidate rendering; the full eligible queryset remains the validation authority."""
 
-from uuid import UUID
-
 from django import forms
 from django.conf import settings
 from django.core.paginator import Paginator
@@ -23,21 +21,9 @@ class OriginalPickerForm:
     def picker_navigation(self):
         return self.is_bound and "originals_page" in self.data
 
-    @cached_property
-    def replay_key(self):
-        if self.is_bound:
-            try:
-                return UUID(str(self.data.get("command_key", "")))
-            except ValueError:
-                pass
-        return None
-
-    def configure_originals(self, originals, previous=None):
+    def configure_originals(self, originals):
         self.current_originals = originals.select_related("document_type").order_by("pk")
-        allowed = originals
-        if previous is not None:
-            allowed = allowed | originals.model.objects.filter(pk__in=previous)
-        self.fields["documents"].queryset = allowed.select_related("document_type").order_by("pk")
+        self.fields["documents"].queryset = self.current_originals
 
     @cached_property
     def original_picker(self):

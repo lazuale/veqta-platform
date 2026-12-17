@@ -70,23 +70,17 @@ def identity(subject, recipient):
     return subject, recipient
 
 
-def contact_replay(actor, work, request, key, digest):
-    entry = RequestEntry.objects.select_related("request").filter(command_key=key).first()
-    if entry is not None and (
-        entry.actor_id != actor.pk or entry.request.work_id != work.pk
-        or (request is not None and entry.request_id != request.pk) or entry.fingerprint != digest
-    ):
-        raise ValidationError("Ключ контакта уже использован для другого запроса.")
-    return entry
+def check_contact_key(key):
+    if RequestEntry.objects.filter(command_key=key).exists():
+        raise ValidationError("Ключ контакта уже использован. Откройте актуальную карточку.")
 
 
-def write_contact(request, actor, key, digest, kind, response_kind, occurred_on, now, text, documents):
+def write_contact(request, actor, key, kind, response_kind, occurred_on, now, text, documents):
     try:
-        with transaction.atomic():
-            entry = RequestEntry.objects.create(
-                request=request, actor=actor, kind=kind, response_kind=response_kind, occurred_on=occurred_on,
-                recorded_at=now, text=text, command_key=key, fingerprint=digest,
-            )
+        entry = RequestEntry.objects.create(
+            request=request, actor=actor, kind=kind, response_kind=response_kind, occurred_on=occurred_on,
+            recorded_at=now, text=text, command_key=key,
+        )
     except IntegrityError as exc:
         if services.is_unique_violation(exc, "work_requestentry_command_key_key"):
             raise ValidationError("Ключ контакта уже использован.") from None
@@ -102,13 +96,7 @@ def register(actor, work_id, key, *, subject, recipient, occurred_on, due_on, te
     work, actor, _ = lock_context(actor, work_id)
     subject, recipient = identity(subject, recipient)
     text, document_ids = text.strip(), sorted(set(document_ids))
-    digest = services.fingerprint({
-        "kind": ContactKind.SENT, "subject": subject, "recipient": recipient, "occurred_on": occurred_on,
-        "due_on": due_on, "text": text, "documents": document_ids,
-    })
-    previous = contact_replay(actor, work, None, key, digest)
-    if previous:
-        return previous.request
+    check_contact_key(key)
     if work.status != WorkStatus.OPEN:
         raise ValidationError("Зарегистрировать запрос можно в открытой работе.")
     now = timezone.now()
@@ -120,7 +108,7 @@ def register(actor, work_id, key, *, subject, recipient, occurred_on, due_on, te
         work=work, created_by=actor, created_at=now, subject=subject, recipient=recipient,
         initial_due_on=due_on, due_on=due_on,
     )
-    write_contact(request, actor, key, digest, ContactKind.SENT, "", occurred_on, now, text, documents)
+    write_contact(request, actor, key, ContactKind.SENT, "", occurred_on, now, text, documents)
     return request
 
 
@@ -128,13 +116,7 @@ def register(actor, work_id, key, *, subject, recipient, occurred_on, due_on, te
 def contact(actor, work_id, request_id, key, *, kind, occurred_on, response_kind="", text="", document_ids=()):
     work, actor, request = lock_context(actor, work_id, request_id)
     text, document_ids = text.strip(), sorted(set(document_ids))
-    digest = services.fingerprint({
-        "kind": kind, "occurred_on": occurred_on, "response_kind": response_kind,
-        "text": text, "documents": document_ids,
-    })
-    previous = contact_replay(actor, work, request, key, digest)
-    if previous:
-        return previous
+    check_contact_key(key)
     waiting = work.status == WorkStatus.OPEN and request.status == RequestStatus.WAITING
     if kind == ContactKind.REPEATED:
         if not waiting or response_kind:
@@ -153,7 +135,7 @@ def contact(actor, work_id, request_id, key, *, kind, occurred_on, response_kind
     if response_kind == ResponseKind.LATE and occurred_on < closure_date(request, first_sent):
         raise ValidationError("Дата позднего ответа не может быть раньше даты закрытия запроса.")
     documents = lock_originals(work, document_ids)
-    entry = write_contact(request, actor, key, digest, kind, response_kind, occurred_on, now, text, documents)
+    entry = write_contact(request, actor, key, kind, response_kind, occurred_on, now, text, documents)
     if response_kind == ResponseKind.SUFFICIENT:
         close_request(request, actor, now, RequestStatus.FULFILLED)
         reminder_services.stop_active(work, actor, now, "Запрос исполнен.", request=request)
@@ -166,13 +148,13 @@ def close_request(request, actor, now, status, cancellation_kind=""):
     request.save(update_fields=["status", "closed_at", "closed_by", "cancellation_kind"])
 
 
-def cancel(work, request, actor, now, cancellation_kind, reason, *, key=None, digest=None, via_work=False):
+def cancel(work, request, actor, now, cancellation_kind, reason, *, key=None, via_work=False):
     if cancellation_kind not in CancellationKind.values:
         raise ValidationError("Укажите тип причины отмены.")
     close_request(request, actor, now, RequestStatus.CANCELLED, cancellation_kind)
     reminder_services.stop_active(work, actor, now, "Запрос отменён.", request=request)
-    services.event(
-        work, actor, EventKind.REQUEST_CANCELLED, request=request, key=key, digest=digest, text=reason,
+    services.command_event(
+        work, actor, EventKind.REQUEST_CANCELLED, request=request, key=key, text=reason,
         details={"cancellation_kind": cancellation_kind, "via_work": via_work},
     )
 
@@ -186,31 +168,23 @@ def cancel_waiting(work, actor, cancellation_kind, reason, now):
 def change(actor, work_id, request_id, key, kind, *, reason, **data):
     work, actor, request = lock_context(actor, work_id, request_id)
     reason = reason.strip()
-    digest = services.fingerprint({"request": request_id, "reason": reason, "data": data})
-    if services.replay(actor, key, kind, digest, work_id):
-        return request
     if not services.can_manage(actor, work):
         raise PermissionDenied
+    services.check_command_key(key)
     if not reason:
         raise ValidationError("Укажите содержательную причину.")
-    try:
-        with transaction.atomic():
-            apply_change(work, request, actor, key, digest, kind, reason, data)
-    except IntegrityError as exc:
-        if services.is_unique_violation(exc, "work_workevent_command_key_key"):
-            raise ValidationError("Ключ операции уже использован.") from None
-        raise
+    apply_change(work, request, actor, key, kind, reason, data)
     return request
 
 
-def apply_change(work, request, actor, key, digest, kind, reason, data):
+def apply_change(work, request, actor, key, kind, reason, data):
     if kind in (EventKind.REQUEST_DUE_CHANGED, EventKind.REQUEST_CANCELLED) and (
         request.status != RequestStatus.WAITING or work.status != WorkStatus.OPEN
     ):
         raise ValidationError("Этим действием можно управлять только ожидаемым ответом.")
     details = {}
     if kind == EventKind.REQUEST_CANCELLED:
-        cancel(work, request, actor, timezone.now(), data["cancellation_kind"], reason, key=key, digest=digest)
+        cancel(work, request, actor, timezone.now(), data["cancellation_kind"], reason, key=key)
         return
     if kind == EventKind.REQUEST_DUE_CHANGED:
         if request.due_on != data["expected_due_on"]:
@@ -243,4 +217,4 @@ def apply_change(work, request, actor, key, digest, kind, reason, data):
         close_request(request, actor, None, RequestStatus.WAITING)
     else:
         raise ValidationError("Неизвестное действие с запросом.")
-    services.event(work, actor, kind, request=request, key=key, digest=digest, text=reason, details=details)
+    services.command_event(work, actor, kind, request=request, key=key, text=reason, details=details)

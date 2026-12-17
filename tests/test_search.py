@@ -85,7 +85,7 @@ class SearchTests(ArchiveFixture, TestCase):
         })
         request.entries.bulk_create([type(old_entry)(
             request=request, actor=self.actor, kind="repeated", occurred_on=timezone.localdate(),
-            command_key=uuid4(), fingerprint="other",
+            command_key=uuid4(),
         ) for _ in range(22)])
         WorkEvent.objects.bulk_create([WorkEvent(work=self.work, actor=self.actor, kind="comment", text="Другой факт")
                                        for _ in range(32)])

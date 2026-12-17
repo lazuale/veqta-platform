@@ -7,7 +7,7 @@ from common.context import ContextFilterForm
 from portal.forms import BootstrapFields
 
 from . import request_services
-from .models import CancellationKind, ContactKind, RequestEntryDocument, RequestStatus, ResponseKind
+from .models import CancellationKind, RequestStatus, ResponseKind
 from .original_picker import OriginalPickerForm, ResultOriginalField
 
 
@@ -27,18 +27,9 @@ class RequestContactForm(OriginalPickerForm, RequestCommandForm):
         error_messages={"invalid_choice": "Выберите зарегистрированные оригиналы этой работы."},
     )
 
-    def __init__(self, *args, work, actor=None, obligation=None, kind=ContactKind.SENT, **kwargs):
+    def __init__(self, *args, work, **kwargs):
         super().__init__(*args, **kwargs)
-        previous = None
-        if actor is not None and self.replay_key is not None:
-            links = RequestEntryDocument.objects.filter(
-                entry__request__work=work, entry__actor=actor, entry__kind=kind,
-                entry__command_key=self.replay_key,
-            )
-            if obligation is not None:
-                links = links.filter(entry__request=obligation)
-            previous = links.values("document_id")
-        self.configure_originals(request_services.originals(work), previous)
+        self.configure_originals(request_services.originals(work))
 
     def payload(self):
         data = self.cleaned_data
@@ -68,14 +59,11 @@ class RequestResponseForm(RequestContactForm):
     field_order = ("command_key", "occurred_on", "response_kind", "text", "documents")
 
     def __init__(self, *args, obligation, **kwargs):
-        super().__init__(*args, obligation=obligation, **kwargs)
+        super().__init__(*args, **kwargs)
         self.fields["occurred_on"].label = "Фактическая дата получения"
         self.fields["text"].label = "Содержание ответа"
         field = self.fields["response_kind"]
-        if self.is_bound:
-            # Previously submitted choices must reach the idempotency check after a transition.
-            field.choices = ResponseKind.choices
-        elif obligation.status == RequestStatus.WAITING:
+        if obligation.status == RequestStatus.WAITING:
             field.choices = [("", "Выберите вид ответа"), *ResponseKind.choices[:2]]
         else:
             field.choices = [(ResponseKind.LATE, ResponseKind.LATE.label)]

@@ -3,7 +3,7 @@
 from datetime import UTC
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.utils import timezone
 
 from . import services
@@ -49,17 +49,10 @@ def schedule(remind_at, text):
     return remind_at.astimezone(UTC), text
 
 
-def write_event(work, reminder, actor, kind, now, *, key=None, digest=None, text="", details=None):
-    try:
-        with transaction.atomic():
-            return services.event(
-                work, actor, kind, reminder=reminder, recorded_at=now,
-                key=key, digest=digest, text=text, details=details,
-            )
-    except IntegrityError as exc:
-        if key is not None and services.is_unique_violation(exc, "work_workevent_command_key_key"):
-            raise ValidationError("Ключ операции уже использован.") from None
-        raise
+def write_event(work, reminder, actor, kind, now, *, key=None, text="", details=None):
+    return services.command_event(
+        work, actor, kind, reminder=reminder, recorded_at=now, key=key, text=text, details=details,
+    )
 
 
 @transaction.atomic
@@ -67,15 +60,13 @@ def create(actor, work_id, key, *, remind_at, text="", request_id=None):
     work, actor, request = lock_parents(actor, work_id, request_id)
     remind_at, text = schedule(remind_at, text)
     kind = EventKind.REMINDER_CREATED
-    digest = services.fingerprint({"request": request_id, "remind_at": remind_at, "text": text})
-    if services.replay(actor, key, kind, digest, work_id):
-        return Reminder.objects.get(events__command_key=key)
+    services.check_command_key(key)
     check_parents(work, request)
     now = timezone.now()
     reminder = Reminder.objects.create(
         work=work, request=request, remind_at=remind_at, text=text, created_by=actor, created_at=now,
     )
-    write_event(work, reminder, actor, kind, now, key=key, digest=digest, text=text, details={
+    write_event(work, reminder, actor, kind, now, key=key, text=text, details={
         "remind_at": timezone.localtime(remind_at).isoformat(),
     })
     return reminder
@@ -103,14 +94,9 @@ def change(actor, work_id, reminder_id, key, *, expected_at, expected_text, remi
     expected_at, expected_text = schedule(expected_at, expected_text)
     remind_at, text = schedule(remind_at, text)
     kind = EventKind.REMINDER_CHANGED
-    digest = services.fingerprint({
-        "reminder": reminder_id, "expected_at": expected_at, "expected_text": expected_text,
-        "remind_at": remind_at, "text": text,
-    })
-    if services.replay(actor, key, kind, digest, work_id):
-        return reminder
     if not can_change(actor, reminder, work):
         raise PermissionDenied
+    services.check_command_key(key)
     check_current(work, request, reminder, expected_at, expected_text)
     changes = {}
     if remind_at != reminder.remind_at:
@@ -123,15 +109,15 @@ def change(actor, work_id, reminder_id, key, *, expected_at, expected_text, remi
         raise ValidationError("Время и содержание напоминания не изменились.")
     reminder.remind_at, reminder.text = remind_at, text
     reminder.save(update_fields=["remind_at", "text"])
-    write_event(work, reminder, actor, kind, timezone.now(), key=key, digest=digest, details={"changes": changes})
+    write_event(work, reminder, actor, kind, timezone.now(), key=key, details={"changes": changes})
     return reminder
 
 
-def record_resolution(work, reminder, actor, now, resolution, reason, *, key=None, digest=None):
+def record_resolution(work, reminder, actor, now, resolution, reason, *, key=None):
     reminder.resolution, reminder.resolved_at, reminder.resolved_by = resolution, now, actor
     reminder.save(update_fields=["resolution", "resolved_at", "resolved_by"])
     write_event(
-        work, reminder, actor, EventKind.REMINDER_RESOLVED, now, key=key, digest=digest, text=reason,
+        work, reminder, actor, EventKind.REMINDER_RESOLVED, now, key=key, text=reason,
         details={"resolution": resolution},
     )
 
@@ -141,13 +127,6 @@ def resolve(actor, work_id, reminder_id, key, *, expected_at, expected_text, res
     work, actor, request, reminder = lock_reminder(actor, work_id, reminder_id)
     expected_at, expected_text = schedule(expected_at, expected_text)
     reason = reason.strip()
-    kind = EventKind.REMINDER_RESOLVED
-    digest = services.fingerprint({
-        "reminder": reminder_id, "expected_at": expected_at, "expected_text": expected_text,
-        "resolution": resolution, "reason": reason,
-    })
-    if services.replay(actor, key, kind, digest, work_id):
-        return reminder
     if resolution not in ReminderResolution.values:
         raise ValidationError("Выберите способ обработки напоминания.")
     if resolution == ReminderResolution.CANCELLED:
@@ -155,8 +134,9 @@ def resolve(actor, work_id, reminder_id, key, *, expected_at, expected_text, res
             raise PermissionDenied
         if not reason:
             raise ValidationError("Укажите причину прекращения напоминания.")
+    services.check_command_key(key)
     check_current(work, request, reminder, expected_at, expected_text)
-    record_resolution(work, reminder, actor, timezone.now(), resolution, reason, key=key, digest=digest)
+    record_resolution(work, reminder, actor, timezone.now(), resolution, reason, key=key)
     return reminder
 
 

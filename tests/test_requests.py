@@ -74,15 +74,15 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         with transaction.atomic(), self.assertRaises(IntegrityError):
             RequestEntry.objects.create(
                 request=request, kind="sent", actor=self.actor, occurred_on=day,
-                command_key=uuid4(), fingerprint="duplicate",
+                command_key=uuid4(),
             )
         other = self.register(subject="Независимый запрос", recipient="Участок 2")
         self.assertEqual(other.work_id, request.work_id)
         self.assertEqual(self.work.requests.count(), 2)
-        # Corrections and due changes must not affect the original key comparison.
+        # A committed primary contact cannot be executed again after correction.
         self.change(request, EventKind.REQUEST_CORRECTED, expected_subject=request.subject,
                     expected_recipient=request.recipient, subject="Уточнённый предмет", recipient=request.recipient)
-        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
         self.assertEqual(self.client.post(url, {**data, "due_on": day}).status_code, 409)
         self.assertEqual(request.entries.count(), 1)
 
@@ -123,8 +123,8 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         url = reverse("work:request_action", args=[self.work.pk, obligation.pk, "respond"])
         values = {"command_key": uuid4(), "occurred_on": timezone.localdate(), "response_kind": "sufficient", "text": "Акт согласован"}
         self.assertEqual(self.client.post(url, values).status_code, 302)
-        self.assertEqual(self.client.post(url, values).status_code, 302)
-        self.assertEqual(self.client.post(url, {**values, "text": "Иной ответ"}).status_code, 409)
+        self.assertEqual(self.client.post(url, values).status_code, 400)
+        self.assertEqual(self.client.post(url, {**values, "text": "Иной ответ"}).status_code, 400)
         obligation.refresh_from_db()
         self.assertEqual(obligation.status, "fulfilled")
         first_response = obligation.entries.get(kind="response")
@@ -238,7 +238,7 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
                     RequestEntry.objects.create(
                         request=request, kind=answer.kind, response_kind=answer.response_kind,
                         occurred_on=answer.occurred_on, recorded_at=answer.recorded_at,
-                        actor=self.actor, command_key=uuid4(), fingerprint="duplicate closure fact",
+                        actor=self.actor, command_key=uuid4(),
                     )
                 with self.assertRaisesMessage(ValidationError, "Не удалось подтвердить дату исполнения запроса"):
                     self.contact(request, response_kind="late")
@@ -249,7 +249,8 @@ class RequestTests(ArchiveFixture, TransactionTestCase):
         initial = obligation.due_on
         later = initial + timedelta(days=2)
         key = uuid4()
-        for _ in range(2):
+        self.change(obligation, EventKind.REQUEST_DUE_CHANGED, key=key, expected_due_on=initial, due_on=later)
+        with self.assertRaises(ValidationError):
             self.change(obligation, EventKind.REQUEST_DUE_CHANGED, key=key, expected_due_on=initial, due_on=later)
         with self.assertRaises(ValidationError):
             self.change(obligation, EventKind.REQUEST_DUE_CHANGED, expected_due_on=initial, due_on=later)

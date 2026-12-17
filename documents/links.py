@@ -39,11 +39,7 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     actor = work_services.locked_actor(actor)
     if any(not work_services.can_manage(actor, item) for item in works.values()):
         raise PermissionDenied
-    digest = work_services.fingerprint({
-        "link": link_id, "document": document_id, "target": target_id, "role": role, "reason": reason,
-    })
-    if work_services.replay(actor, key, EventKind.DOCUMENT_DETACHED, digest, work_id):
-        return
+    work_services.check_command_key(key)
     document = lock_document(document_id)
     current = WorkDocument.objects.filter(work=work, document=document, pk=link_id).first()
     if current is None or (work_id == target_id and current.role == role):
@@ -70,7 +66,7 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
         services.bump_link_revision(target)
     services.linked_event(
         work, document, actor, EventKind.DOCUMENT_DETACHED, current.role,
-        key=key, digest=digest, text=reason, changes=changes,
+        key=key, text=reason, changes=changes,
     )
     if target.pk != work.pk and created:
         services.linked_event(
@@ -86,14 +82,12 @@ def add_historical(actor, work_id, document_id, key, note):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor = work_services.locked_actor(actor)
     role = DocumentRole.MATERIAL
-    digest = work_services.fingerprint({"document": document_id, "note": note})
-    if work_services.replay(actor, key, EventKind.DOCUMENT_HISTORICAL, digest, work_id):
-        return
+    work_services.check_command_key(key)
     services.check_publication(work, note)
     document = lock_document(document_id)
     _, created = WorkDocument.objects.get_or_create(work=work, document=document, role=role)
     if created:
         services.bump_link_revision(work)
     services.linked_event(
-        work, document, actor, EventKind.DOCUMENT_HISTORICAL, role, key=key, digest=digest, text=note,
+        work, document, actor, EventKind.DOCUMENT_HISTORICAL, role, key=key, text=note,
     )

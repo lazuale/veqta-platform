@@ -288,9 +288,9 @@ form = {
     "command_key": completion_key, "revision": work.revision,
     "completed_on": timezone.localdate(), "documents": [document.pk],
 }
-for _ in range(2):
-    response = client.post(complete_url, form)
-    assert response.status_code == 302, response.content[:4000]
+response = client.post(complete_url, form)
+assert response.status_code == 302, response.content[:4000]
+assert client.post(complete_url, form).status_code == 200
 work.refresh_from_db()
 event = work.events.get(kind=EventKind.COMPLETED)
 assert work.status == WorkStatus.COMPLETED and event.text == ""
@@ -307,7 +307,7 @@ for statement, value in (
         assert exc.__cause__.sqlstate == "42501", str(exc)
     else:
         raise AssertionError(f"Runtime unexpectedly allowed: {statement}")
-print("Runtime documented completion, replay and historical protection: PASS")
+print("Runtime documented completion, duplicate rejection and historical protection: PASS")
 
 def work_action(client, work, name, **data):
     work.refresh_from_db()
@@ -366,7 +366,7 @@ request_form = {
 request_url = reverse("work:request_register", args=[work.pk])
 response = client.post(request_url, request_form)
 assert response.status_code == 302, response.content[:4000]
-assert client.post(request_url, request_form).status_code == 302
+assert client.post(request_url, request_form).status_code == 409
 obligation = Request.objects.get(work=work)
 assert client.get(response.url).status_code == 200
 assert client.get(reverse("work:request_index")).status_code == 200
@@ -383,7 +383,7 @@ answer = {
     "documents": [document.pk],
 }
 assert client.post(url, answer).status_code == 302
-assert client.post(url, answer).status_code == 302
+assert client.post(url, answer).status_code == 400
 obligation.refresh_from_db()
 assert obligation.status == RequestStatus.FULFILLED
 assert RequestEntry.objects.filter(request=obligation, kind="response").count() == 1
@@ -399,9 +399,9 @@ assert client.post(request_url, new_request_form).status_code == 302
 open_request = work.requests.get(status=RequestStatus.WAITING)
 reminder_form = {"command_key": uuid4(), "control_date": "2026-01-02", "control_time": "14:30"}
 linked_url = reverse("work:request_reminder_register", args=[work.pk, open_request.pk])
-for _ in range(2):
-    response = client.post(linked_url, reminder_form)
-    assert response.status_code == 302, response.content[:4000]
+response = client.post(linked_url, reminder_form)
+assert response.status_code == 302, response.content[:4000]
+assert client.post(linked_url, reminder_form).status_code == 409
 linked = Reminder.objects.get(work=work, request=open_request)
 assert linked.remind_at == datetime(2026, 1, 2, 11, 30, tzinfo=UTC)
 assert client.get(response.url).status_code == 200
@@ -464,7 +464,7 @@ assert response.status_code == 302, response.content[:4000]
 linked.refresh_from_db()
 assert linked.resolution == ReminderResolution.CANCELLED
 assert WorkEvent.objects.get(reminder=linked, kind=EventKind.REMINDER_RESOLVED).text == "Запрос исполнен."
-print("Runtime reminder creation, reschedule, completion, replay and request closure: PASS")
+print("Runtime reminder creation, reschedule, completion, duplicate rejection and request closure: PASS")
 
 from django.contrib.auth.models import Permission
 
