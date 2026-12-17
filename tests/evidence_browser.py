@@ -13,6 +13,7 @@ from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from directories.models import Direction, DocumentType, Operation
@@ -78,7 +79,7 @@ try:
             error=""
             try:
                 fn()
-            except Exception as exc:
+            except (AssertionError, PlaywrightError, OSError, ValueError) as exc:
                 error=type(exc).__name__+": "+str(exc).split("\n")[0][:200]
             viewport=page.viewport_size
             path=f"{name}-{viewport['width']}x{viewport['height']}.png"

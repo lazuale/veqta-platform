@@ -111,9 +111,8 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
             else:
                 self.assertEqual(op.state, ArchiveState.PENDING)
                 self.assertTrue((self.staging / key.hex).exists())
-                with patch("documents.storage.os.link", side_effect=fail_link):
-                    with self.assertRaises(OSError):
-                        services.recover(key)
+                with patch("documents.storage.os.link", side_effect=fail_link), self.assertRaises(OSError):
+                    services.recover(key)
                 op.refresh_from_db()
                 self.assertEqual(op.state, ArchiveState.PENDING)
                 self.assertEqual(services.recover(key), ArchiveState.DONE)
