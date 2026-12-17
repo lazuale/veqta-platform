@@ -157,7 +157,9 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
     array_paths = list(paths)
     for index, key in enumerate(keys):
         if key.endswith("identifiers"):
-            array_paths.append(f'$.{key.replace("__", ".")}[*] ? (@.type() == "string")')
+            array_paths.append(
+                object_path(key) + ' ? (@.type() == "array")[*] ? (@.type() == "string")'
+            )
             continue
         name = f"history_scalar_{index}"
         *parents, field = key.split("__")
@@ -180,10 +182,10 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
         fields.append(name)
     for index, path in enumerate(array_paths):
         name = f"history_array_{index}"
-        # Strict, typed paths cannot search technical keys or reinterpret malformed containers.
+        # Explicit type guards keep lax traversal from unwrapping malformed containers.
         value = Func(
             F("details"),
-            Func(Value("strict " + path), template="(%(expressions)s)::jsonpath"),
+            Func(Value(path), template="(%(expressions)s)::jsonpath"),
             Value({}, output_field=JSONField()),
             Value(True),
             function="jsonb_path_query_array",
@@ -194,18 +196,23 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
     return queryset, fields
 
 
+def object_path(key):
+    return "$" + "".join(f' ? (@.type() == "object")."{part}"' for part in key.split("__"))
+
+
 def names_in_history(*, initial=False):
     containers = [
-        *([f"$.context.{key}[*]" for key in ("organizations", "sites")] if initial else []),
+        *([f"context__{key}" for key in ("organizations", "sites")] if initial else []),
         *(
-            f"$.changes.{key}.{side}[*]"
+            f"changes__{key}__{side}"
             for key in ("organizations", "sites")
             for side in ("old", "new")
         ),
     ]
     return [
-        path + ' ? (@.type() == "object" && exists(@.name)).name ? (@.type() == "string")'
-        for path in containers
+        object_path(key)
+        + ' ? (@.type() == "array")[*] ? (@.type() == "object").name ? (@.type() == "string")'
+        for key in containers
     ]
 
 
@@ -404,7 +411,7 @@ def results(data, number, return_params, batch_only=""):
                 paths=(
                     *names_in_history(initial=True),
                     *(
-                        f'$.originals.* ? (@.type() == "object" && exists(@.{key})).{key}'
+                        f'$.originals ? (@.type() == "object").* ? (@.type() == "object").{key}'
                         ' ? (@.type() == "string")'
                         for key in ("title", "filename", "context")
                     ),
