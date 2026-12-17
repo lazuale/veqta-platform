@@ -20,7 +20,7 @@ from django.utils import timezone
 from common.identifiers import normalized_identifier
 from documents.models import ArchiveOperation, Document, DocumentIdentifier
 from tests.test_documents import ArchiveFixture
-from work import request_services, services
+from work import reminder_services, request_services, services
 from work.forms import CompleteForm
 from work.models import (
     EventKind,
@@ -113,13 +113,26 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         docs = self.add_metadata(65)
         WorkDocument.objects.create(work=self.work, document=docs[0], role="basis")
         fact = WorkEvent.objects.create(work=self.work, actor=self.actor, kind=EventKind.COMMENT, text="Исторический факт")
+        obligation = request_services.register(
+            self.actor, self.work.pk, uuid4(), subject="Сверка", recipient="Участок",
+            occurred_on=timezone.localdate(), due_on=timezone.localdate(),
+        )
+        contact = obligation.entries.get()
+        reminder = reminder_services.create(
+            self.actor, self.work.pk, uuid4(), remind_at=timezone.now() + timedelta(days=1), text="Контроль",
+        )
         url = reverse("work:detail", args=[self.work.pk])
-        response = self.client.get(url, {"documents": 2, "fact": fact.pk, "workspace": "scope=mine"})
+        filters = {"fact": fact.pk, "workspace": "scope=mine", "request": obligation.pk,
+                   "contact": contact.pk, "reminder": reminder.pk, "requests": 1, "contacts": 1, "reminders": 1}
+        response = self.client.get(url, {"documents": 2, **filters})
         page = response.context["document_links"]
         self.assertEqual((page.number, len(page.object_list), page.paginator.count), (2, 30, 66))
         self.assertEqual(parse_qs(response.context["pagination_params"]["documents"]), {
-            "fact": [str(fact.pk)], "workspace": ["scope=mine"],
+            name: [str(value)] for name, value in filters.items()
         })
+        self.assertEqual(response.context["selected_request"].pk, obligation.pk)
+        self.assertEqual(response.context["request_contacts"].object_list[0].pk, contact.pk)
+        self.assertEqual(response.context["reminders"].object_list[0].pk, reminder.pk)
         self.assertIn("documents=2", response.context["pagination_params"]["page"])
         self.assertContains(response, f'work-event-{fact.pk}')
         self.assertContains(response, "связей: 66")
@@ -202,6 +215,11 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         self.assertContains(response, "Участок")
         self.assertContains(response, str(fields["command_key"]))
         data = {**fields, "documents": [first.pk, last.pk]}
+        bad = self.client.post(url, {**data, "due_on": "bad-date"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.selected(bad), {first.pk, last.pk})
+        self.assertContains(bad, fields["recipient"], status_code=400)
+        self.assertContains(bad, str(fields["command_key"]), status_code=400)
         self.assertEqual(self.client.post(url, data).status_code, 302)
         obligation = self.work.requests.get()
         self.assertEqual(obligation.entries.get().document_links.count(), 2)
@@ -230,6 +248,7 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         self.assertEqual(self.client.post(contact_url, payload).status_code, 302)
         # Simulate a historical-only association for replay (not a permitted service mutation).
         WorkDocument.objects.filter(work=self.work, document=last).delete()
+        WorkDocument.objects.create(work=self.make_work(), document=last, role="material")
         self.assertEqual(self.client.post(contact_url, payload).status_code, 302)
         self.assertEqual(self.client.post(contact_url, {**payload, "command_key": uuid4()}).status_code, 400)
         self.assertEqual(RequestEntry.objects.filter(command_key=fields["command_key"]).count(), 1)
@@ -300,6 +319,7 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                 self.assertEqual(linked.call_count, 30 if name == "detail" else 0)
             fields = {"command_key": uuid4(), "revision": self.work.revision, "text": "Результат",
                       "completed_on": timezone.localdate(), "documents": selected, "originals_page": 2}
+            validation_queries = {}
             for name, form_type, data in (
                 ("completion", CompleteForm, fields),
                 ("contact", RequestRegisterForm, {
@@ -319,11 +339,31 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                     picker_ms = (perf_counter() - started) * 1000
                 self.assertEqual((len(picker["candidates"]), len(picker["selected"])), (25, 2))
                 self.assertEqual(loaded_picker.call_count, 27)
+                validation_queries[name] = form.fields["documents"].queryset.filter(pk__in=selected)
+                # Full HTTP navigation with the same two IDs and a stable second page.
+                self.client.post(urls[name], data)
+                durations = []
+                for _ in range(3):
+                    started = perf_counter()
+                    response = self.client.post(urls[name], data)
+                    durations.append((perf_counter() - started) * 1000)
+                with (CaptureQueriesContext(connection) as http_queries,
+                      count_materialized(Document) as http_loaded):
+                    response = self.client.post(urls[name], data)
+                    self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    {row["pk"] for row in response.context["form"].original_picker["selected"]}, set(selected),
+                )
+                self.assertLessEqual(http_loaded.call_count, 29)
                 record[f"{name}_selected"] = {
                     "validation_sql": len(queries), "validation_documents": loaded.call_count,
                     "validation_ms": round(validation_ms, 3), "picker_sql": len(queries_picker),
                     "picker_documents": loaded_picker.call_count, "picker_ms": round(picker_ms, 3),
+                    "sql": len(http_queries), "documents": http_loaded.call_count,
+                    "html": len(response.content), "http_ms": round(median(durations), 3),
                 }
+            self.assertFalse(self.work.events.exists())
+            self.assertFalse(self.work.requests.exists())
             samples.append(record)
             print("R2_METRIC " + json.dumps(record, ensure_ascii=False), flush=True)
             for name, qs in (
@@ -331,10 +371,12 @@ class BoundedReadDiagnostics(CollectionFixture, TestCase):
                  .order_by("-document__registered_at", "document_id", "role", "pk")[:30]),
                 ("result_candidates", services.result_originals(self.work).select_related("document_type").order_by("pk")[:25]),
                 ("contact_candidates", request_services.originals(self.work).select_related("document_type").order_by("pk")[:25]),
-                ("validation", services.result_originals(self.work).filter(pk__in=selected)),
+                ("completion_validation", validation_queries["completion"]),
+                ("contact_validation", validation_queries["contact"]),
             ):
                 plan = json.loads(qs.explain(analyze=True, buffers=True, format="json"))[0]
                 print("R2_PLAN " + json.dumps({"size": size, "name": name, **plan}), flush=True)
-        for name in urls:
+        for name in (*urls, "completion_selected", "contact_selected"):
             self.assertEqual(len({row[name]["sql"] for row in samples}), 1)
+            self.assertEqual(len({row[name]["documents"] for row in samples}), 1)
             self.assertLess(samples[-1][name]["html"], samples[0][name]["html"] + 2000)

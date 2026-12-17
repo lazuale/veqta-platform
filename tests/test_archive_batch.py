@@ -415,6 +415,10 @@ class ArchiveBatchTests(TransactionTestCase):
         manager = get_user_model().objects.create_user(username="completion-manager")
         manager.user_permissions.add(Permission.objects.get(codename="manage_work"))
         self.client.force_login(manager)
+        response = self.client.get(self.result_url())
+        initial = response.context["completion"]
+        self.assertEqual({row["pk"] for row in initial.original_picker["selected"]},
+                         set(batch.result_ids(batch.item_states(registration))))
         self.assertRedirects(self.client.post(self.result_url(), {
             "action": "complete", "command_key": uuid4(), "revision": work.revision,
             "completed_on": timezone.localdate(), "text": "Результат сверки зафиксирован",
