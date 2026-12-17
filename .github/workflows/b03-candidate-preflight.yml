@@ -1,0 +1,117 @@
+name: C09.4-B03 full candidate preflight
+
+on:
+  push:
+    branches: [engineering/c09-4-b03-check-r3]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ca5c5e296d41f8971c766de467d720bbf54f29fa
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Prepare locked Python
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends python3.14 python3.14-venv
+          test "$(python3.14 -c 'import platform; print(platform.python_version())')" = "$(cat .python-version)"
+          python3.14 -m venv "$RUNNER_TEMP/veqta-python"
+          echo "$RUNNER_TEMP/veqta-python/bin" >> "$GITHUB_PATH"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.lock
+          python -m pip check
+      - name: Normalize changed Python formatting and capture exact bytes
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD)" = "ca5c5e296d41f8971c766de467d720bbf54f29fa"
+          ruff --version
+          test "$(ruff --version)" = "ruff 0.17.7"
+          ruff check --select I --fix .
+          ruff format .
+          ruff check .
+          ruff format --check .
+          git diff --check 209d025cb6fb09fc2c6fa1f2f2da48bd7c0f719c
+          python - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import subprocess
+          from pathlib import Path
+
+          def paths(*args):
+              return {p.decode() for p in subprocess.check_output(["git", "diff", "--name-only", "-z", *args]).split(b"\0") if p}
+
+          changed = paths("HEAD")
+          allowed = paths("209d025cb6fb09fc2c6fa1f2f2da48bd7c0f719c", "HEAD")
+          assert changed <= allowed, changed - allowed
+          payload = []
+          for path in sorted(changed):
+              assert path.endswith(".py"), path
+              content = Path(path).read_bytes()
+              payload.append({"path": path, "sha256": hashlib.sha256(content).hexdigest(),
+                              "content_base64": base64.b64encode(content).decode()})
+          print("B03_FORMAT_MANIFEST", json.dumps([{k: v for k, v in p.items() if k != "content_base64"} for p in payload]))
+          encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+          for index, start in enumerate(range(0, len(encoded), 8000)):
+              print(f"B03_PAYLOAD {index:05d} {encoded[start:start+8000]}")
+          PY
+      - name: Install PostgreSQL 19
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
+          PGDG_SUITE="$(. /etc/os-release && printf '%s-pgdg' "$VERSION_CODENAME")"
+          sudo tee /etc/apt/sources.list.d/veqta-pgdg.sources >/dev/null <<APT
+          Types: deb
+          URIs: https://apt.postgresql.org/pub/repos/apt
+          Suites: $PGDG_SUITE
+          Components: main
+          Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          APT
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends postgresql-19 postgresql-client-19
+          echo /usr/lib/postgresql/19/bin >> "$GITHUB_PATH"
+      - name: Static checks
+        run: |
+          ruff check
+          ruff format --check .
+          python tests/check_assets.py
+          bash -n tests/postgresql_ci.sh
+      - name: Diagnostic browser installation (test environment only)
+        continue-on-error: true
+        run: |
+          python -m pip install playwright==1.58.0
+          PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 python -m playwright install chromium
+      - name: Fresh migrations, Django tests and runtime permissions
+        env:
+          VEQTA_EVIDENCE: ${{ runner.temp }}/veqta-evidence
+        run: |
+          mkdir -p "$VEQTA_EVIDENCE"
+          set -o pipefail
+          bash tests/postgresql_ci.sh 2>&1 | tee "$VEQTA_EVIDENCE/ci.log"
+      - name: Evidence checksums
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/veqta-evidence"
+          cd "$RUNNER_TEMP/veqta-evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Publish C09.3 primary evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: c09-3-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/veqta-evidence
+          retention-days: 30
+          if-no-files-found: error
