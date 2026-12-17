@@ -204,12 +204,8 @@ class SearchTests(ArchiveFixture, TestCase):
             f"work_event-{edited.pk}",
             self.rows(self.get(q="ДостоверноеИзменение ЧужойПредмет")),
         )
-        self.assertIn(
-            f"work_event-{comment.pk}", self.rows(self.get(q="ДостоверныйКомментарий"))
-        )
-        self.assertIn(
-            f"document_event-{path.pk}", self.rows(self.get(q="ДостоверноеРазмещение"))
-        )
+        self.assertIn(f"work_event-{comment.pk}", self.rows(self.get(q="ДостоверныйКомментарий")))
+        self.assertIn(f"document_event-{path.pk}", self.rows(self.get(q="ДостоверноеРазмещение")))
 
     def test_exact_variants_related_and_bulk(self):
         document = self.upload(identifiers=["00АЛ0012345", "а123вс77"])
