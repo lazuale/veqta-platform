@@ -63,7 +63,9 @@ class RequestRegisterForm(RequestContactForm):
         data = self.cleaned_data
         return {
             **super().payload(),
-            **{name: data[name] for name in ("subject", "recipient", "due_on")},
+            "subject": data["subject"],
+            "recipient": data["recipient"],
+            "due_on": data["due_on"],
         }
 
 
@@ -97,24 +99,32 @@ class RequestResponseForm(RequestContactForm):
 class RequestChangeForm(RequestCommandForm):
     reason = forms.CharField(label="Причина", widget=forms.Textarea(attrs={"rows": 3}))
 
-    def __init__(self, *args, obligation, **kwargs):
-        super().__init__(*args, **kwargs)
-        for name in self.fields:
-            if name.startswith("expected_"):
-                value = getattr(obligation, name.removeprefix("expected_"))
-                self.initial[name] = value.isoformat() if hasattr(value, "isoformat") else value
-
     def payload(self):
-        return {name: value for name, value in self.cleaned_data.items() if name != "command_key"}
+        return {"reason": self.cleaned_data["reason"]}
 
 
 class RequestDueForm(RequestChangeForm):
     expected_due_on = forms.DateField(widget=forms.HiddenInput)
     due_on = date_field("Новый срок ответа")
 
+    def __init__(self, *args, obligation, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial["expected_due_on"] = obligation.due_on.isoformat()
+
+    def payload(self):
+        data = self.cleaned_data
+        return {
+            **super().payload(),
+            "expected_due_on": data["expected_due_on"],
+            "due_on": data["due_on"],
+        }
+
 
 class RequestCancelForm(RequestChangeForm):
     cancellation_kind = forms.ChoiceField(label="Тип причины", choices=CancellationKind.choices)
+
+    def payload(self):
+        return {**super().payload(), "cancellation_kind": self.cleaned_data["cancellation_kind"]}
 
 
 class RequestCorrectForm(RequestChangeForm):
@@ -124,12 +134,36 @@ class RequestCorrectForm(RequestChangeForm):
     recipient = forms.CharField(label="Адресат", max_length=255)
 
     def __init__(self, *args, obligation, **kwargs):
-        super().__init__(*args, obligation=obligation, **kwargs)
-        self.initial.update(subject=obligation.subject, recipient=obligation.recipient)
+        super().__init__(*args, **kwargs)
+        self.initial.update(
+            subject=obligation.subject,
+            recipient=obligation.recipient,
+            expected_subject=obligation.subject,
+            expected_recipient=obligation.recipient,
+        )
+
+    def payload(self):
+        data = self.cleaned_data
+        return {
+            **super().payload(),
+            "subject": data["subject"],
+            "recipient": data["recipient"],
+            "expected_subject": data["expected_subject"],
+            "expected_recipient": data["expected_recipient"],
+        }
 
 
 class RequestReopenForm(RequestChangeForm):
     expected_closed_at = forms.DateTimeField(widget=forms.HiddenInput)
+
+    def __init__(self, *args, obligation, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial["expected_closed_at"] = (
+            obligation.closed_at.isoformat() if obligation.closed_at else None
+        )
+
+    def payload(self):
+        return {**super().payload(), "expected_closed_at": self.cleaned_data["expected_closed_at"]}
 
 
 class RequestFilterForm(BootstrapFields, ContextFilterForm):

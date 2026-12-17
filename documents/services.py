@@ -276,6 +276,16 @@ def register(actor, work_id, key, data, upload, *, note=None):
             return operation.document
 
 
+def lock_document(document_id):
+    return (
+        Document.objects.select_for_update(of=("self",))
+        .select_related("document_type")
+        .get(
+            pk=document_id,
+        )
+    )
+
+
 @transaction.atomic
 def attach(actor, work_id, document_id, key, role, *, revision):
     check_role(role)
@@ -284,13 +294,7 @@ def attach(actor, work_id, document_id, key, role, *, revision):
     check_work(work)
     work_services.check_revision(work, revision)
     work_services.check_command_key(key)
-    document = (
-        Document.objects.select_for_update(of=("self",))
-        .select_related("document_type")
-        .get(
-            pk=document_id,
-        )
-    )
+    document = lock_document(document_id)
     if WorkDocument.objects.filter(work=work, document=document, role=role).exists():
         return False
     record_link(work, document, actor, role, key=key)

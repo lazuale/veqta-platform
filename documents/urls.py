@@ -9,7 +9,6 @@ urlpatterns = [
     path("<int:pk>/", views.detail, name="detail"),
     path("<int:pk>/correct/", views.correct, name="correct"),
     path("<int:pk>/download/", views.download, name="download"),
-    path("work/<int:work_pk>/register/", views.register, name="register"),
     path("work/<int:work_pk>/originals/", views.register_originals, name="register_originals"),
     path("work/<int:work_pk>/choose/", views.index, name="choose"),
     path("work/<int:work_pk>/attach/<int:pk>/", views.attach, name="attach"),
@@ -20,8 +19,7 @@ urlpatterns = [
     ),
     path(
         "work/<int:work_pk>/history/register/",
-        views.register,
-        {"historical": True},
+        views.historical_register,
         name="historical_register",
     ),
     path(

@@ -155,8 +155,8 @@ def action(request, pk, request_pk, action_name):
     post = request.method == "POST"
     contact = action_name in CONTACT_ACTIONS
     kind, form_class, title = (CONTACT_ACTIONS if contact else CHANGE_ACTIONS)[action_name]
-    options = {"work": work} if contact else {"obligation": obligation}
-    if action_name == "respond":
+    options = {"work": work} if contact else {}
+    if action_name != "repeat" and action_name != "cancel":
         options["obligation"] = obligation
     form = form_class(request.POST if post else None, **options)
     navigating = contact and form.picker_navigation
