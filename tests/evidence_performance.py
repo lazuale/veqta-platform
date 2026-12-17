@@ -1,8 +1,10 @@
 """C09.3 read diagnostics on isolated synthetic metadata. No changes to application queries."""
 import json
 import os
+import re
 import subprocess
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from statistics import median
@@ -12,7 +14,8 @@ from uuid import UUID, uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.db import connection
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection, connections
 from django.db.models import Q
 from django.test import Client
 from django.urls import reverse
@@ -20,7 +23,17 @@ from django.utils import timezone
 
 from directories.models import Direction, DocumentType, Operation, Organization, Site
 from documents import batch
-from documents.models import ArchiveBatch, Document, DocumentEvent, DocumentIdentifier
+from documents import services as archive_services
+from documents.models import (
+    ArchiveBatch,
+    ArchiveOperation,
+    AttachmentReceipt,
+    Document,
+    DocumentCorrectionReceipt,
+    DocumentEvent,
+    DocumentIdentifier,
+)
+from work import reminder_services, request_services, services
 from work.models import (
     Reminder,
     Request,
@@ -62,7 +75,8 @@ def analyze():
 def profile():
     counts = {}
     for model in (Work, Document, Request, Reminder, WorkEvent, RequestEntry, WorkIdentifier,
-                  DocumentIdentifier, WorkDocument, DocumentEvent, ArchiveBatch, RequestEntryDocument):
+                  DocumentIdentifier, WorkDocument, DocumentEvent, ArchiveBatch, RequestEntryDocument,
+                  ArchiveOperation, AttachmentReceipt, DocumentCorrectionReceipt):
         counts[model.__name__] = model.objects.count()
     counts.update(open=Work.objects.filter(status="open").count(), waiting=Request.objects.filter(status="waiting").count(),
                   active_reminders=Reminder.objects.filter(resolved_at__isnull=True).count())
@@ -185,6 +199,9 @@ def measure(name, url, data, method="get", repetitions=5, phase=""):
     result = {"phase":phase,"name":name,"http_ms":elapsed,"median_ms":median(elapsed),
               "sql_count":len(queries),"sql_ms":sum(q["ms"] for q in queries),
               "materialized":dict(counts),"html_bytes":len(response.content)}
+    if name.startswith("search"):
+        total = re.search(rb\'id="results-title"[^>]*>[^<]*<span[^>]*>([0-9]+)\', response.content)
+        result["found"] = int(total[1]) if total else None
     records.append(result)
     append(root/"measurements.jsonl",result)
     print("C09_METRIC",json.dumps(result,ensure_ascii=False),flush=True)
@@ -192,7 +209,7 @@ def measure(name, url, data, method="get", repetitions=5, phase=""):
         # Exclude authentication/session queries and their opaque keys from published evidence.
         if "django_session" in q["sql"] or "accounts_user" in q["sql"] and "work_" not in q["sql"] and "documents_" not in q["sql"]:
             continue
-        if not q["sql"].lstrip().upper().startswith("SELECT"):
+        if not q["sql"].lstrip(" (\t\n").upper().startswith("SELECT"):
             continue
         entry={"phase":phase,"scenario":name,"index":index,**q}
         if name.startswith("search") and ("UNION" in q["sql"] or "COUNT" in q["sql"].upper()):
@@ -255,7 +272,7 @@ def manifest(group, count=4):
         items.append(item)
     return {"items":items}
 active_group.payload=manifest(active_group)
-active_group.save()
+active_group.save(force_insert=True)
 reserved=batch.publication_key(active_group,active_group.payload["items"][0])
 previous=0
 for size in (100,1000,10000,50000):
@@ -293,4 +310,42 @@ for size in (100,1000,10000,50000):
                "sql":str(queryset.query),"plan":plan}
         append(root/"batch-plans.jsonl",value)
         print("C09_BATCH",json.dumps({k:v for k,v in value.items() if k not in ("plan","sql")}),flush=True)
+# Independent connections exercising mixed reads and writes in the isolated database.
+def worker(index):
+    started=perf_counter()
+    try:
+        local=Client()
+        person=people[index%len(people)]
+        local.force_login(person)
+        payload={"direction_id":directions[0].pk,"operation_id":operation.pk,"subject":f"Concurrent evidence {index}",
+                 "description":"","period_start":None,"period_end":None,"organizations":[],"sites":[],
+                 "identifiers":[],"assignee_id":person.pk,"priority":1,"due_on":None}
+        assert local.get(reverse("home"),{"scope":"mine"}).status_code==200
+        assert local.get(reverse("search"),{"q":"EV000000001"}).status_code==200
+        key=uuid4()
+        work=services.register(person,key,payload)
+        assert services.register(person,key,payload).pk==work.pk
+        request=request_services.register(person,work.pk,uuid4(),subject="Concurrent request",recipient="Synthetic",
+                                          occurred_on=day,due_on=day)
+        reminder=reminder_services.create(person,work.pk,uuid4(),remind_at=now,request_id=request.pk)
+        doc=archive_services.register(person,work.pk,uuid4(),{
+            "direction_id":directions[0].pk,"document_type_id":dtype.pk,"organizations":[],"sites":[],
+            "period_start":None,"period_end":None,"document_date":None,"subject":"Concurrent file",
+            "number":"","role":"basis","identifiers":[],"confirm_duplicate":False,
+        },SimpleUploadedFile(f"concurrent-{index}.pdf",f"unique concurrent {index}".encode()))
+        request_services.contact(person,work.pk,request.pk,uuid4(),kind="response",response_kind="sufficient",
+                                 occurred_on=day,document_ids=[doc.pk])
+        reminder.refresh_from_db()
+        assert reminder.resolution=="cancelled"
+        assert work.events.filter(kind="registered").count()==1
+        assert work.document_links.filter(document=doc).count()==1
+        assert request.entries.filter(kind="sent").count()==1
+        return {"worker":index,"work":work.pk,"ms":(perf_counter()-started)*1000}
+    finally:
+        connections.close_all()
+
+with ThreadPoolExecutor(max_workers=4) as executor:
+    concurrent=list(executor.map(worker,range(8)))
+append(root/"concurrency.jsonl",concurrent)
+print("C09_CONCURRENCY",json.dumps(concurrent),flush=True)
 print("C09_PERFORMANCE completed",flush=True)

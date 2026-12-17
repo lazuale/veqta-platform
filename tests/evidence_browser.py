@@ -7,6 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -19,9 +20,10 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from directories.models import Direction, DocumentType, Operation
+from documents import batch
 from documents import services as archive
 from documents.models import Document
-from work import services
+from work import request_services, services
 from work.models import EventKind, Work, WorkDocument
 
 root=Path(os.environ["VEQTA_EVIDENCE"])
@@ -51,6 +53,17 @@ docs=Document.objects.bulk_create([
     for i in range(60)
 ])
 WorkDocument.objects.bulk_create([WorkDocument(work=work,document=d,role="result") for d in docs])
+contact_work=services.register(actor,uuid4(),{**data,"subject":"Browser contact fixture","identifiers":[]})
+WorkDocument.objects.bulk_create([WorkDocument(work=contact_work,document=d,role="result") for d in docs])
+request=request_services.register(actor,contact_work.pk,uuid4(),subject="Browser request",recipient="Synthetic",
+                                  occurred_on=day,due_on=day)
+with patch("documents.batch.try_finish"):
+    deferred,deferred_work=batch.submit(actor,uuid4(),[(uuid4(),{
+        "document_type_id":dtype.pk,"role":"result","includes_result":True,"number":"DEFERRED",
+        "identifiers":[],"confirm_duplicate":False,
+    },SimpleUploadedFile("deferred.pdf",b"deferred synthetic proof"))],
+        work_data={**data,"subject":"Browser deferred fixture","identifiers":[]},completed_on=day)
+WorkDocument.objects.bulk_create([WorkDocument(work=deferred_work,document=d,role="result") for d in docs])
 server=subprocess.Popen([sys.executable,"manage.py","runserver","127.0.0.1:8765","--noreload","--insecure"],
                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 base="http://127.0.0.1:8765"
@@ -190,6 +203,65 @@ try:
             form.get_by_role("button",name="Зарегистрировать").click()
             assert db(lambda: Work.objects.filter(subject="Browser submitted work",created_by=actor).count())==1
         record("work-register","actual registration via browser",register_work)
+        def contact_picker():
+            goto(reverse("work:request_action",args=[contact_work.pk,request.pk,"respond"]))
+            form=page.locator("main form")
+            form.locator("[name=response_kind]").select_option("partial")
+            form.locator("[name=occurred_on]").fill(day.isoformat())
+            form.locator("[name=text]").fill("Browser contact text")
+            key=form.locator("[name=command_key]").input_value()
+            first=form.locator("input[name=documents]").first
+            first_value=first.input_value()
+            first.check()
+            before=db(lambda:request.entries.count())
+            form.get_by_role("button",name="Далее").click()
+            second=form.locator("input[id*='_candidate_']").first
+            second_value=second.input_value()
+            second.check()
+            form.locator("[name=originals_q]").fill("Browser candidate")
+            form.get_by_role("button",name="Найти").click()
+            form.locator(f"input[name=documents][value='{first_value}']").uncheck()
+            form.get_by_role("button",name="Найти").click()
+            assert form.locator("[name=command_key]").input_value()==key
+            assert form.locator("[name=text]").input_value()=="Browser contact text"
+            assert form.locator("[name=occurred_on]").input_value()==day.isoformat()
+            assert db(lambda:request.entries.count())==before
+            form.locator("[name=occurred_on]").fill(day.replace(year=day.year+1).isoformat())
+            form.get_by_role("button",name="Зафиксировать").click()
+            assert form.locator(f"input[name=documents][value='{second_value}']").is_checked()
+            form.locator("[name=occurred_on]").fill(day.isoformat())
+            form.get_by_role("button",name="Зафиксировать").click()
+            assert db(lambda:request.entries.get(command_key=key).document_links.get().document_id)==int(second_value)
+        record("request-contact-picker","two pages, search, remove, retain fields and submit after error",contact_picker)
+
+        def deferred_picker():
+            goto(reverse("documents:batch",args=[deferred.pk]))
+            form=page.locator("main form").filter(has=page.locator("button[value=complete]"))
+            form.locator("[name=text]").fill("Browser deferred result")
+            form.locator("[name=completed_on]").fill(day.isoformat())
+            key=form.locator("[name=command_key]").input_value()
+            first=form.locator("input[id*='_candidate_']").first
+            first_value=first.input_value()
+            first.check()
+            before=db(lambda:deferred_work.events.count())
+            form.get_by_role("button",name="Далее").click()
+            second=form.locator("input[id*='_candidate_']").first
+            second_value=second.input_value()
+            second.check()
+            form.locator("[name=originals_q]").fill("Browser candidate")
+            form.get_by_role("button",name="Найти").click()
+            form.locator(f"input[name=documents][value='{first_value}']").uncheck()
+            form.get_by_role("button",name="Найти").click()
+            assert form.locator("[name=command_key]").input_value()==key
+            assert form.locator("[name=text]").input_value()=="Browser deferred result"
+            assert db(lambda:deferred_work.events.count())==before
+            form.locator("[name=completed_on]").fill(day.replace(year=day.year+1).isoformat())
+            form.get_by_role("button",name="Завершить работу").click()
+            assert form.locator(f"input[name=documents][value='{second_value}']").is_checked()
+            form.locator("[name=completed_on]").fill(day.isoformat())
+            form.get_by_role("button",name="Завершить работу").click()
+            assert db(lambda:Work.objects.get(pk=deferred_work.pk).status)=="completed"
+        record("deferred-picker","two pages, search, remove, retain form, error, actual completion",deferred_picker)
         browser.close()
 finally:
     server.terminate()
