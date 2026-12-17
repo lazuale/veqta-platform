@@ -288,7 +288,53 @@ try:
                 == 1
             )
 
-        record("work-register", "actual registration via browser", register_work)
+            context = browser.new_context(
+                viewport={"width": 1440, "height": 900},
+                storage_state=page.context.storage_state(),
+                java_script_enabled=False,
+            )
+            try:
+                native_page = context.new_page()
+                native_page.set_default_timeout(10000)
+                for subject, with_file in (
+                    ("Browser native work without originals", False),
+                    ("Browser native work with original", True),
+                ):
+                    response = native_page.goto(base + reverse("work:register"))
+                    assert response.status == 200
+                    native_form = native_page.locator("main form")
+                    native_form.locator("[name=direction]").select_option(str(direction.pk))
+                    native_form.locator("[name=operation]").select_option(str(operation.pk))
+                    native_form.locator("[name=subject]").fill(subject)
+                    assert native_form.locator("[name=originals-TOTAL_FORMS]").input_value() == "1"
+                    assert native_form.locator("[name=originals-INITIAL_FORMS]").input_value() == "0"
+                    if with_file:
+                        native_form.locator("[name=originals-0-original]").set_input_files(
+                            {
+                                "name": "native.pdf",
+                                "mimeType": "application/pdf",
+                                "buffer": b"native browser original without JavaScript",
+                            }
+                        )
+                        native_form.locator("[name=originals-0-document_type]").select_option(
+                            str(dtype.pk)
+                        )
+                    native_form.get_by_role("button", name="Зарегистрировать").click()
+
+                    def check_native(subject=subject):
+                        item = Work.objects.get(subject=subject, created_by=actor)
+                        return item.document_links.count()
+
+                    assert db(check_native) == int(with_file)
+                native_page.screenshot(path=str(shots / "work-register-no-js.png"))
+            finally:
+                context.close()
+
+        record(
+            "work-register",
+            "actual registration; native ManagementForm without JavaScript, zero and one file",
+            register_work,
+        )
 
         def contact_picker():
             goto(reverse("work:request_action", args=[contact_work.pk, request.pk, "respond"]))

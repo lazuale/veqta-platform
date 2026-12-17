@@ -38,6 +38,8 @@ class WorkTests(TestCase):
             "operation": self.operation.pk,
             "assignee": self.actor.pk,
             "priority": 1,
+            "originals-TOTAL_FORMS": 0,
+            "originals-INITIAL_FORMS": 0,
             **extra,
         }
 
@@ -62,13 +64,13 @@ class WorkTests(TestCase):
         url = reverse("work:register")
         first = self.client.post(url, data)
         self.assertEqual(first.status_code, 302)
-        self.assertContains(self.client.post(url, data), "Работа уже зарегистрирована")
+        self.assertContains(self.client.post(url, data), "Работа уже зарегистрирована", status_code=409)
         self.assertEqual(Work.objects.count(), 1)
         work = Work.objects.get()
         self.assertEqual(work.title, "Исправление · Путевые листы · АВМ")
         self.assertEqual(set(work.identifiers.values_list("value", flat=True)), {"0001", "0002"})
         self.assertEqual(work.events.count(), 1)
-        self.assertEqual(self.client.post(url, {**data, "subject": "different"}).status_code, 200)
+        self.assertEqual(self.client.post(url, {**data, "subject": "different"}).status_code, 409)
         self.assertEqual(Work.objects.count(), 1)
         self.assertContains(self.client.get(first.url), "0001")
         self.assertContains(self.client.get(reverse("work:index")), "Исправление")
@@ -102,7 +104,7 @@ class WorkTests(TestCase):
         ]:
             with self.subTest(values=values):
                 self.assertEqual(
-                    self.client.post(reverse("work:register"), self.data(**values)).status_code, 200
+                    self.client.post(reverse("work:register"), self.data(**values)).status_code, 400
                 )
         self.assertFalse(Work.objects.exists())
 
@@ -119,7 +121,7 @@ class WorkTests(TestCase):
             self.action(
                 work, "complete", text="Готово", completed_on=timezone.localdate()
             ).status_code,
-            200,
+            409,
         )
         work.refresh_from_db()
         self.assertEqual(work.assignee, self.other)
@@ -149,23 +151,56 @@ class WorkTests(TestCase):
         url = reverse("work:edit", args=[work.pk])
         data = self.data(revision=work.revision, subject="Городня")
         self.assertEqual(self.client.post(url, data).status_code, 302)
-        self.assertContains(self.client.post(url, data), "Работа была изменена")
+        self.assertContains(self.client.post(url, data), "Работа была изменена", status_code=409)
         self.assertContains(
-            self.client.post(url, {**data, "subject": "Другой"}), "Работа была изменена"
+            self.client.post(url, {**data, "subject": "Другой"}), "Работа была изменена", status_code=409
         )
         work.refresh_from_db()
         self.assertEqual(work.subject, "Городня")
         self.assertEqual(work.events.get(kind="edited").details["changes"]["subject"]["old"], "")
         self.assertEqual(
-            self.client.post(url, self.data(revision=1, subject="Другой")).status_code, 200
+            self.client.post(url, self.data(revision=1, subject="Другой")).status_code, 409
         )
         work.refresh_from_db()
         self.assertEqual(work.subject, "Городня")
 
+    def test_http_and_noop_contract_preserve_work_history_and_key(self):
+        work = self.register()
+        edit_url = reverse("work:edit", args=[work.pk])
+        key = uuid4()
+        data = self.data(command_key=key, revision=work.revision)
+        self.assertEqual(self.client.post(edit_url, data).status_code, 302)
+        self.assertContains(self.client.post(edit_url, data, follow=True), "Изменений нет.")
+        take_key = uuid4()
+        self.assertEqual(self.action(work, "take", command_key=take_key).status_code, 302)
+        work.refresh_from_db()
+        self.assertEqual(work.revision, 1)
+        self.assertEqual(work.events.count(), 1)
+        self.assertFalse(WorkEvent.objects.filter(command_key__in=[key, take_key]).exists())
+        self.assertEqual(
+            self.client.post(edit_url, {**data, "revision": "bad"}).status_code, 400
+        )
+        self.assertEqual(
+            self.client.post(edit_url, {**data, "revision": 2}).status_code, 409
+        )
+        self.assertEqual(
+            self.client.post(edit_url, {**data, "subject": "Изменение"}).status_code, 302
+        )
+        self.assertTrue(WorkEvent.objects.filter(command_key=key).exists())
+        self.assertEqual(self.client.post(edit_url, {**data, "revision": 2}).status_code, 409)
+        for url in (reverse("work:index"), reverse("work:detail", args=[work.pk])):
+            self.assertEqual(self.client.get(url).status_code, 200)
+            self.assertEqual(self.client.head(url).status_code, 200)
+            self.assertEqual(self.client.post(url).status_code, 405)
+        response = self.client.get(reverse("work:index"), {"status": "invalid"})
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.context["form"].errors)
+        self.assertEqual(response.context["page"].paginator.count, 0)
+
     def test_inactive_directory_cannot_be_selected_for_new_work(self):
         self.direction.is_active = False
         self.direction.save()
-        self.assertEqual(self.client.post(reverse("work:register"), self.data()).status_code, 200)
+        self.assertEqual(self.client.post(reverse("work:register"), self.data()).status_code, 400)
         self.assertFalse(Work.objects.exists())
 
     def test_database_constraints(self):
@@ -205,13 +240,13 @@ class WorkTests(TestCase):
         self.assertEqual(first.status_code, 302)
         self.other.is_active = False
         self.other.save(update_fields=["is_active"])
-        self.assertEqual(self.client.post(url, {**data, "command_key": uuid4()}).status_code, 200)
+        self.assertEqual(self.client.post(url, {**data, "command_key": uuid4()}).status_code, 400)
         for record in (self.direction, self.operation, org):
             record.is_active = False
             record.save(update_fields=["is_active"])
-        self.assertEqual(self.client.post(url, data).status_code, 200)
-        self.assertEqual(self.client.post(url, {**data, "command_key": uuid4()}).status_code, 200)
-        self.assertEqual(self.client.post(url, {**data, "subject": "Изменено"}).status_code, 200)
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.assertEqual(self.client.post(url, {**data, "command_key": uuid4()}).status_code, 400)
+        self.assertEqual(self.client.post(url, {**data, "subject": "Изменено"}).status_code, 400)
         self.assertEqual(Work.objects.count(), 1)
         self.assertEqual(WorkEvent.objects.count(), 1)
         payload = {
@@ -242,10 +277,11 @@ class WorkTests(TestCase):
             self.assertEqual(first.status_code, 302)
         work = Work.objects.get()
         with patch("django.utils.timezone.localdate", return_value=day + timedelta(days=1)):
-            self.assertContains(self.client.post(url, data), "Работа уже зарегистрирована")
+            self.assertContains(self.client.post(url, data), "Работа уже зарегистрирована", status_code=409)
             self.assertContains(
                 self.client.post(url, {**data, "completed_on": day}),
                 "Работа уже зарегистрирована",
+                status_code=409,
             )
         work.refresh_from_db()
         self.assertEqual(work.completed_on, day)
@@ -325,7 +361,7 @@ class WorkTests(TestCase):
         self.assertEqual(set(work.events.get(kind=EventKind.REGISTERED).details), {"context"})
         with patch("django.utils.timezone.localdate", return_value=day + timedelta(days=1)):
             self.assertContains(
-                self.client.post(url, {**data, "completed_on": ""}), "Работа уже зарегистрирована"
+                self.client.post(url, {**data, "completed_on": ""}), "Работа уже зарегистрирована", status_code=409
             )
         self.assertEqual(Work.objects.count(), 1)
         self.assertEqual(work.events.filter(kind=EventKind.COMPLETED).count(), 1)
@@ -345,7 +381,7 @@ class WorkTests(TestCase):
             work.refresh_from_db()
             revision = work.revision
             facts = work.events.count()
-            self.assertEqual(self.client.post(url, {**data, "revision": revision}).status_code, 200)
+            self.assertEqual(self.client.post(url, {**data, "revision": revision}).status_code, 409)
             work.refresh_from_db()
             self.assertEqual(work.revision, revision)
             self.assertEqual(work.events.count(), facts)
@@ -487,7 +523,7 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
                 },
             ),
         )
-        self.assertContains(response, "Ключ операции уже использован")
+        self.assertContains(response, "Ключ операции уже использован", status_code=409)
         self.assert_open_revision(revision)
         request.refresh_from_db()
         self.assertEqual(request.status, "waiting")

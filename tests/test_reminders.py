@@ -170,9 +170,31 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         reminder.refresh_from_db()
         self.assertEqual((self.work.due_on, obligation.due_on), (old_work_due, old_request_due))
         count = reminder.events.count()
-        with self.assertRaises(ValidationError):
-            self.transfer(reminder, remind_at=reminder.remind_at)
+        key = uuid4()
+        self.assertIs(self.transfer(reminder, key=key, remind_at=reminder.remind_at), False)
         self.assertEqual(reminder.events.count(), count)
+        self.assertFalse(WorkEvent.objects.filter(command_key=key).exists())
+
+    def test_noop_schedule_redirects_without_consuming_key(self):
+        reminder = self.create(remind_at=datetime(2026, 12, 17, 12, 0, tzinfo=UTC), text="Сверка")
+        key = uuid4()
+        moment = timezone.localtime(reminder.remind_at)
+        url = reverse("work:reminder_action", args=[self.work.pk, reminder.pk, "change"])
+        data = {
+            "command_key": key,
+            "expected_at": reminder.remind_at.isoformat(),
+            "expected_text": reminder.text,
+            "control_date": moment.date(),
+            "control_time": moment.time(),
+            "text": reminder.text,
+        }
+        count = reminder.events.count()
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertContains(self.client.post(url, data, follow=True), "Изменений нет.")
+        self.assertEqual(reminder.events.count(), count)
+        self.assertFalse(WorkEvent.objects.filter(command_key=key).exists())
+        self.assertEqual(self.client.post(url, {**data, "text": "Изменено"}).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
 
     def test_any_active_employee_can_complete_without_closing_parents(self):
         obligation = self.request()

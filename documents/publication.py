@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import InterfaceError, OperationalError
 from django.shortcuts import redirect, render
 
+from common.errors import CommandConflict
 from common.context import classifier_ids
 
 from . import services, storage
@@ -29,7 +30,7 @@ def publish_originals(request, work, rows, *, context=None):
         }
     )
     results = []
-    uncertain = False
+    status = 400
     for key, data, upload in rows:
         result = {"name": upload.name, "role": data["role"]}
         try:
@@ -41,10 +42,14 @@ def publish_originals(request, work, rows, *, context=None):
                 upload,
             )
         except services.DuplicateOriginal as exc:
+            status = max(status, 409)
             result["duplicates"] = exc.documents
             result["error"] = (
                 "Выберите существующий оригинал или зарегистрируйте отдельный документ."
             )
+        except CommandConflict as exc:
+            status = max(status, 409)
+            result["error"] = " ".join(exc.messages)
         except ValidationError as exc:
             result["error"] = " ".join(exc.messages)
         except OSError, storage.ArchiveError, InterfaceError, OperationalError:
@@ -52,7 +57,7 @@ def publish_originals(request, work, rows, *, context=None):
             result["error"] = (
                 "Результат публикации не подтверждён. Проверьте карточку и обратитесь за сверкой архива."
             )
-            uncertain = True
+            status = 503
         results.append(result)
     if all("document" in result for result in results):
         return redirect("work:detail", pk=work.pk)
@@ -60,5 +65,5 @@ def publish_originals(request, work, rows, *, context=None):
         request,
         "documents/upload_result.html",
         {"work": work, "results": results},
-        status=503 if uncertain else 409,
+        status=status,
     )

@@ -1,3 +1,4 @@
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
@@ -6,6 +7,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_safe
 
+from common.errors import CommandConflict
 from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import request_location
@@ -82,6 +84,7 @@ def index(request):
             "page": Paginator(queryset, 50).get_page(request.GET.get("page")),
             "params": params.urlencode(),
         },
+        status=200 if form.is_valid() else 400,
     )
 
 
@@ -105,9 +108,11 @@ def register(request, pk):
                     form.cleaned_data["command_key"],
                     **form.payload(),
                 )
-            except ValidationError as exc:
+            except CommandConflict as exc:
                 form.add_error(None, exc)
                 status = 409
+            except ValidationError as exc:
+                form.add_error(None, exc)
             else:
                 return redirect(request_location(pk, obligation.pk))
     return render(
@@ -176,7 +181,7 @@ def action(request, pk, request_pk, action_name):
         if form.is_valid():
             try:
                 command = request_services.contact if contact else request_services.change
-                command(
+                changed = command(
                     request.user,
                     pk,
                     request_pk,
@@ -184,10 +189,14 @@ def action(request, pk, request_pk, action_name):
                     kind=kind,
                     **form.payload(),
                 )
-            except ValidationError as exc:
+            except CommandConflict as exc:
                 form.add_error(None, exc)
                 status = 409
+            except ValidationError as exc:
+                form.add_error(None, exc)
             else:
+                if changed is False:
+                    messages.info(request, "Реквизиты не изменились. Изменений нет.")
                 return redirect(request_location(pk, request_pk))
     return render(
         request,

@@ -141,7 +141,7 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
                 "documents": [b.pk, a.pk],
             },
         )
-        self.assertEqual(unchanged_retry.status_code, 200)
+        self.assertEqual(unchanged_retry.status_code, 400)
         self.assertTrue(unchanged_retry.context["form"].errors)
         with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
             self.complete((b,), key=key, text="Проверено", revision=revision)

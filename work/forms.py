@@ -117,12 +117,6 @@ class EditForm(WorkForm):
             for name in ("assignee", "priority", "due_on"):
                 self.fields.pop(name)
 
-    def clean(self):
-        data = super().clean()
-        if self.is_bound and data.get("revision") != self.instance.revision:
-            self.add_error(None, "Работа была изменена. Откройте её заново перед сохранением.")
-        return data
-
 
 class ActionForm(BootstrapFields, forms.Form):
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
