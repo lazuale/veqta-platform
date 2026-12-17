@@ -50,6 +50,7 @@ jobs:
       - name: Static checks
         run: |
           ruff check
+          ruff format --check .
           python tests/check_assets.py
           bash -n tests/postgresql_ci.sh
       - name: Diagnostic browser installation (test environment only)
