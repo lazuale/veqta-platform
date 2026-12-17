@@ -152,6 +152,65 @@ class SearchTests(ArchiveFixture, TestCase):
                 self.assertIn(f"work_event-{work_fact.pk}", self.rows(self.get(q=term)))
         self.assertIn(f"document_event-{doc_fact.pk}", self.rows(self.get(q="ДостоверныйДокумент")))
 
+    def test_history_search_respects_event_kind(self):
+        document = self.upload()
+        details = {
+            "context": {"subject": "ЧужойКонтекст"},
+            "changes": {
+                "subject": {"old": "ЧужойПредмет", "new": "ДругойПредмет"},
+                "organizations": {"old": [{"id": 1, "name": "ЧужаяОрганизация"}], "new": []},
+                "identifiers": {"old": ["ЧужойИдентификатор"], "new": []},
+            },
+            "document": {"filename": "ЧужойФайл"},
+            "originals": {"1": {"title": "ЧужойОригинал"}},
+        }
+        comment = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.COMMENT,
+            text="ДостоверныйКомментарий",
+            details=details,
+        )
+        edited = WorkEvent.objects.create(
+            work=self.work,
+            actor=self.actor,
+            kind=EventKind.EDITED,
+            text="ДостоверноеИзменение",
+            details={"changes": details["changes"]},
+        )
+        path = DocumentEvent.objects.create(
+            document=document,
+            actor=self.actor,
+            kind="path_changed",
+            text="ДостоверноеРазмещение",
+            command_key=uuid4(),
+            details={"changes": details["changes"]},
+        )
+        for term in (
+            "ЧужойКонтекст",
+            "ЧужойФайл",
+            "ЧужойОригинал",
+            "ЧужойПредмет",
+            "ЧужаяОрганизация",
+            "ЧужойИдентификатор",
+        ):
+            with self.subTest(term=term):
+                rows = self.rows(self.get(q=term))
+                self.assertNotIn(f"work_event-{comment.pk}", rows)
+                self.assertNotIn(f"document_event-{path.pk}", rows)
+        for term in ("ЧужойПредмет", "ЧужаяОрганизация", "ЧужойИдентификатор"):
+            self.assertIn(f"work_event-{edited.pk}", self.rows(self.get(q=term)))
+        self.assertIn(
+            f"work_event-{edited.pk}",
+            self.rows(self.get(q="ДостоверноеИзменение ЧужойПредмет")),
+        )
+        self.assertIn(
+            f"work_event-{comment.pk}", self.rows(self.get(q="ДостоверныйКомментарий"))
+        )
+        self.assertIn(
+            f"document_event-{path.pk}", self.rows(self.get(q="ДостоверноеРазмещение"))
+        )
+
     def test_exact_variants_related_and_bulk(self):
         document = self.upload(identifiers=["00АЛ0012345", "а123вс77"])
         self.identifier(self.work, "00АЛ0012345")
