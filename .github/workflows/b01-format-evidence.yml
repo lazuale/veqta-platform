@@ -1,0 +1,121 @@
+name: C09.4-B01 isolated formatting evidence
+
+on:
+  push:
+    branches: [engineering/c09-4-b01-format]
+
+permissions:
+  contents: read
+
+jobs:
+  formatting:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 4acb60c8e13cbf4058b935db6514ea6aaac12c12
+          persist-credentials: false
+      - name: Prepare locked Python
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends python3.14 python3.14-venv
+          test "$(python3.14 -c 'import platform; print(platform.python_version())')" = "$(cat .python-version)"
+          python3.14 -m venv "$RUNNER_TEMP/veqta-python"
+          echo "$RUNNER_TEMP/veqta-python/bin" >> "$GITHUB_PATH"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.lock
+          python -m pip check
+      - name: Baseline and mechanical formatting
+        run: |
+          set -o pipefail
+          evidence="$RUNNER_TEMP/b01-evidence"
+          mkdir -p "$evidence"
+          test "$(git rev-parse HEAD)" = "4acb60c8e13cbf4058b935db6514ea6aaac12c12"
+          test -z "$(git status --porcelain)"
+          python --version | tee "$evidence/python-version.txt"
+          ruff --version | tee "$evidence/ruff-version.txt"
+          test "$(ruff --version)" = "ruff 0.17.7"
+          ruff check . | tee "$evidence/lint-before.txt"
+          set +e
+          ruff format --check --diff . > "$evidence/format-before.diff" 2> "$evidence/format-before.stderr"
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" | tee "$evidence/format-before-exit.txt"
+          cat "$evidence/format-before.stderr"
+          test "$rc" -le 1
+          ruff format . | tee "$evidence/format.txt"
+          ruff check . | tee "$evidence/lint-after.txt"
+          ruff format --check . | tee "$evidence/format-after.txt"
+          git diff --check
+          git diff --stat | tee "$evidence/diff-stat.txt"
+      - name: Prove AST equivalence and allowed scope
+        run: |
+          python - <<'PY'
+          import ast
+          import base64
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          def canonical(source, path):
+              tree = ast.parse(source, filename=path, type_comments=True)
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.TypeIgnore):
+                      node.lineno = 0
+              return ast.dump(tree, include_attributes=False)
+
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "b01-evidence"
+          changed = [p.decode() for p in git("diff", "--name-only", "-z", "HEAD").split(b"\0") if p]
+          assert not git("ls-files", "--others", "--exclude-standard"), "Unexpected untracked files"
+          assert not git("diff", "--summary", "HEAD"), "Unexpected mode, rename, or file creation"
+          rows = []
+          formatted = []
+          for path in changed:
+              assert path.endswith(".py") and "migrations" not in Path(path).parts, path
+              before = git("show", f"HEAD:{path}")
+              after = Path(path).read_bytes()
+              old_ast = canonical(before, path)
+              new_ast = canonical(after, path)
+              assert old_ast == new_ast, f"AST mismatch: {path}"
+              rows.append({
+                  "path": path,
+                  "before_sha256": hashlib.sha256(before).hexdigest(),
+                  "after_sha256": hashlib.sha256(after).hexdigest(),
+                  "ast_sha256": hashlib.sha256(old_ast.encode()).hexdigest(),
+                  "ast_equivalent": True,
+              })
+              formatted.append({"path": path, "content_base64": base64.b64encode(after).decode("ascii")})
+          patch = git("diff", "--binary", "HEAD")
+          (evidence / "format.patch").write_bytes(patch)
+          manifest = {"base": git("rev-parse", "HEAD").decode().strip(), "changed": rows,
+                      "patch_sha256": hashlib.sha256(patch).hexdigest(), "ast_equivalence": "PASS"}
+          (evidence / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+          (evidence / "formatted-files.json").write_text(json.dumps(formatted), encoding="utf-8")
+          print("B01_AST_MANIFEST", json.dumps(manifest, separators=(",", ":")))
+          # Read-only transport for connector consumers; no ref updates or write credentials.
+          payload = base64.b64encode(json.dumps(formatted, separators=(",", ":")).encode()).decode()
+          for index, start in enumerate(range(0, len(payload), 8000)):
+              print(f"B01_PAYLOAD {index:05d} {payload[start:start+8000]}")
+          print(f"B01_AST_PASS files={len(rows)}")
+          PY
+      - name: Evidence checksums
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/b01-evidence"
+          cd "$RUNNER_TEMP/b01-evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Publish primary evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: b01-format-evidence
+          path: ${{ runner.temp }}/b01-evidence
+          retention-days: 30
+          if-no-files-found: error
