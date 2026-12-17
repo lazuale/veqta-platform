@@ -14,7 +14,7 @@ from common.context import lock_choices, locked_context
 from common.identifiers import normalized_identifier
 from directories.models import DocumentType
 from work import services as work_services
-from work.models import DocumentRole, EventKind, Work, WorkDocument, WorkEventDocument, WorkStatus
+from work.models import DocumentRole, EventKind, Work, WorkDocument, WorkEvent, WorkEventDocument, WorkStatus
 
 from . import storage
 from .models import (
@@ -91,7 +91,8 @@ def checked_classifiers(data):
 
 
 def linked_event(work, document, actor, kind, role, *, key=None, digest=None, text="", changes=None):
-    entry = work_services.event(
+    writer = work_services.command_event if key is not None else work_services.event
+    entry = writer(
         work, actor, kind, key=key, digest=digest, text=text,
         details={
             "role": role, "role_display": DocumentRole(role).label,
@@ -173,9 +174,10 @@ def restore_dates(data):
 
 
 @transaction.atomic(durable=True)
-def reserve(actor, work_id, key, data, size, sha256, digest, *, note=None):
+def reserve(actor, work_id, key, data, size, sha256, digest, *, note=None, batch_id=None):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor = work_services.locked_actor(actor)
+    check_batch_key(work_id, actor.pk, key, batch_id=batch_id, mode="publish", role=data["role"])
     check_publication(work, note)
     choices = checked_classifiers(data)
     now = timezone.now()
@@ -239,7 +241,21 @@ def finish_operation(operation, archive, staging):
     return operation.document
 
 
-def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
+def check_batch_key(work_id, actor_id, key, **options):
+    from .batch import authorize_item
+
+    return authorize_item(work_id, actor_id, key, **options)
+
+
+def publication_fingerprint(data, size, sha256, *, note=None, batch_id=None):
+    return work_services.fingerprint({
+        "data": data, "size": size, "sha256": sha256,
+        **({"historical_note": note} if note is not None else {}),
+        **({"batch": str(batch_id)} if batch_id is not None else {}),
+    })
+
+
+def register(actor, work_id, key, data, upload, *, inspected=None, note=None, batch_id=None):
     if not actor.is_active:
         raise PermissionDenied
     note = historical_note(note)
@@ -247,11 +263,20 @@ def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
         raise ValidationError("Исторический оригинал регистрируется как материал.")
     size, sha256 = inspected if inspected else storage.inspect_upload(upload)
     data = {**data, "original_filename": upload.name}
-    digest = work_services.fingerprint({
-        "data": data, "size": size, "sha256": sha256,
-        **({"historical_note": note} if note is not None else {}),
-    })
     with operation_lock(key):
+        item = check_batch_key(work_id, actor.pk, key, batch_id=batch_id, mode="publish", role=data["role"])
+        digest = publication_fingerprint(
+            data, size, sha256, note=note,
+            batch_id=batch_id if item is not None and "operation_key" in item else None,
+        )
+        if item is not None:
+            from .batch import expected_publication
+
+            _, expected = expected_publication(batch_id, item)
+            if digest != expected:
+                raise ArchiveConflict("Публикация не соответствует намерению строки регистрации.")
+        if AttachmentReceipt.objects.filter(pk=key).exists():
+            raise ArchiveConflict("Ключ уже использован для прикрепления.")
         operation = ArchiveOperation.objects.filter(pk=key).first()
         if operation:
             validate_existing(operation, actor, work_id, digest)
@@ -269,7 +294,9 @@ def register(actor, work_id, key, data, upload, *, inspected=None, note=None):
             if operation is None:
                 created = storage.stage_upload(staging, key.hex, upload, size, sha256)
                 try:
-                    operation = reserve(actor, work_id, key, data, size, sha256, digest, note=note)
+                    operation = reserve(
+                        actor, work_id, key, data, size, sha256, digest, note=note, batch_id=batch_id,
+                    )
                 except (ValidationError, PermissionDenied):
                     if created:
                         storage.discard_staged(staging, key.hex, size, sha256)
@@ -327,26 +354,45 @@ def attachment_replay(actor, work_id, document_id, key, role):
     return work_services.replay(actor, key, EventKind.DOCUMENT_ATTACHED, digest, work_id)
 
 
-def attach(actor, work_id, document_id, key, role):
+def attach(actor, work_id, document_id, key, role, *, batch_id=None):
     check_role(role)
-    try:
-        with transaction.atomic():
-            work = Work.objects.select_for_update().get(pk=work_id)
-            actor = work_services.locked_actor(actor)
-            if attachment_replay(actor, work_id, document_id, key, role):
-                return
-            check_work(work)
-            document = Document.objects.select_for_update(of=("self",)).select_related("document_type").get(
-                pk=document_id,
-            )
-            AttachmentReceipt.objects.create(
-                id=key, actor=actor, work=work, document=document, role=role,
-            )
-            if not WorkDocument.objects.filter(work=work, document=document, role=role).exists():
-                record_link(work, document, actor, role)
-    except IntegrityError:
-        if not attachment_replay(actor, work_id, document_id, key, role):
-            raise
+    with operation_lock(key):
+        try:
+            with transaction.atomic():
+                work = Work.objects.select_for_update().get(pk=work_id)
+                actor = work_services.locked_actor(actor)
+                item = check_batch_key(
+                    work_id, actor.pk, key, batch_id=batch_id, mode="reuse",
+                    role=role, document_id=document_id,
+                )
+                operation = ArchiveOperation.objects.filter(pk=key).first()
+                if operation is not None and (
+                    batch_id is None or operation.state != ArchiveState.ABORTED
+                    or operation.kind != ArchiveKind.PUBLISH or operation.work_id != work_id
+                    or operation.actor_id != actor.pk
+                ):
+                    raise ArchiveConflict("Ключ уже использован для архивной операции.")
+                if item is not None and not AttachmentReceipt.objects.filter(pk=key).exists():
+                    if WorkEvent.objects.filter(command_key=key).exists():
+                        raise ArchiveConflict("Ключ уже использован для другой команды.")
+                elif attachment_replay(actor, work_id, document_id, key, role):
+                    return
+                check_work(work)
+                document = Document.objects.select_for_update(of=("self",)).select_related("document_type").get(
+                    pk=document_id,
+                )
+                if item is not None and (document.size_bytes, document.sha256) != (item["size"], item["sha256"]):
+                    raise ArchiveConflict("Оригинал не соответствует намерению строки регистрации.")
+                AttachmentReceipt.objects.create(
+                    id=key, actor=actor, work=work, document=document, role=role,
+                )
+                if not WorkDocument.objects.filter(work=work, document=document, role=role).exists():
+                    record_link(work, document, actor, role)
+        except IntegrityError as exc:
+            if not work_services.is_unique_violation(exc, "documents_attachmentreceipt_pkey"):
+                raise
+            if not attachment_replay(actor, work_id, document_id, key, role):
+                raise
 
 
 def abandon_publication(actor, work_id, key):

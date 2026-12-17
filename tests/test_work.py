@@ -1,18 +1,21 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Event
+from threading import Barrier, Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from directories.models import Direction, Operation, Organization
+from documents import links
+from documents import services as archive_services
 from tests.test_documents import ArchiveFixture
 from work import reminder_services, request_services, services
 from work.models import EventKind, Work, WorkEvent, WorkEventDocument, WorkStatus
@@ -154,6 +157,97 @@ class WorkTests(TestCase):
         self.assertNotContains(response, reverse("work:detail", args=[work.pk]))
 
 
+    def test_registration_replay_survives_inactive_classifiers_and_assignee(self):
+        org = Organization.objects.create(code="replay_org", name="Организация")
+        data = self.data(assignee=self.other.pk, organizations=[org.pk])
+        url = reverse("work:register")
+        first = self.client.post(url, data)
+        self.assertEqual(first.status_code, 302)
+        for record in (self.direction, self.operation, org, self.other):
+            record.is_active = False
+            record.save(update_fields=["is_active"])
+        self.assertRedirects(self.client.post(url, data), first.url)
+        self.assertEqual(self.client.post(url, {**data, "command_key": uuid4()}).status_code, 200)
+        self.assertContains(self.client.post(url, {**data, "subject": "Изменено"}), "Ключ операции уже использован")
+        self.assertEqual(Work.objects.count(), 1)
+        self.assertEqual(WorkEvent.objects.count(), 1)
+        payload = {
+            "direction_id": self.direction.pk, "operation_id": self.operation.pk,
+            "organizations": [org.pk], "sites": [], "period_start": None, "period_end": None,
+            "subject": "", "description": "", "assignee_id": self.other.pk, "priority": 1,
+            "due_on": None, "identifiers": [],
+        }
+        self.actor.is_active = False
+        self.actor.save(update_fields=["is_active"])
+        with self.assertRaises(PermissionDenied):
+            services.register(self.actor, WorkEvent.objects.get().command_key, payload)
+
+    def test_default_completion_date_replay_after_moscow_day_changes(self):
+        day = timezone.localdate()
+        data = self.data(already_completed="on", result="Готово", completed_on="")
+        url = reverse("work:register")
+        with patch("django.utils.timezone.localdate", return_value=day):
+            first = self.client.post(url, data)
+            self.assertEqual(first.status_code, 302)
+        work = Work.objects.get()
+        with patch("django.utils.timezone.localdate", return_value=day + timedelta(days=1)):
+            self.assertRedirects(self.client.post(url, data), first.url)
+            self.assertContains(
+                self.client.post(url, {**data, "completed_on": day}), "Ключ операции уже использован",
+            )
+        work.refresh_from_db()
+        self.assertEqual(work.completed_on, day)
+        self.assertEqual(work.events.filter(kind=EventKind.COMPLETED).count(), 1)
+
+    def test_edit_replay_after_reassignment_closure_and_reclassification(self):
+        work = self.register()
+        url = reverse("work:edit", args=[work.pk])
+        data = self.data(revision=work.revision, subject="Первое изменение", assignee=self.other.pk)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        work.refresh_from_db()
+        self.client.force_login(self.other)
+        changed_direction = Direction.objects.create(code="replay_direction", name="Новое направление")
+        changed = self.data(
+            direction=changed_direction.pk, revision=work.revision, subject="Следующее изменение",
+            assignee=self.other.pk,
+        )
+        self.assertEqual(self.client.post(url, changed).status_code, 302)
+        work.refresh_from_db()
+        self.assertEqual(self.action(work, "complete", text="Готово", completed_on=timezone.localdate()).status_code, 302)
+        self.other.is_active = False
+        self.other.save(update_fields=["is_active"])
+        self.direction.is_active = False
+        self.direction.save(update_fields=["is_active"])
+        self.client.force_login(self.actor)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertContains(self.client.post(url, {**data, "subject": "Подмена"}), "Ключ операции уже использован")
+        work.refresh_from_db()
+        self.assertEqual(work.status, WorkStatus.COMPLETED)
+        self.assertEqual(work.subject, "Следующее изменение")
+        self.assertEqual(work.events.filter(kind=EventKind.EDITED).count(), 2)
+
+
+    def test_closed_edit_replay_retains_original_omitted_obligations_after_reopen(self):
+        work = self.register()
+        self.assertEqual(self.action(work, "complete", text="Готово", completed_on=timezone.localdate()).status_code, 302)
+        work.refresh_from_db()
+        url = reverse("work:edit", args=[work.pk])
+        data = self.data(revision=work.revision, subject="Исправленный контекст")
+        data.pop("assignee")
+        data.pop("priority")
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        work.refresh_from_db()
+        self.assertEqual(self.action(work, "reopen", text="Уточнение").status_code, 302)
+        work.refresh_from_db()
+        changed = self.data(revision=work.revision, subject="Новый контекст", assignee=self.other.pk, priority=3)
+        self.assertEqual(self.client.post(url, changed).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertContains(self.client.post(url, {**data, "subject": "Изменено"}), "Ключ операции уже использован")
+        work.refresh_from_db()
+        self.assertEqual((work.subject, work.assignee_id, work.priority), ("Новый контекст", self.other.pk, 3))
+        self.assertEqual(work.events.filter(kind=EventKind.EDITED).count(), 2)
+
+
 class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
     def collide(self, key, losing_command):
         winner = User.objects.create_user(username="command-key-winner")
@@ -265,3 +359,98 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         self.assertTrue(self.work.document_links.filter(document=document, role="result").exists())
         self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
         self.assertEqual(list(history_links.order_by("pk").values_list("pk", flat=True)), links_before)
+
+    def test_document_link_collision_with_work_comment_rolls_back(self):
+        document = self.upload()
+        relation = self.work.document_links.get()
+        target = self.make_work()
+        key = uuid4()
+        before = list(document.work_event_links.values_list("pk", flat=True))
+
+        def correct():
+            return self.client.post(
+                reverse("documents:correct_link", args=[self.work.pk, relation.pk, document.pk]),
+                {"target": target.pk, "role": "material", "command_key": key, "reason": "Перенос"},
+            )
+
+        response = self.collide(key, correct)
+        self.assertContains(response, "Ключ операции уже использован", status_code=409)
+        self.assertTrue(Work.objects.get(pk=self.work.pk).document_links.filter(pk=relation.pk).exists())
+        self.assertFalse(target.document_links.exists())
+        self.assertEqual(list(document.work_event_links.values_list("pk", flat=True)), before)
+
+    def test_independent_document_commands_contend_on_same_event_uuid(self):
+        first = self.upload()
+        second_actor = User.objects.create_user(username="second-document-actor")
+        second_work = self.make_work()
+        second_work.assignee = second_actor
+        second_work.save(update_fields=["assignee"])
+        second = archive_services.register(
+            second_actor, second_work.pk, uuid4(), self.data(),
+            SimpleUploadedFile("second.pdf", b"second original"),
+        )
+        pairs = [(self.actor, self.work, first), (second_actor, second_work, second)]
+
+        def race(key, command):
+            barrier = Barrier(2)
+            record = services.event
+
+            def synchronized(work, actor, kind, **kwargs):
+                if kwargs.get("key") == key:
+                    barrier.wait(timeout=10)
+                return record(work, actor, kind, **kwargs)
+
+            def attempt(pair):
+                try:
+                    command(*pair)
+                except ValidationError as exc:
+                    self.assertIn("Ключ операции уже использован", str(exc))
+                    return False
+                finally:
+                    connections.close_all()
+                return True
+
+            with patch.object(services, "event", side_effect=synchronized), ThreadPoolExecutor(max_workers=2) as pool:
+                results = [pool.submit(attempt, pair) for pair in pairs]
+                results = [future.result(timeout=15) for future in results]
+            self.assertCountEqual(results, [True, False])
+            self.assertEqual(WorkEvent.objects.filter(command_key=key).count(), 1)
+            return results
+
+        key = uuid4()
+
+        def correct(actor, work, document):
+            relation = document.work_links.get(work=work)
+            links.correct_link(actor, work.pk, document.pk, relation.pk, work.pk, "material", key, "Уточнение")
+
+        results = race(key, correct)
+        for success, (_, work, document) in zip(results, pairs, strict=True):
+            self.assertEqual(document.work_links.get(work=work).role, "material" if success else "basis")
+            self.assertEqual(work.events.filter(kind=EventKind.DOCUMENT_DETACHED).count(), int(success))
+        for actor, work, _ in pairs:
+            services.act(actor, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
+                         text="Готово", completed_on=timezone.localdate())
+        key = uuid4()
+        results = race(key, lambda actor, work, document: links.add_historical(
+            actor, work.pk, document.pk, key, "Историческое дополнение",
+        ))
+        for success, (_, work, document) in zip(results, pairs, strict=True):
+            self.assertEqual(work.events.filter(kind=EventKind.DOCUMENT_HISTORICAL).count(), int(success))
+            self.assertEqual(WorkEventDocument.objects.filter(
+                event__work=work, event__kind=EventKind.DOCUMENT_HISTORICAL, document=document,
+            ).count(), int(success))
+
+    def test_unrelated_event_constraint_is_not_masked_by_uuid_conflict(self):
+        document = self.upload()
+        relation = document.work_links.get()
+        before = list(document.work_event_links.values_list("pk", flat=True))
+        record = services.event
+
+        def invalid(work, actor, kind, **kwargs):
+            return record(work, actor, kind, **{**kwargs, "text": ""})
+
+        with patch.object(services, "event", side_effect=invalid), self.assertRaises(IntegrityError):
+            links.correct_link(self.actor, self.work.pk, document.pk, relation.pk, self.work.pk,
+                               "material", uuid4(), "Исправление")
+        self.assertEqual(document.work_links.get().pk, relation.pk)
+        self.assertEqual(list(document.work_event_links.values_list("pk", flat=True)), before)

@@ -75,7 +75,7 @@ def register(request):
                 registration, work = batch.submit(
                     request.user, form.cleaned_data["command_key"], selected_originals(originals),
                     work_data=form.payload(), result=form.cleaned_data["result"],
-                    completed_on=form.cleaned_data.get("completed_on"),
+                    completed_on=form.cleaned_data.get("completed_on"), date_defaulted=form.date_defaulted,
                 )
             except ValidationError as exc:
                 form.add_error(None, exc)
@@ -183,7 +183,7 @@ def edit(request, pk):
     if request.method == "POST" and form.is_valid():
         try:
             services.edit(request.user, pk, form.cleaned_data["command_key"],
-                          form.cleaned_data["revision"], form.payload())
+                          form.cleaned_data["revision"], form.payload(), obligations_omitted=form.obligations_omitted)
         except ValidationError as exc:
             form.add_error(None, exc)
         else:

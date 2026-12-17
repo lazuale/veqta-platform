@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from datetime import date
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -59,7 +60,7 @@ def replay(actor, key, kind, digest, work_id=None, *, legacy_digest=None):
     return event.work
 
 
-def locked_actor(actor, assignee_id=None, previous_assignee=None):
+def lock_actors(actor, assignee_id=None):
     ids = sorted({value for value in (actor.pk, assignee_id) if value is not None})
     users = {
         user.pk: user for user in User.objects.select_for_update().filter(pk__in=ids).order_by("pk")
@@ -67,10 +68,19 @@ def locked_actor(actor, assignee_id=None, previous_assignee=None):
     current = users.get(actor.pk)
     if current is None or not current.is_active:
         raise PermissionDenied
-    if assignee_id is not None:
-        target = users.get(assignee_id)
-        if target is None or (not target.is_active and assignee_id != previous_assignee):
-            raise ValidationError("Ответственный недоступен.")
+    return current, users.get(assignee_id)
+
+
+def check_assignee(target, assignee_id, previous_assignee=None):
+    if assignee_id is not None and (
+        target is None or (not target.is_active and assignee_id != previous_assignee)
+    ):
+        raise ValidationError("Ответственный недоступен.")
+
+
+def locked_actor(actor, assignee_id=None, previous_assignee=None):
+    current, target = lock_actors(actor, assignee_id)
+    check_assignee(target, assignee_id, previous_assignee)
     return current
 
 
@@ -132,14 +142,18 @@ def event(
     )
 
 
+def is_unique_violation(exc, constraint):
+    cause = exc.__cause__
+    return isinstance(cause, UniqueViolation) and cause.diag.constraint_name == constraint
+
+
 def command_event(work, actor, kind, *, key, digest, text="", occurred_on=None, details=None):
     try:
         with transaction.atomic():
             return event(work, actor, kind, key=key, digest=digest, text=text,
                          occurred_on=occurred_on, details=details)
     except IntegrityError as exc:
-        cause = exc.__cause__
-        if isinstance(cause, UniqueViolation) and cause.diag.constraint_name == "work_workevent_command_key_key":
+        if is_unique_violation(exc, "work_workevent_command_key_key"):
             raise ValidationError("Ключ операции уже использован для другого действия.") from exc
         raise
 
@@ -235,26 +249,54 @@ def finish(work, actor, result, completed_on, *, document_ids=(), registration_k
 
 
 
-def register(actor, key, data, *, result="", completed_on=None):
-    digest = fingerprint({"data": data, "result": result, "completed_on": completed_on})
+def registration_date(previous, completed_on, date_defaulted):
+    if not date_defaulted:
+        return completed_on
+    if previous is not None:
+        original = previous.get("default_completed_on")
+        if original is None:
+            raise ValidationError("Первоначальный способ выбора даты не подтверждён. Укажите исходную дату.")
+        return date.fromisoformat(original)
+    return completed_on or timezone.localdate()
+
+
+def register(actor, key, data, *, result="", completed_on=None, date_defaulted=False):
     try:
         with transaction.atomic():
-            actor = locked_actor(actor, data["assignee_id"])
+            actor, target = lock_actors(actor, data["assignee_id"])
+            anchor = WorkEvent.objects.filter(
+                command_key=key, actor=actor, kind=EventKind.REGISTERED,
+            ).first() if date_defaulted else None
+            completed_on = registration_date(
+                anchor.details if anchor else None, completed_on, date_defaulted,
+            )
+            digest = fingerprint({
+                "data": data, "result": result, "completed_on": completed_on,
+                **({"date_defaulted": True} if date_defaulted else {}),
+            })
             previous = replay(actor, key, EventKind.REGISTERED, digest)
             if previous:
                 return previous
+            check_assignee(target, data["assignee_id"])
             validate_context(data)
             work = Work(created_by=actor)
             apply_context(work, data)
             event(work, actor, EventKind.REGISTERED, key=key, digest=digest,
-                  details={"context": snapshot(work)})
+                  details={
+                      "context": snapshot(work),
+                      **({"default_completed_on": completed_on.isoformat()} if date_defaulted else {}),
+                  })
             if completed_on is not None or result:
                 finish(work, actor, result, completed_on, registration_key=key)
             return work
-    except IntegrityError:
-        previous = replay(actor, key, EventKind.REGISTERED, digest)
-        if previous:
-            return previous
+    except IntegrityError as exc:
+        if not is_unique_violation(exc, "work_workevent_command_key_key"):
+            raise
+        with transaction.atomic():
+            actor = locked_actor(actor)
+            previous = replay(actor, key, EventKind.REGISTERED, digest)
+            if previous:
+                return previous
         raise
 
 
@@ -264,15 +306,16 @@ def check_revision(work, revision):
 
 
 @transaction.atomic
-def edit(actor, work_id, key, revision, data):
+def edit(actor, work_id, key, revision, data, *, obligations_omitted=False):
     work = Work.objects.select_for_update().get(pk=work_id)
-    actor = locked_actor(actor, data["assignee_id"], work.assignee_id)
+    actor, target = lock_actors(actor, data["assignee_id"])
     digest = fingerprint({"revision": revision, "data": data})
     previous = replay(actor, key, EventKind.EDITED, digest, work_id)
     if previous:
         return previous
     if not can_manage(actor, work):
         raise PermissionDenied
+    check_assignee(target, data["assignee_id"], work.assignee_id)
     check_revision(work, revision)
     if work.status != WorkStatus.OPEN and any(
         data[name] != getattr(work, name) for name in ("assignee_id", "priority", "due_on")
@@ -291,7 +334,13 @@ def edit(actor, work_id, key, revision, data):
     }
     if not changes:
         raise ValidationError("Реквизиты не изменены.")
-    command_event(work, actor, EventKind.EDITED, key=key, digest=digest, details={"changes": changes})
+    command_event(work, actor, EventKind.EDITED, key=key, digest=digest, details={
+        "changes": changes,
+        "command_obligations": {
+            "assignee_id": data["assignee_id"], "priority": data["priority"], "omitted": obligations_omitted,
+            "due_on": data["due_on"].isoformat() if data["due_on"] else None,
+        },
+    })
     return work
 
 

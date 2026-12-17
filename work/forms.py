@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID, uuid4
 
 from django import forms
@@ -10,7 +11,7 @@ from common.identifiers import IdentifierField
 from portal.forms import BootstrapFields
 
 from . import services
-from .models import CancellationKind, EventKind, Work, WorkEventDocument, WorkStatus
+from .models import CancellationKind, EventKind, Work, WorkEvent, WorkEventDocument, WorkStatus
 
 User = get_user_model()
 
@@ -29,11 +30,56 @@ class WorkForm(ContextFormFields, BootstrapFields, forms.ModelForm):
     def __init__(self, *args, actor, **kwargs):
         super().__init__(*args, **kwargs)
         instance = self.instance
-        self.configure_context(instance if instance.pk else None)
+        self.anchor = None
+        self.previous_batch = None
+        self.date_defaulted = False
+        if self.is_bound:
+            try:
+                key = UUID(str(self.data.get("command_key", "")))
+            except ValueError:
+                pass
+            else:
+                anchors = WorkEvent.objects.filter(command_key=key, actor=actor)
+                if instance.pk:
+                    anchors = anchors.filter(work=instance, kind=EventKind.EDITED)
+                else:
+                    anchors = anchors.filter(kind=EventKind.REGISTERED)
+                self.anchor = anchors.first()
+                if self.anchor is not None and not instance.pk:
+                    from documents.models import ArchiveBatch
+
+                    self.previous_batch = ArchiveBatch.objects.filter(
+                        pk=key, actor=actor, work_id=self.anchor.work_id,
+                    ).first()
+        # Retain submitted choices only for an existing actor-owned anchor. The service
+        # still compares the complete fingerprint and validates new commands under lock.
+        def submitted(name):
+            values = self.data.getlist(name) if hasattr(self.data, "getlist") else self.data.get(name, [])
+            if not isinstance(values, (list, tuple)):
+                values = [values]
+            result = []
+            for value in values:
+                try:
+                    number = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if 0 < number < 2**63:
+                    result.append(number)
+            return result
+
+        retained = None
+        if self.anchor is not None:
+            retained = {
+                "direction_id": next(iter(submitted("direction")), None),
+                "organizations": submitted("organizations"), "sites": submitted("sites"),
+            }
+        self.configure_context(instance if instance.pk else None, retained=retained)
         operation = self.fields["operation"]
-        operation.queryset = usable_choices(operation.queryset, [instance.operation_id])
+        operation.queryset = usable_choices(
+            operation.queryset, [instance.operation_id] + (submitted("operation") if self.anchor else []),
+        )
         self.fields["assignee"].queryset = User.objects.filter(
-            Q(is_active=True) | Q(pk=instance.assignee_id)
+            Q(is_active=True) | Q(pk__in=[instance.assignee_id] + (submitted("assignee") if self.anchor else []))
         ).order_by("username")
         self.date_widget("due_on")
         self.fields["description"].widget.attrs["rows"] = 3
@@ -61,6 +107,13 @@ class WorkForm(ContextFormFields, BootstrapFields, forms.ModelForm):
                 values[f"{name}_id"] = getattr(self.instance, f"{name}_id")
         for name in ("priority", "due_on"):
             values[name] = data.get(name, getattr(self.instance, name))
+        if self.anchor is not None and "priority" not in self.fields:
+            retained = self.anchor.details.get("command_obligations")
+            if retained is not None:
+                values.update(
+                    assignee_id=retained["assignee_id"], priority=retained["priority"],
+                    due_on=date.fromisoformat(retained["due_on"]) if retained["due_on"] else None,
+                )
         return values
 
 
@@ -75,8 +128,17 @@ class RegistrationForm(WorkForm):
     def clean(self):
         data = super().clean()
         if data.get("already_completed"):
+            if "completed_on" in self.errors:
+                return data
             if not data.get("completed_on"):
-                data["completed_on"] = timezone.localdate()
+                self.date_defaulted = True
+                previous = self.previous_batch.payload if self.previous_batch else (
+                    self.anchor.details if self.anchor else None
+                )
+                try:
+                    data["completed_on"] = services.registration_date(previous, None, True)
+                except forms.ValidationError as exc:
+                    self.add_error("completed_on", exc)
             elif data["completed_on"] > timezone.localdate():
                 self.add_error("completed_on", "Дата выполнения не может быть будущей.")
         elif data.get("result") or data.get("completed_on"):
@@ -90,9 +152,22 @@ class EditForm(WorkForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.initial["revision"] = self.instance.revision
-        if self.instance.status != WorkStatus.OPEN:
+        original = self.anchor.details.get("command_obligations", {}) if self.anchor else {}
+        omitted = original.get("omitted")
+        if omitted is None:
+            omitted = "priority" not in self.data if self.anchor else self.instance.status != WorkStatus.OPEN
+        self.obligations_omitted = omitted
+        if omitted:
             for name in ("assignee", "priority", "due_on"):
                 self.fields.pop(name)
+
+    def clean(self):
+        data = super().clean()
+        if self.anchor and self.obligations_omitted and any(
+            name in self.data for name in ("assignee", "priority", "due_on")
+        ):
+            self.add_error(None, "Ключ операции уже использован для другого действия.")
+        return data
 
 
 class ActionForm(BootstrapFields, forms.Form):

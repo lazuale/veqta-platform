@@ -15,7 +15,6 @@ from .models import (
     RequestStatus,
     ResponseKind,
     Work,
-    WorkEvent,
     WorkStatus,
 )
 
@@ -88,8 +87,8 @@ def write_contact(request, actor, key, digest, kind, response_kind, occurred_on,
                 request=request, actor=actor, kind=kind, response_kind=response_kind, occurred_on=occurred_on,
                 recorded_at=now, text=text, command_key=key, fingerprint=digest,
             )
-    except IntegrityError:
-        if RequestEntry.objects.filter(command_key=key).exists():
+    except IntegrityError as exc:
+        if services.is_unique_violation(exc, "work_requestentry_command_key_key"):
             raise ValidationError("Ключ контакта уже использован.") from None
         raise
     RequestEntryDocument.objects.bulk_create([
@@ -197,8 +196,8 @@ def change(actor, work_id, request_id, key, kind, *, reason, **data):
     try:
         with transaction.atomic():
             apply_change(work, request, actor, key, digest, kind, reason, data)
-    except IntegrityError:
-        if WorkEvent.objects.filter(command_key=key).exists():
+    except IntegrityError as exc:
+        if services.is_unique_violation(exc, "work_workevent_command_key_key"):
             raise ValidationError("Ключ операции уже использован.") from None
         raise
     return request

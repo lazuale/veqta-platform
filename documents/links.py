@@ -42,6 +42,7 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     digest = work_services.fingerprint({
         "link": link_id, "document": document_id, "target": target_id, "role": role, "reason": reason,
     })
+    services.check_batch_key(work.pk, actor.pk, key, mode="link", role=role)
     if AttachmentReceipt.objects.filter(pk=key).exists():
         raise services.ArchiveConflict("Ключ уже использован для прикрепления.")
     if work_services.replay(actor, key, EventKind.DOCUMENT_DETACHED, digest, work_id):
@@ -86,6 +87,7 @@ def add_historical(actor, work_id, document_id, key, note):
     actor = work_services.locked_actor(actor)
     role = DocumentRole.MATERIAL
     digest = work_services.fingerprint({"document": document_id, "note": note})
+    services.check_batch_key(work.pk, actor.pk, key, mode="historical", role=role)
     if AttachmentReceipt.objects.filter(pk=key).exists():
         raise services.ArchiveConflict("Ключ уже использован для прикрепления.")
     if work_services.replay(actor, key, EventKind.DOCUMENT_HISTORICAL, digest, work_id):

@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.db import IntegrityError, connections, transaction
 from django.test import TransactionTestCase
 from django.urls import reverse
@@ -416,3 +417,171 @@ class ArchiveBatchTests(TransactionTestCase):
         self.assertEqual(completed.actor_id, manager.pk)
         self.assertFalse(completed.document_links.exists())
         self.assertEqual(work.document_links.count(), 1)
+
+    def test_reserved_manifest_key_rejects_independent_http_and_forged_receipt(self):
+        old = (uuid4(), "existing.pdf", b"identical", {})
+        self.assertEqual(self.client.post(self.url, self.form([old], key=uuid4())).status_code, 302)
+        original = Document.objects.get()
+        wrong = services.register(
+            self.actor, original.work_links.get().work_id, uuid4(),
+            {**batch.registration_data(ArchiveBatch.objects.get().payload["items"][0]), "confirm_duplicate": True},
+            SimpleUploadedFile("different.pdf", b"different"),
+        )
+        row = (uuid4(), "result.pdf", b"identical", {"role": "result", "includes_result": "on"})
+        data = self.form([row], completed=True)
+        data["result"] = ""
+        self.assertRedirects(self.client.post(self.url, data), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        work = registration.work
+        key = batch.publication_key(registration, registration.payload["items"][0])
+        attach_url = reverse("documents:attach", args=[work.pk, wrong.pk])
+        response = self.client.post(attach_url, {"command_key": key, "role": "result"})
+        self.assertContains(response, "Ключ принадлежит групповой регистрации", status_code=409)
+        self.assertFalse(AttachmentReceipt.objects.filter(pk=key).exists())
+        response = self.client.post(reverse("documents:register", args=[work.pk]), {
+            "command_key": key, "direction": self.direction.pk, "document_type": self.kind.pk,
+            "role": "result", "original": SimpleUploadedFile("wrong.pdf", b"other"),
+        })
+        self.assertContains(response, "Ключ принадлежит групповой регистрации", status_code=409)
+        self.assertFalse(ArchiveOperation.objects.filter(pk=key).exists())
+        # Emulate an already persisted pre-R1 receipt and live result link.
+        services.attach(self.actor, work.pk, wrong.pk, uuid4(), "result")
+        AttachmentReceipt.objects.create(
+            pk=key, actor=self.actor, work=work, document=wrong, role="result",
+        )
+        self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
+        self.assertEqual(batch.result_ids(batch.item_states(registration)), [])
+        self.assertRedirects(self.client.post(self.result_url()), self.result_url())
+        self.assertContains(self.client.get(self.result_url()), "Противоречивое подтверждение строки")
+        work.refresh_from_db()
+        registration.refresh_from_db()
+        self.assertEqual(work.status, WorkStatus.OPEN)
+        self.assertTrue(registration.active)
+        self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
+        call_command("reconcile_archive", str(registration.pk), abort_batch=True, reason="Несовместимая квитанция")
+        registration.refresh_from_db()
+        self.assertFalse(registration.active)
+        self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
+        self.assertTrue(Document.objects.filter(pk=wrong.pk).exists())
+        self.assertTrue(work.document_links.filter(document=wrong).exists())
+
+    def test_reuse_choice_is_durable_and_exact_even_for_identical_bytes(self):
+        old = (uuid4(), "one.pdf", b"same bytes", {})
+        self.assertEqual(self.client.post(self.url, self.form([old], key=uuid4())).status_code, 302)
+        first = Document.objects.get()
+        second = services.register(
+            self.actor, first.work_links.get().work_id, uuid4(),
+            {**batch.registration_data(ArchiveBatch.objects.get().payload["items"][0]), "confirm_duplicate": True},
+            SimpleUploadedFile("two.pdf", b"same bytes"),
+        )
+        row = (uuid4(), "wanted.pdf", b"same bytes", {"role": "result", "includes_result": "on"})
+        self.assertEqual(self.client.post(self.url, self.form([row], completed=True)).status_code, 302)
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        with patch("documents.services.attach", side_effect=OSError("interrupted")), self.assertLogs("documents.batch"):
+            self.assertRedirects(self.item_action(row, "reuse", reuse=first.pk), self.result_url())
+        registration.refresh_from_db()
+        item = registration.payload["items"][0]
+        self.assertEqual(item["reuse_document_id"], first.pk)
+        key = batch.publication_key(registration, item)
+        self.assertEqual(batch.item_states(registration)[0]["state"], "pending")
+        other_actor = get_user_model().objects.create_user(username="foreign-receipt")
+        for document, role, owner, work in (
+            (second, "result", self.actor, registration.work),
+            (first, "basis", self.actor, registration.work),
+            (first, "result", other_actor, registration.work),
+            (first, "result", self.actor, first.work_links.get().work),
+        ):
+            with self.subTest(document=document.pk, role=role, actor=owner.pk, work=work.pk), transaction.atomic():
+                AttachmentReceipt.objects.create(pk=key, actor=owner, work=work, document=document, role=role)
+                self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
+                self.assertEqual(batch.result_ids(batch.item_states(registration)), [])
+                transaction.set_rollback(True)
+        self.assertEqual(self.item_action(row, "reuse", reuse=second.pk).status_code, 302)
+        self.assertFalse(AttachmentReceipt.objects.filter(pk=key).exists())
+        self.assertRedirects(self.item_action(row, "retry"), self.result_url())
+        registration.refresh_from_db()
+        self.assertFalse(registration.active)
+        self.assertEqual(AttachmentReceipt.objects.get(pk=key).document_id, first.pk)
+        self.assertEqual(batch.item_states(registration)[0]["state"], "reused")
+        self.assertRedirects(self.item_action(row, "reuse", reuse=first.pk), self.result_url())
+        self.assertEqual(registration.work.document_links.count(), 1)
+
+    def test_manifest_publication_fingerprint_and_historical_metadata(self):
+        row = (uuid4(), "registered.pdf", b"original", {"role": "result", "includes_result": "on"})
+        self.assertEqual(self.client.post(self.url, self.form([row], completed=True)).status_code, 302)
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        item = registration.payload["items"][0]
+        operation = ArchiveOperation.objects.get(pk=batch.publication_key(registration, item))
+        self.assertEqual(batch.item_states(registration)[0]["state"], "registered")
+        document = operation.document
+        document.subject = "Исправленный предмет"
+        document.save(update_fields=["subject"])
+        self.assertEqual(batch.item_states(registration)[0]["state"], "registered")
+        # A conflicting receipt cannot be hidden behind a valid publication.
+        AttachmentReceipt.objects.create(
+            pk=operation.pk, actor=self.actor, work=registration.work, document=document, role="basis",
+        )
+        self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
+        self.assertEqual(batch.result_ids(batch.item_states(registration)), [])
+        AttachmentReceipt.objects.filter(pk=operation.pk).delete()
+        for change in (
+            {"sha256": "0" * 64}, {"size_bytes": operation.size_bytes + 1},
+            {"payload": {"fingerprint": "0" * 64}},
+        ):
+            with self.subTest(change=change), transaction.atomic():
+                ArchiveOperation.objects.filter(pk=operation.pk).update(**change)
+                self.assertEqual(batch.item_states(registration)[0]["state"], "conflict")
+                transaction.set_rollback(True)
+
+    def test_group_default_date_and_reclassified_inputs_survive_identical_http_retry(self):
+        row = (uuid4(), "proof.pdf", b"document", {"role": "result", "includes_result": "on"})
+        replacement = get_user_model().objects.create_user(username="original-assignee")
+        day = timezone.localdate()
+
+        def request_data():
+            data = self.form([row], completed=True)
+            data.update(assignee=replacement.pk, result="", completed_on="")
+            return data
+
+        with patch("django.utils.timezone.localdate", return_value=day):
+            self.assertRedirects(self.client.post(self.url, request_data()), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        work = registration.work
+        self.assertEqual(work.completed_on, day)
+        self.assertEqual(registration.payload["default_completed_on"], day.isoformat())
+        for record in (replacement, self.direction, self.operation, self.kind, *self.organizations, *self.sites):
+            record.is_active = False
+            record.save(update_fields=["is_active"])
+        with patch("django.utils.timezone.localdate", return_value=day + timedelta(days=1)):
+            self.assertRedirects(self.client.post(self.url, request_data()), self.result_url())
+            changed = request_data()
+            changed["completed_on"] = day
+            self.assertContains(self.client.post(self.url, changed), "Ключ регистрации уже использован")
+        self.assertEqual(Work.objects.count(), 1)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(work.events.filter(kind=EventKind.COMPLETED).count(), 1)
+
+    def test_partial_group_replay_retains_prior_result_and_inactive_input(self):
+        old = (uuid4(), "old.pdf", b"duplicate", {})
+        self.assertEqual(self.client.post(self.url, self.form([old], key=uuid4())).status_code, 302)
+        rows = [(uuid4(), "done.pdf", b"registered", {}), (uuid4(), "pending.pdf", b"duplicate", {})]
+        assignee = get_user_model().objects.create_user(username="deactivated-assignee")
+
+        def data():
+            values = self.form(rows)
+            values["assignee"] = assignee.pk
+            return values
+
+        self.assertRedirects(self.client.post(self.url, data()), self.result_url())
+        registration = ArchiveBatch.objects.get(pk=self.key)
+        self.assertEqual([item["state"] for item in batch.item_states(registration)], ["registered", "pending"])
+        for record in (assignee, self.direction, self.operation, self.kind):
+            record.is_active = False
+            record.save(update_fields=["is_active"])
+        self.assertRedirects(self.client.post(self.url, data()), self.result_url())
+        registration.refresh_from_db()
+        self.assertTrue(registration.active)
+        self.assertEqual([item["state"] for item in batch.item_states(registration)], ["registered", "pending"])
+        self.assertEqual(Work.objects.count(), 2)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertEqual(registration.work.document_links.count(), 1)

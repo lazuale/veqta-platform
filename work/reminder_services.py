@@ -14,7 +14,6 @@ from .models import (
     Request,
     RequestStatus,
     Work,
-    WorkEvent,
     WorkStatus,
 )
 
@@ -57,8 +56,8 @@ def write_event(work, reminder, actor, kind, now, *, key=None, digest=None, text
                 work, actor, kind, reminder=reminder, recorded_at=now,
                 key=key, digest=digest, text=text, details=details,
             )
-    except IntegrityError:
-        if key is not None and WorkEvent.objects.filter(command_key=key).exists():
+    except IntegrityError as exc:
+        if key is not None and services.is_unique_violation(exc, "work_workevent_command_key_key"):
             raise ValidationError("Ключ операции уже использован.") from None
         raise
 

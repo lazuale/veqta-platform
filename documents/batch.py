@@ -7,15 +7,20 @@ from uuid import uuid5
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Q
 
 from common.context import classifier_ids
 from work import services as work_services
 from work.models import DocumentRole, Work, WorkEvent
 
 from . import services, storage
-from .models import ArchiveBatch, ArchiveOperation, ArchiveState, AttachmentReceipt, Document
+from .models import ArchiveBatch, ArchiveKind, ArchiveOperation, ArchiveState, AttachmentReceipt, Document
 
 logger = logging.getLogger(__name__)
+
+
+class ManifestConflict(services.ArchiveConflict):
+    """An existing technical fact cannot prove this manifest row."""
 
 
 def publication_key(batch, item):
@@ -58,15 +63,22 @@ def context(work):
 
 
 @transaction.atomic(durable=True)
-def begin(actor, key, work_id, work_data, items, *, result, completed_on):
-    digest = work_services.fingerprint({
-        "work": work_id, "data": work_data, "items": sorted(items, key=lambda row: row["key"]),
-        "result": result, "completed_on": completed_on,
-    })
+def begin(actor, key, work_id, work_data, items, *, result, completed_on, date_defaulted=False):
     previous = ArchiveBatch.objects.filter(pk=key).first()
     if previous:
         work_services.locked_actor(actor)
-        if previous.actor_id != actor.pk or previous.payload["fingerprint"] != digest:
+        if previous.actor_id != actor.pk:
+            raise services.ArchiveConflict("Ключ регистрации уже использован для другого запроса.")
+        completed_on = work_services.registration_date(previous.payload, completed_on, date_defaulted)
+    elif date_defaulted and items:
+        completed_on = work_services.registration_date(None, completed_on, True)
+    digest = work_services.fingerprint({
+        "work": work_id, "data": work_data, "items": sorted(items, key=lambda row: row["key"]),
+        "result": result, "completed_on": completed_on,
+        **({"date_defaulted": True} if date_defaulted else {}),
+    })
+    if previous:
+        if previous.payload["fingerprint"] != digest:
             raise services.ArchiveConflict("Ключ регистрации уже использован для другого запроса.")
         return previous, previous.work
     selected = [item for item in items if item.get("includes_result")]
@@ -82,7 +94,9 @@ def begin(actor, key, work_id, work_data, items, *, result, completed_on):
         if items and WorkEvent.objects.filter(command_key=key).exists():
             raise services.ArchiveConflict("Работа уже зарегистрирована по этому ключу без группы.")
         if not items:
-            work = work_services.register(actor, key, work_data, result=result, completed_on=completed_on)
+            work = work_services.register(
+                actor, key, work_data, result=result, completed_on=completed_on, date_defaulted=date_defaulted,
+            )
             return None, work
         work = work_services.register(actor, key, work_data)
     else:
@@ -106,52 +120,143 @@ def begin(actor, key, work_id, work_data, items, *, result, completed_on):
         }
         for item in items
     ]
+    for item in manifest:
+        item["operation_key"] = str(uuid5(key, f"{item['key']}:{item['attempt']}"))
     batch = ArchiveBatch.objects.create(
         id=key, actor=actor, work=work,
         payload={
             "fingerprint": digest, "items": manifest, "result": result,
             "completed_on": completed_on.isoformat() if completed_on else None,
+            **({"default_completed_on": completed_on.isoformat()} if date_defaulted else {}),
         },
     )
     return batch, work
 
 
-def item_result(item, *, operation=None, receipt=None):
-    if item.get("discarded"):
-        return "discarded", None
+def authorize_item(work_id, actor_id, key, *, batch_id=None, mode, role, document_id=None):
+    """Only a server-selected active row may use its reserved technical key."""
+    batches = ArchiveBatch.objects.filter(
+        Q(work_id=work_id, active=True)
+        | Q(payload__items__contains=[{"operation_key": str(key)}])
+    )
+    matches = [
+        (registration, item)
+        for registration in batches for item in registration.payload.get("items", [])
+        if publication_key(registration, item) == key
+    ]
+    if batch_id is None:
+        if matches:
+            raise ManifestConflict("Ключ принадлежит групповой регистрации.")
+        return None
+    if len(matches) != 1:
+        raise ManifestConflict("Не подтверждена принадлежность ключа строке регистрации.")
+    registration, item = matches[0]
+    if (
+        registration.pk != batch_id or registration.work_id != work_id or registration.actor_id != actor_id
+        or not registration.active or item.get("discarded") or item["data"]["role"] != role
+        or item.get("operation_key", str(key)) != str(key)
+        or (mode == "reuse" and item.get("reuse_document_id") != document_id)
+        or (mode == "publish" and item.get("reuse_document_id") is not None)
+    ):
+        raise ManifestConflict("Команда не соответствует намерению строки регистрации.")
+    return item
+
+
+def expected_publication(batch_id, item):
+    data = registration_data(item)
+    data["original_filename"] = item["name"]
+    return data, services.publication_fingerprint(
+        data, item["size"], item["sha256"],
+        batch_id=batch_id if "operation_key" in item else None,
+    )
+
+
+def publication_matches(batch, item, operation):
+    data, digest = expected_publication(batch.pk, item)
+    if (
+        operation.kind != ArchiveKind.PUBLISH or operation.work_id != batch.work_id
+        or operation.actor_id != batch.actor_id or operation.size_bytes != item["size"]
+        or operation.sha256 != item["sha256"] or operation.payload.get("fingerprint") != digest
+    ):
+        return False
+    if operation.state in (ArchiveState.PENDING, ArchiveState.COMMITTED):
+        if operation.payload.get("data") != services.snapshot(data):
+            return False
+    if operation.state in (ArchiveState.COMMITTED, ArchiveState.DONE):
+        document = operation.document
+        return document is not None and (
+            document.size_bytes, document.sha256, document.original_filename, document.registered_by_id
+        ) == (item["size"], item["sha256"], item["name"], batch.actor_id)
+    return operation.state in (ArchiveState.PENDING, ArchiveState.ABORTED)
+
+
+def item_result(batch, item, *, operation=None, receipt=None):
+    conflict = ("conflict", None)
+    if item.get("operator_conflict"):
+        return conflict
+    key = publication_key(batch, item)
+    if item.get("operation_key", str(key)) != str(key):
+        return conflict
+    if operation is not None and not publication_matches(batch, item, operation):
+        return conflict
     if receipt is not None:
+        document = receipt.document
+        if (
+            receipt.work_id != batch.work_id or receipt.actor_id != batch.actor_id
+            or receipt.role != item["data"]["role"]
+            or (document.size_bytes, document.sha256) != (item["size"], item["sha256"])
+            or (operation is not None and operation.state != ArchiveState.ABORTED)
+            or item.get("discarded")
+        ):
+            return conflict
+        selected = item.get("reuse_document_id")
+        # Old completed manifests are historical; never infer a choice for an active one.
+        if selected != receipt.document_id and (
+            selected is not None or batch.active or "operation_key" in item
+        ):
+            return conflict
         return "reused", receipt.document_id
+    if item.get("discarded"):
+        if operation is not None and operation.state != ArchiveState.ABORTED:
+            return conflict
+        return "discarded", None
     if operation and operation.state in (ArchiveState.COMMITTED, ArchiveState.DONE):
+        if item.get("reuse_document_id") is not None:
+            return conflict
         return "registered", operation.document_id
+    if operation and operation.state == ArchiveState.PENDING and item.get("reuse_document_id") is not None:
+        return conflict
     return "pending", None
 
 
 def item_states(batch, *, suggestions=False):
     items = batch.payload["items"]
     keys = [publication_key(batch, item) for item in items]
-    operations = ArchiveOperation.objects.filter(work_id=batch.work_id, actor_id=batch.actor_id).in_bulk(keys)
-    receipts = AttachmentReceipt.objects.filter(work_id=batch.work_id, actor_id=batch.actor_id).in_bulk(keys)
+    # Do not hide conflicting evidence owned by another Work or actor.
+    operations = ArchiveOperation.objects.select_related("document").in_bulk(keys)
+    receipts = AttachmentReceipt.objects.select_related("document").in_bulk(keys)
     results = []
     for item, key in zip(items, keys, strict=True):
         operation = operations.get(key)
-        state, document = item_result(item, operation=operation, receipt=receipts.get(key))
+        state, document = item_result(batch, item, operation=operation, receipt=receipts.get(key))
         pending = operation is not None and operation.state == ArchiveState.PENDING
         matches = []
         if suggestions and state == "pending" and not pending:
-            matches = list(
-                Document.objects.filter(sha256=item["sha256"], size_bytes=item["size"])
-                .select_related("document_type").order_by("-registered_at", "-pk")[:10]
-            )
+            candidates = Document.objects.filter(sha256=item["sha256"], size_bytes=item["size"])
+            if item.get("reuse_document_id") is not None:
+                candidates = candidates.filter(pk=item["reuse_document_id"])
+            matches = list(candidates.select_related("document_type").order_by("-registered_at", "-pk")[:10])
         results.append({
             **item, "state": state, "document_id": document, "matches": matches,
-            "durable": pending,
+            "durable": pending and state == "pending",
         })
     return results
 
 
 def result_ids(items):
     return sorted({
-        item["document_id"] for item in items if item.get("includes_result") and item["document_id"] is not None
+        item["document_id"] for item in items
+        if item.get("includes_result") and item["state"] in ("registered", "reused")
     })
 
 
@@ -173,6 +278,8 @@ def finish(batch, actor, *, resolution=None):
             raise services.ArchiveConflict("Регистрация уже обработана.")
     services.check_work(work)
     items = item_states(batch)
+    if any(item["state"] == "conflict" for item in items):
+        raise ManifestConflict("Противоречивое подтверждение строки. Требуется операторская сверка.")
     if any(item["state"] == "pending" for item in items):
         if resolution is not None:
             raise services.ArchiveConflict("Сначала обработайте оставшиеся файлы.")
@@ -219,6 +326,9 @@ def finish(batch, actor, *, resolution=None):
 def try_finish(batch, actor):
     try:
         finish(batch, actor)
+    except ManifestConflict:
+        # Keep the active intent and show the conflict on the batch page.
+        return
     except (ValidationError, PermissionDenied):
         if not batch.payload["completed_on"]:
             raise
@@ -251,9 +361,11 @@ def apply_item(batch, item, *, upload=None, inspected=None, reuse=None, discard=
         if (upload.name, size, sha256) != (item["name"], item["size"], item["sha256"]):
             raise services.ArchiveConflict("Выберите исходный файл с прежними именем и содержимым.")
     key = publication_key(batch, item)
-    operation = ArchiveOperation.objects.filter(pk=key, work_id=batch.work_id, actor_id=batch.actor_id).first()
-    receipt = AttachmentReceipt.objects.filter(pk=key, work_id=batch.work_id, actor_id=batch.actor_id).first()
-    state, document_id = item_result(item, operation=operation, receipt=receipt)
+    operation = ArchiveOperation.objects.select_related("document").filter(pk=key).first()
+    receipt = AttachmentReceipt.objects.select_related("document").filter(pk=key).first()
+    state, document_id = item_result(batch, item, operation=operation, receipt=receipt)
+    if state == "conflict":
+        raise ManifestConflict("Противоречивое подтверждение строки. Требуется операторская сверка.")
     if state != "pending":
         if (discard and state != "discarded") or (reuse is not None and reuse != document_id):
             raise services.ArchiveConflict("По этому файлу уже принято другое решение.")
@@ -262,6 +374,11 @@ def apply_item(batch, item, *, upload=None, inspected=None, reuse=None, discard=
         services.abandon_publication(batch.actor, batch.work_id, key)
         item["discarded"] = True
         return
+    selected = item.get("reuse_document_id")
+    if selected is not None:
+        if reuse is not None and reuse != selected:
+            raise ManifestConflict("Для строки уже выбран другой оригинал.")
+        reuse = selected
     if reuse is not None:
         if operation and operation.state != ArchiveState.ABORTED:
             raise services.ArchiveConflict("Сначала выполните сверку начатой публикации.")
@@ -270,7 +387,9 @@ def apply_item(batch, item, *, upload=None, inspected=None, reuse=None, discard=
         ).first()
         if candidate is None:
             raise ValidationError("Выбранный оригинал не соответствует этому файлу.")
-        services.attach(batch.actor, batch.work_id, reuse, key, item["data"]["role"])
+        item["reuse_document_id"] = candidate.pk
+        batch.save(update_fields=["payload"])
+        services.attach(batch.actor, batch.work_id, reuse, key, item["data"]["role"], batch_id=batch.pk)
         return
     if operation and operation.state == ArchiveState.PENDING:
         if services.recover(key) == ArchiveState.DONE:
@@ -281,12 +400,15 @@ def apply_item(batch, item, *, upload=None, inspected=None, reuse=None, discard=
     if operation and operation.state == ArchiveState.ABORTED:
         item["attempt"] += 1
         key = publication_key(batch, item)
+        if "operation_key" in item:
+            item["operation_key"] = str(key)
     if confirm:
         item["data"]["confirm_duplicate"] = True
     # Persist the decision before the individual operation can make it immutable.
     batch.save(update_fields=["payload"])
     services.register(
         batch.actor, batch.work_id, key, registration_data(item), upload, inspected=(size, sha256),
+        batch_id=batch.pk,
     )
 
 
@@ -304,11 +426,13 @@ def process_item(batch, item, **kwargs):
         batch.save(update_fields=["payload"])
 
 
-def submit(actor, key, originals, *, work_id=None, work_data=None, result="", completed_on=None):
+def submit(actor, key, originals, *, work_id=None, work_data=None, result="", completed_on=None,
+           date_defaulted=False):
     items, uploads = prepare(originals)
     with services.operation_lock(key):
         batch, work = begin(
             actor, key, work_id, work_data, items, result=result, completed_on=completed_on,
+            date_defaulted=date_defaulted,
         )
         if batch and batch.active:
             for item in batch.payload["items"]:
@@ -346,6 +470,12 @@ def abort_pending(key, reason):
             raise services.ArchiveConflict("Регистрация уже обработана.")
         states = item_states(batch)
         for item, status in zip(batch.payload["items"], states, strict=True):
+            if status["state"] == "conflict":
+                # Never withdraw or claim contradictory evidence. Its operation can be
+                # reconciled separately; retain this diagnostic in the stopped manifest.
+                item["operator_conflict"] = reason
+                batch.save(update_fields=["payload"])
+                continue
             if status["state"] != "pending":
                 continue
             outcome = services.abort_pending(publication_key(batch, item), reason, batch=batch)

@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django import forms
 from django.conf import settings
@@ -9,7 +9,7 @@ from directories.models import DocumentType
 from portal.forms import BootstrapFields
 from work.models import DocumentRole
 
-from .models import Document
+from .models import ArchiveBatch, Document
 
 
 def submitted_classifiers(data):
@@ -180,6 +180,21 @@ class BatchOriginalForm(OriginalForm):
 
 
 class BaseBatchFormSet(forms.BaseFormSet):
+    def __init__(self, *args, retained=None, **kwargs):
+        self.retained = retained or {}
+        super().__init__(*args, **kwargs)
+
+    def get_form_kwargs(self, index):
+        kwargs = super().get_form_kwargs(index)
+        if self.is_bound and index is not None:
+            key = self.data.get(f"{self.add_prefix(index)}-command_key")
+            try:
+                key = str(UUID(str(key)))
+            except ValueError:
+                return kwargs
+            kwargs["retained"] = self.retained.get(key)
+        return kwargs
+
     def clean(self):
         super().clean()
         if any(self.errors):
@@ -203,7 +218,16 @@ def batch_formset(request):
         # Keep the existing work-only POST contract usable.
         data = data.copy()
         data.update({"originals-TOTAL_FORMS": "0", "originals-INITIAL_FORMS": "0"})
-    return formset_class(data, request.FILES, prefix="originals")
+    retained = {}
+    try:
+        key = UUID(str(data.get("command_key", "")))
+    except ValueError:
+        pass
+    else:
+        previous = ArchiveBatch.objects.filter(pk=key, actor=request.user).first()
+        if previous is not None:
+            retained = {item["key"]: item["data"] for item in previous.payload["items"]}
+    return formset_class(data, request.FILES, prefix="originals", retained=retained)
 
 
 def selected_originals(formset):

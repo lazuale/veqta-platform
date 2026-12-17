@@ -427,7 +427,7 @@ def batch_result(request, key):
         registration.refresh_from_db()
 
     items = batch.item_states(registration, suggestions=actor_owns_batch)
-    pending = any(item["state"] == "pending" for item in items)
+    pending = any(item["state"] in ("pending", "conflict") for item in items)
     intended_date = registration.payload["completed_on"]
     resolution_needed = registration.active and bool(intended_date) and not pending
     if resolution_needed:

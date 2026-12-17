@@ -22,6 +22,8 @@
     <a href="{% url 'documents:detail' item.document_id %}">Использован существующий оригинал · №{{ item.document_id }}</a>
     {% elif item.state == "discarded" %}
     <span class="text-body-secondary">Исключён из регистрации</span>
+    {% elif item.state == "conflict" %}
+    <p class="text-danger mb-0">Противоречивое подтверждение строки. Требуется операторская сверка; оригиналы сохранены.</p>
     {% else %}
     <p class="mb-2">Ожидает регистрации{% if item.error %}. {{ item.error }}{% endif %}</p>
     {% if actor_owns_batch and registration.active %}
