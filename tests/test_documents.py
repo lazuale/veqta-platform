@@ -382,22 +382,43 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
 
     def test_same_digest_foreign_target_is_not_overwritten_claimed_or_removed(self):
         key = uuid4()
-        with (
-            patch("documents.storage.published_original", side_effect=OSError("before link")),
-            self.assertRaisesMessage(OSError, "before link"),
+        publish = storage.published_original
+
+        def foreign_target(archive, staging, operation):
+            target = self.archive / operation.target_path
+            target.parent.mkdir(parents=True)
+            target.write_bytes(CONTENT)
+            return publish(archive, staging, operation)
+
+        with patch.object(storage, "published_original", side_effect=foreign_target), self.assertRaises(
+            storage.ArchiveCollision,
         ):
             self.upload(key)
         receipt = ArchiveOperation.objects.get(pk=key)
         target = self.archive / receipt.target_path
-        target.parent.mkdir(parents=True)
-        target.write_bytes(CONTENT)
         foreign_inode = target.stat().st_ino
+        self.assertNotEqual(foreign_inode, (self.staging / key.hex).stat().st_ino)
         with self.assertRaises(storage.ArchiveError):
             services.abort_pending(key, "Сверка")
         self.assertEqual(target.stat().st_ino, foreign_inode)
         self.assertEqual(target.read_bytes(), CONTENT)
         self.assertTrue((self.staging / key.hex).exists())
         self.assertFalse(Document.objects.exists())
+
+    def test_cleanup_refuses_independent_staging_file_with_same_bytes(self):
+        key = uuid4()
+        operation = self.interrupted(key, before_commit=False)
+        staged = self.staging / key.hex
+        staged.unlink()
+        staged.write_bytes(CONTENT)
+        identity = staged.stat().st_ino
+        with self.assertRaises(storage.ArchiveError):
+            services.cleanup_published(key)
+        self.assertEqual(staged.stat().st_ino, identity)
+        self.assertEqual(staged.read_bytes(), CONTENT)
+        self.assertEqual((self.archive / operation.target_path).read_bytes(), CONTENT)
+        operation.refresh_from_db()
+        self.assertEqual(operation.state, ArchiveState.PUBLISHED)
 
     def test_invalid_archive_path_and_symlink_are_rejected(self):
         key = uuid4()
