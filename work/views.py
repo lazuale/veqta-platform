@@ -332,19 +332,16 @@ def action(request, pk, action_name):
     if action_name not in ACTIONS:
         raise Http404
     kind, form_class, title = ACTIONS[action_name]
-    if request.method == "GET":
-        if action_name in ("take", "comment"):
-            return HttpResponseNotAllowed(["POST"])
-        if not services.can_manage(request.user, work):
-            raise PermissionDenied
-    form = form_class(request.POST if request.method == "POST" else None, work=work)
-    navigating = kind == EventKind.COMPLETED and form.picker_navigation
-    if kind not in (EventKind.COMMENT, EventKind.ASSIGNED) and not services.can_manage(
-        request.user, work
-    ):
+    post = request.method == "POST"
+    unrestricted_action = kind in (EventKind.COMMENT, EventKind.ASSIGNED)
+    if not post and unrestricted_action:
+        return HttpResponseNotAllowed(["POST"])
+    if not unrestricted_action and not services.can_manage(request.user, work):
         raise PermissionDenied
-    status = 400 if request.method == "POST" and not navigating else 200
-    if request.method == "POST" and not navigating and form.is_valid():
+    form = form_class(request.POST if post else None, work=work)
+    navigating = kind == EventKind.COMPLETED and form.picker_navigation
+    status = 400 if post and not navigating else 200
+    if post and not navigating and form.is_valid():
         data = form.cleaned_data
         try:
             changed = services.act(
