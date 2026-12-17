@@ -82,6 +82,21 @@ class SearchTests(ArchiveFixture, TestCase):
         result = self.client.post(reverse("search"), {"identifiers": large, "tab": "document"})
         self.assertContains(result, "Принято 2000 · найдено 0 · не найдено 2000")
 
+    def test_invalid_batch_refinement_and_filters_fail_closed(self):
+        url = reverse("search")
+        response = self.client.post(url, {"identifiers": "ABC\n123", "batch_only": "unknown"})
+        self.assertContains(response, "Выберите идентификатор из введённого списка.", status_code=400)
+        self.assertIsNone(response.context["page"])
+        self.assertFalse(response.context["report"])
+        response = self.client.post(url, {"identifiers": "ABC\n123", "batch_only": "ABC"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["batch_only"], "abc")
+        self.assertEqual(self.client.get(url, {"batch_only": "unknown"}).status_code, 400)
+        response = self.client.get(url, {"tab": "unknown"})
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.context["form"].errors)
+        self.assertIsNone(response.context["page"])
+
     def test_historical_context_and_deep_links(self):
         document = self.upload(identifiers=["ПЛ-009"])
         request = self.obligation()

@@ -76,10 +76,11 @@ class RequestResponseForm(RequestContactForm):
         self.fields["occurred_on"].label = "Фактическая дата получения"
         self.fields["text"].label = "Содержание ответа"
         field = self.fields["response_kind"]
+        field.choices = ResponseKind.choices
         if obligation.status == RequestStatus.WAITING:
-            field.choices = [("", "Выберите вид ответа"), *ResponseKind.choices[:2]]
+            field.widget.choices = [("", "Выберите вид ответа"), *ResponseKind.choices[:2]]
         else:
-            field.choices = [(ResponseKind.LATE, ResponseKind.LATE.label)]
+            field.widget.choices = [(ResponseKind.LATE, ResponseKind.LATE.label)]
             self.initial["response_kind"] = ResponseKind.LATE
 
     def clean(self):

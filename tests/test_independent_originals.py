@@ -91,6 +91,22 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertRedirects(response, reverse("work:detail", args=[work.pk]))
         self.assertFalse(Document.objects.exists())
 
+    def test_management_form_required_and_invalid_counts_do_not_write(self):
+        for field in ("originals-TOTAL_FORMS", "originals-INITIAL_FORMS"):
+            with self.subTest(field=field):
+                data = self.form()
+                data.pop(field)
+                response = self.client.post(self.url, data)
+                self.assertEqual(response.status_code, 400)
+                self.assertTrue(response.context["originals"].non_form_errors())
+        for counts in (("bad", 0), (-1, 0), (0, 1)):
+            data = self.form()
+            data["originals-TOTAL_FORMS"], data["originals-INITIAL_FORMS"] = counts
+            self.assertEqual(self.client.post(self.url, data).status_code, 400)
+        self.assertFalse(Work.objects.exists())
+        self.assertFalse(Document.objects.exists())
+        self.assertFalse(ArchiveOperation.objects.exists())
+
     def test_completed_work_without_files(self):
         response = self.client.post(self.url, self.form(completed=True))
         work = Work.objects.get()
@@ -119,7 +135,7 @@ class IndependentOriginalTests(TransactionTestCase):
         work = Work.objects.get()
         self.assertRedirects(response, reverse("work:detail", args=[work.pk]))
         retry = self.client.post(self.url, self.form(rows[::-1]))
-        self.assertContains(retry, "Работа уже зарегистрирована")
+        self.assertContains(retry, "Работа уже зарегистрирована", status_code=409)
         self.assertEqual(Work.objects.count(), 1)
         self.assertEqual(work.events.filter(kind=EventKind.REGISTERED).count(), 1)
         first, second = [
@@ -202,7 +218,7 @@ class IndependentOriginalTests(TransactionTestCase):
     def test_completion_fields_with_files_are_rejected_without_writes(self):
         row = (uuid4(), "one.pdf", b"proof", {"role": "result"})
         response = self.client.post(self.url, self.form([row], completed=True))
-        self.assertContains(response, "Сначала зарегистрируйте оригиналы")
+        self.assertContains(response, "Сначала зарегистрируйте оригиналы", status_code=400)
         self.assertFalse(Work.objects.exists())
         self.assertFalse(Document.objects.exists())
 
@@ -257,11 +273,11 @@ class IndependentOriginalTests(TransactionTestCase):
     def test_limits_and_duplicate_row_keys_fail_before_work_creation(self):
         rows = [(uuid4(), "a.pdf", b"1234", {}), (uuid4(), "b.pdf", b"5678", {})]
         with self.settings(ARCHIVE_BATCH_MAX_BYTES=7):
-            self.assertContains(self.client.post(self.url, self.form(rows)), "Суммарный размер")
+            self.assertContains(self.client.post(self.url, self.form(rows)), "Суммарный размер", status_code=400)
         with self.settings(ARCHIVE_MAX_UPLOAD_BYTES=3):
-            self.assertContains(self.client.post(self.url, self.form(rows)), "Недопустимый размер")
+            self.assertContains(self.client.post(self.url, self.form(rows)), "Недопустимый размер", status_code=400)
         rows[1] = (rows[0][0], *rows[1][1:])
-        self.assertContains(self.client.post(self.url, self.form(rows)), "Две строки")
+        self.assertContains(self.client.post(self.url, self.form(rows)), "Две строки", status_code=400)
         self.assertFalse(Work.objects.exists())
         self.assertFalse(Document.objects.exists())
 

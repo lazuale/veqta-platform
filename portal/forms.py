@@ -6,7 +6,7 @@ from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
 
 from common.context import ContextFilterForm
 from common.forms import BootstrapFields
-from common.identifiers import IdentifierField
+from common.identifiers import IdentifierField, normalized_identifier
 from directories.models import Direction, DocumentType, Operation
 from work.models import RequestStatus, WorkStatus
 
@@ -53,6 +53,7 @@ class SearchForm(BootstrapFields, ContextFilterForm):
         widget=forms.SearchInput(attrs={"placeholder": "Номер, реквизит или фрагмент текста"}),
     )
     identifiers = IdentifierField(max_length=514000)
+    batch_only = forms.CharField(required=False, max_length=512, widget=forms.HiddenInput)
     tab = forms.ChoiceField(choices=SEARCH_TABS.items(), required=False, widget=forms.HiddenInput)
     operation = forms.ModelChoiceField(
         label="Операция работы", queryset=Operation.objects.all(), required=False
@@ -73,6 +74,15 @@ class SearchForm(BootstrapFields, ContextFilterForm):
         label="Состояние запроса", choices=[("", "Все"), *RequestStatus.choices], required=False
     )
     recipient = forms.CharField(label="Адресат запроса", max_length=255, required=False)
+
+    def clean(self):
+        data = super().clean()
+        value = normalized_identifier(data.get("batch_only", ""))
+        if value and value not in {normalized_identifier(item) for item in data.get("identifiers", ())}:
+            self.add_error("batch_only", "Выберите идентификатор из введённого списка.")
+        elif "batch_only" in data:
+            data["batch_only"] = value
+        return data
 
 
 class ControlFilterForm(BootstrapFields, ContextFilterForm):

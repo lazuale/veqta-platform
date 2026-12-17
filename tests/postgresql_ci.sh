@@ -168,6 +168,7 @@ response = client.post("/work/register/", {
     "command_key": str(uuid4()), "direction": Direction.objects.get(code="waybills").pk,
     "operation": Operation.objects.get(code="correction").pk,
     "assignee": user.pk, "priority": 1, "identifiers": "0001\n0002",
+    "originals-TOTAL_FORMS": 0, "originals-INITIAL_FORMS": 0,
 })
 assert response.status_code == 302, response.content[:3000]
 work = Work.objects.get()
@@ -178,7 +179,8 @@ assert client.post("/work/register/", {
     "command_key": work.events.get(kind="registered").command_key,
     "direction": work.direction_id, "operation": work.operation_id,
     "assignee": user.pk, "priority": 1,
-}).status_code == 200
+    "originals-TOTAL_FORMS": 0, "originals-INITIAL_FORMS": 0,
+}).status_code == 409
 assert Work.objects.count() == 1
 print("Runtime isolation and authenticated work registration: PASS")
 
@@ -309,7 +311,7 @@ form = {
 }
 response = client.post(complete_url, form)
 assert response.status_code == 302, response.content[:4000]
-assert client.post(complete_url, form).status_code == 200
+assert client.post(complete_url, form).status_code == 409
 work.refresh_from_db()
 event = work.events.get(kind=EventKind.COMPLETED)
 assert work.status == WorkStatus.COMPLETED and event.text == ""

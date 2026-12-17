@@ -4,6 +4,8 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from common.errors import CommandConflict
+
 from . import reminder_services, services
 from .models import (
     CancellationKind,
@@ -64,7 +66,7 @@ def closure_date(request, first_sent):
         actor_id, occurred_on = matches[0]
         if actor_id == request.closed_by_id and first_sent <= occurred_on <= closed_on:
             return occurred_on
-    raise ValidationError("Не удалось подтвердить дату исполнения запроса по истории ответов.")
+    raise CommandConflict("Не удалось подтвердить дату исполнения запроса по истории ответов.")
 
 
 def identity(subject, recipient):
@@ -76,7 +78,7 @@ def identity(subject, recipient):
 
 def check_contact_key(key):
     if RequestEntry.objects.filter(command_key=key).exists():
-        raise ValidationError("Ключ контакта уже использован. Откройте актуальную карточку.")
+        raise CommandConflict("Ключ контакта уже использован. Откройте актуальную карточку.")
 
 
 def write_contact(request, actor, key, kind, response_kind, occurred_on, now, text, documents):
@@ -93,7 +95,7 @@ def write_contact(request, actor, key, kind, response_kind, occurred_on, now, te
         )
     except IntegrityError as exc:
         if services.is_unique_violation(exc, "work_requestentry_command_key_key"):
-            raise ValidationError("Ключ контакта уже использован.") from None
+            raise CommandConflict("Ключ контакта уже использован.") from None
         raise
     RequestEntryDocument.objects.bulk_create(
         [RequestEntryDocument(entry=entry, document=document) for document in documents]
@@ -110,7 +112,7 @@ def register(
     text, document_ids = text.strip(), sorted(set(document_ids))
     check_contact_key(key)
     if work.status != WorkStatus.OPEN:
-        raise ValidationError("Зарегистрировать запрос можно в открытой работе.")
+        raise CommandConflict("Зарегистрировать запрос можно в открытой работе.")
     now = timezone.now()
     check_date(occurred_on, now)
     if due_on is None:
@@ -148,7 +150,7 @@ def contact(
     waiting = work.status == WorkStatus.OPEN and request.status == RequestStatus.WAITING
     if kind == ContactKind.REPEATED:
         if not waiting or response_kind:
-            raise ValidationError("Повторное обращение можно зафиксировать, пока ожидается ответ.")
+            raise CommandConflict("Повторное обращение можно зафиксировать, пока ожидается ответ.")
     elif kind == ContactKind.RESPONSE:
         allowed = (
             (ResponseKind.PARTIAL, ResponseKind.SUFFICIENT) if waiting else (ResponseKind.LATE,)
@@ -156,7 +158,7 @@ def contact(
         if response_kind not in allowed or (
             request.status == RequestStatus.WAITING and not waiting
         ):
-            raise ValidationError("Состояние запроса изменилось. Откройте актуальную форму ответа.")
+            raise CommandConflict("Состояние запроса изменилось. Откройте актуальную форму ответа.")
         if not text and not document_ids:
             raise ValidationError("Укажите содержание ответа или выберите оригинал.")
     else:
@@ -218,7 +220,8 @@ def change(actor, work_id, request_id, key, kind, *, reason, **data):
     services.check_command_key(key)
     if not reason:
         raise ValidationError("Укажите содержательную причину.")
-    apply_change(work, request, actor, key, kind, reason, data)
+    if apply_change(work, request, actor, key, kind, reason, data) is False:
+        return False
     return request
 
 
@@ -226,17 +229,19 @@ def apply_change(work, request, actor, key, kind, reason, data):
     if kind in (EventKind.REQUEST_DUE_CHANGED, EventKind.REQUEST_CANCELLED) and (
         request.status != RequestStatus.WAITING or work.status != WorkStatus.OPEN
     ):
-        raise ValidationError("Этим действием можно управлять только ожидаемым ответом.")
+        raise CommandConflict("Этим действием можно управлять только ожидаемым ответом.")
     details = {}
     if kind == EventKind.REQUEST_CANCELLED:
         cancel(work, request, actor, timezone.now(), data["cancellation_kind"], reason, key=key)
         return
     if kind == EventKind.REQUEST_DUE_CHANGED:
         if request.due_on != data["expected_due_on"]:
-            raise ValidationError("Срок уже изменён. Откройте форму заново.")
+            raise CommandConflict("Срок уже изменён. Откройте форму заново.")
         new_due = data["due_on"]
-        if new_due is None or new_due == request.due_on:
+        if new_due is None:
             raise ValidationError("Укажите новый срок ответа.")
+        if new_due == request.due_on:
+            return False
         details["changes"] = {
             "Срок ответа": {"old": request.due_on.isoformat(), "new": new_due.isoformat()}
         }
@@ -248,7 +253,7 @@ def apply_change(work, request, actor, key, kind, reason, data):
             data["expected_subject"],
             data["expected_recipient"],
         ):
-            raise ValidationError("Реквизиты уже изменены. Откройте форму заново.")
+            raise CommandConflict("Реквизиты уже изменены. Откройте форму заново.")
         changes = {
             label: {"old": old, "new": new}
             for label, old, new in (
@@ -258,17 +263,17 @@ def apply_change(work, request, actor, key, kind, reason, data):
             if old != new
         }
         if not changes:
-            raise ValidationError("Предмет и адресат не изменились.")
+            return False
         details["changes"] = changes
         request.subject, request.recipient = new_subject, new_recipient
         request.save(update_fields=["subject", "recipient"])
     elif kind == EventKind.REQUEST_REOPENED:
         if work.status != WorkStatus.OPEN or request.status != RequestStatus.FULFILLED:
-            raise ValidationError(
+            raise CommandConflict(
                 "Возобновить ошибочно исполненный запрос можно в открытой работе."
             )
         if request.closed_at != data["expected_closed_at"]:
-            raise ValidationError("Запрос был закрыт повторно. Откройте форму заново.")
+            raise CommandConflict("Запрос был закрыт повторно. Откройте форму заново.")
         close_request(request, actor, None, RequestStatus.WAITING)
     else:
         raise ValidationError("Неизвестное действие с запросом.")

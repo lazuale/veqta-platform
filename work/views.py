@@ -1,3 +1,4 @@
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
@@ -6,8 +7,9 @@ from django.http import Http404, HttpResponseNotAllowed, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_safe
 
+from common.errors import CommandConflict
 from common.context import filter_context
 from common.identifiers import identifier_condition, normalized_identifier
 from common.navigation import before_fact, control_return, search_return, selected_id
@@ -38,6 +40,7 @@ def works():
 
 
 @login_required
+@require_safe
 def index(request):
     params = request.GET.copy()
     params.setdefault("status", "open")
@@ -74,6 +77,7 @@ def index(request):
             "params": params.urlencode(),
             "today": timezone.localdate(),
         },
+        status=200 if form.is_valid() else 400,
     )
 
 
@@ -82,6 +86,7 @@ def index(request):
 def register(request):
     form = RegistrationForm(request.POST if request.method == "POST" else None, actor=request.user)
     originals = original_formset(request)
+    status = 400 if request.method == "POST" else 200
     if request.method == "POST":
         form_valid, originals_valid = form.is_valid(), originals.is_valid()
         if form_valid and originals_valid:
@@ -100,6 +105,9 @@ def register(request):
                         result=form.cleaned_data["result"],
                         completed_on=form.cleaned_data.get("completed_on"),
                     )
+                except CommandConflict as exc:
+                    form.add_error(None, exc)
+                    status = 409
                 except ValidationError as exc:
                     form.add_error(None, exc)
                 else:
@@ -122,7 +130,10 @@ def register(request):
                         )
                     return redirect("work:detail", pk=work.pk)
     return render(
-        request, "work/form.html", {"form": form, "register": True, "originals": originals}
+        request,
+        "work/form.html",
+        {"form": form, "register": True, "originals": originals},
+        status=status,
     )
 
 
@@ -158,6 +169,7 @@ def timeline(work, events, number, target=None):
 
 
 @login_required
+@require_safe
 def detail(request, pk):
     work = get_object_or_404(works(), pk=pk)
     manageable = services.can_manage(request.user, work)
@@ -268,20 +280,27 @@ def edit(request, pk):
     form = EditForm(
         request.POST if request.method == "POST" else None, instance=work, actor=request.user
     )
+    status = 400 if request.method == "POST" else 200
     if request.method == "POST" and form.is_valid():
         try:
-            services.edit(
+            services.check_revision(work, form.cleaned_data["revision"])
+            changed = services.edit(
                 request.user,
                 pk,
                 form.cleaned_data["command_key"],
                 form.cleaned_data["revision"],
                 form.payload(),
             )
+        except CommandConflict as exc:
+            form.add_error(None, exc)
+            status = 409
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
+            if changed is False:
+                messages.info(request, "Реквизиты не изменились. Изменений нет.")
             return redirect("work:detail", pk=pk)
-    return render(request, "work/form.html", {"form": form, "work": work})
+    return render(request, "work/form.html", {"form": form, "work": work}, status=status)
 
 
 ACTIONS = {
@@ -311,10 +330,11 @@ def action(request, pk, action_name):
         request.user, work
     ):
         raise PermissionDenied
+    status = 400 if request.method == "POST" and not navigating else 200
     if request.method == "POST" and not navigating and form.is_valid():
         data = form.cleaned_data
         try:
-            services.act(
+            changed = services.act(
                 request.user,
                 pk,
                 data["command_key"],
@@ -325,9 +345,14 @@ def action(request, pk, action_name):
                 cancellation_kind=data.get("cancellation_kind", ""),
                 document_ids=[document.pk for document in data.get("documents", ())],
             )
+        except CommandConflict as exc:
+            form.add_error(None, exc)
+            status = 409
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
+            if changed is False:
+                messages.info(request, "Вы уже ответственный. Изменений нет.")
             return redirect("work:detail", pk=pk)
     return render(
         request,
@@ -338,4 +363,5 @@ def action(request, pk, action_name):
             "title": title,
             "completion": kind == EventKind.COMPLETED,
         },
+        status=status,
     )

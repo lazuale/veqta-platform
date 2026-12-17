@@ -267,7 +267,7 @@ class PickerTests(CollectionFixture, TransactionTestCase):
         data = {**fields, "documents": [first.pk, last.pk, first.pk]}
         counts = (Document.objects.count(), ArchiveOperation.objects.count())
         self.assertEqual(self.client.post(url, data).status_code, 302)
-        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
         event = self.work.events.get(kind=EventKind.COMPLETED)
         self.assertEqual(
             set(event.document_links.values_list("document_id", flat=True)), {first.pk, last.pk}

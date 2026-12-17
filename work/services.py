@@ -6,6 +6,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from psycopg.errors import UniqueViolation
 
+from common.errors import CommandConflict
 from common.context import lock_choices, locked_context
 from common.identifiers import normalized_identifier
 from directories.models import Operation
@@ -40,11 +41,13 @@ def can_manage(actor, work):
     return actor.is_active and (work.assignee_id == actor.pk or actor.has_perm("work.manage_work"))
 
 
-def check_command_key(key):
+def check_command_key(
+    key,
+    *,
+    message="Ключ операции уже использован для другого действия. Откройте актуальную карточку.",
+):
     if WorkEvent.objects.filter(command_key=key).exists():
-        raise ValidationError(
-            "Ключ операции уже использован для другого действия. Откройте актуальную карточку."
-        )
+        raise CommandConflict(message)
 
 
 def lock_actors(actor, assignee_id=None):
@@ -159,7 +162,7 @@ def command_event(work, actor, kind, *, key, **values):
         return event(work, actor, kind, key=key, **values)
     except IntegrityError as exc:
         if is_unique_violation(exc, "work_workevent_command_key_key"):
-            raise ValidationError("Ключ операции уже использован для другого действия.") from exc
+            raise CommandConflict("Ключ операции уже использован для другого действия.") from exc
         raise
 
 
@@ -170,7 +173,7 @@ def check_archive_idle(work):
         work=work,
         state=ArchiveState.PENDING,
     ).exists():
-        raise ValidationError(
+        raise CommandConflict(
             "Сначала завершите регистрацию документов или выполните сверку архива."
         )
 
@@ -209,10 +212,10 @@ def finish(
     if not (initial_registration or can_manage(actor, work)):
         raise PermissionDenied
     if work.status != WorkStatus.OPEN:
-        raise ValidationError("Работа уже закрыта.")
+        raise CommandConflict("Работа уже закрыта.")
     check_archive_idle(work)
     if work.requests.filter(status=RequestStatus.WAITING).exists():
-        raise ValidationError("Завершите или отмените запросы, по которым ожидается ответ.")
+        raise CommandConflict("Завершите или отмените запросы, по которым ожидается ответ.")
     result = result.strip()
     wanted = set(document_ids)
     validate_completion(result, completed_on, bool(wanted))
@@ -258,10 +261,10 @@ def finish(
 @transaction.atomic
 def register(actor, key, data, *, result="", completed_on=None):
     actor, target = lock_actors(actor, data["assignee_id"])
-    if WorkEvent.objects.filter(command_key=key).exists():
-        raise ValidationError(
-            "Работа уже зарегистрирована или ключ операции использован. Откройте актуальную карточку."
-        )
+    check_command_key(
+        key,
+        message="Работа уже зарегистрирована или ключ операции использован. Откройте актуальную карточку.",
+    )
     check_assignee(target, data["assignee_id"])
     validate_context(data)
     work = Work(created_by=actor)
@@ -274,7 +277,7 @@ def register(actor, key, data, *, result="", completed_on=None):
 
 def check_revision(work, revision):
     if revision != work.revision:
-        raise ValidationError("Работа была изменена. Откройте её заново перед сохранением.")
+        raise CommandConflict("Работа была изменена. Откройте её заново перед сохранением.")
 
 
 @transaction.atomic
@@ -289,7 +292,7 @@ def edit(actor, work_id, key, revision, data):
     if work.status != WorkStatus.OPEN and any(
         data[name] != getattr(work, name) for name in ("assignee_id", "priority", "due_on")
     ):
-        raise ValidationError("Возобновите работу перед изменением обязательств.")
+        raise CommandConflict("Возобновите работу перед изменением обязательств.")
     validate_context(data, work)
     before = snapshot(work)
     work.revision += 1
@@ -303,7 +306,8 @@ def edit(actor, work_id, key, revision, data):
         if value != after[name]
     }
     if not changes:
-        raise ValidationError("Реквизиты не изменены.")
+        transaction.set_rollback(True)
+        return False
     command_event(work, actor, EventKind.EDITED, key=key, details={"changes": changes})
     return work
 
@@ -329,7 +333,7 @@ def act(
     if kind != EventKind.COMMENT:
         check_revision(work, revision)
     if kind in (EventKind.CANCELLED, EventKind.ASSIGNED) and work.status != WorkStatus.OPEN:
-        raise ValidationError("Работа уже закрыта.")
+        raise CommandConflict("Работа уже закрыта.")
     if kind in (EventKind.COMMENT, EventKind.CANCELLED, EventKind.REOPENED) and not text.strip():
         raise ValidationError("Укажите содержание действия.")
     if kind == EventKind.COMPLETED:
@@ -353,14 +357,14 @@ def act(
     elif kind == EventKind.REOPENED:
         check_archive_idle(work)
         if work.status == WorkStatus.OPEN:
-            raise ValidationError("Работа уже открыта.")
+            raise CommandConflict("Работа уже открыта.")
         details["previous_status"] = work.status
         work.status = WorkStatus.OPEN
         work.completed_on = work.closed_at = work.closed_by = None
         work.cancellation_kind = ""
     elif kind == EventKind.ASSIGNED:
         if work.assignee_id == actor.pk:
-            raise ValidationError("Вы уже ответственный.")
+            return False
         details["changes"] = {
             "assignee": {
                 "old": snapshot(work)["assignee"],
