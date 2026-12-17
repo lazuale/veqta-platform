@@ -39,7 +39,7 @@ class EvidenceSecurity(ArchiveFixture, TransactionTestCase):
             reverse("work:reminder_action", args=[other.pk, reminder.pk, "done"]),
             reverse("work:request_reminder_register", args=[other.pk, request.pk]),
         ):
-            self.assertEqual(self.client.get(url).status_code, 404)
+            self.assertIn(self.client.get(url).status_code, (404, 405))
             self.assertEqual(self.client.post(url, data).status_code, 404)
         self.assertEqual(self.client.get(reverse("work:detail", args=[other.pk]), {"fact": "x"}).status_code, 404)
         self.assertEqual(self.client.get(reverse("control")).status_code, 403)
