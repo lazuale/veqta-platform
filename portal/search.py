@@ -156,7 +156,7 @@ def historic_fields(queryset, changed, *, initial=(), paths=()):
     fields = ["text"]
     array_paths = list(paths)
     for index, key in enumerate(keys):
-        if key.endswith("identifiers"):
+        if "identifiers" in key.split("__"):
             array_paths.append(
                 object_path(key) + ' ? (@.type() == "array")[*] ? (@.type() == "string")'
             )
