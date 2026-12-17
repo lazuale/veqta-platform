@@ -44,3 +44,9 @@ print(
     "C09_CLEANLINESS",
     json.dumps({k: v for k, v in output.items() if k != "scope"}, ensure_ascii=False),
 )
+
+# Temporary C09.4-R audit transport; never merge this diagnostic branch.
+subprocess.run(
+    ["git", "archive", "--format=zip", "--output", str(root / "source-snapshot.zip"), "HEAD"],
+    check=True,
+)
