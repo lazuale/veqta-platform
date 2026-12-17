@@ -16,17 +16,29 @@ def identifier_condition(model, parent, values, field="normalized"):
 def plate_variants(value):
     """Only standard passenger-vehicle plates get Cyrillic/Latin spelling candidates."""
     latin, cyrillic = "abekmhopctyx", "авекмнорстух"
-    plate = re.fullmatch(r"([abekmhopctyx])\s*(\d{3})\s*([abekmhopctyx]{2})\s*(\d{2,3})",
-                        value.translate(str.maketrans(cyrillic, latin)), flags=re.ASCII)
+    plate = re.fullmatch(
+        r"([abekmhopctyx])\s*(\d{3})\s*([abekmhopctyx]{2})\s*(\d{2,3})",
+        value.translate(str.maketrans(cyrillic, latin)),
+        flags=re.ASCII,
+    )
     if not plate:
         return ()
     first, number, following, region = plate.groups()
     to_cyrillic = str.maketrans(latin, cyrillic)
-    return sorted({
-        spelling for a, b, c in product(*[(char, char.translate(to_cyrillic)) for char in first + following])
-        for spelling in (f"{a}{number}{b}{c}{region}", f"{a}{number}{b}{c} {region}", f"{a} {number} {b}{c} {region}")
-        if spelling != value
-    })
+    return sorted(
+        {
+            spelling
+            for a, b, c in product(
+                *[(char, char.translate(to_cyrillic)) for char in first + following]
+            )
+            for spelling in (
+                f"{a}{number}{b}{c}{region}",
+                f"{a}{number}{b}{c} {region}",
+                f"{a} {number} {b}{c} {region}",
+            )
+            if spelling != value
+        }
+    )
 
 
 class IdentifierField(forms.CharField):
@@ -40,10 +52,13 @@ class IdentifierField(forms.CharField):
 
     def clean(self, value):
         text = super().clean(value)
-        values = list(dict.fromkeys(
-            unicodedata.normalize("NFC", line.strip())
-            for line in text.splitlines() if line.strip()
-        ))
+        values = list(
+            dict.fromkeys(
+                unicodedata.normalize("NFC", line.strip())
+                for line in text.splitlines()
+                if line.strip()
+            )
+        )
         if len(values) > 2000 or any(
             len(item) > 255 or len(normalized_identifier(item)) > 512 for item in values
         ):

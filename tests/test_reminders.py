@@ -22,21 +22,35 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
     def request(self, work=None):
         day = timezone.localdate()
         return request_services.register(
-            self.actor, (work or self.work).pk, uuid4(), subject="Проверка ответа",
-            recipient="Участок", occurred_on=day, due_on=day + timedelta(days=2),
+            self.actor,
+            (work or self.work).pk,
+            uuid4(),
+            subject="Проверка ответа",
+            recipient="Участок",
+            occurred_on=day,
+            due_on=day + timedelta(days=2),
         )
 
     def create(self, *, request=None, work=None, actor=None, key=None, **data):
         values = {"remind_at": timezone.now() + timedelta(days=1), **data}
         return reminders.create(
-            actor or self.actor, (work or self.work).pk, key or uuid4(),
-            request_id=request.pk if request else None, **values,
+            actor or self.actor,
+            (work or self.work).pk,
+            key or uuid4(),
+            request_id=request.pk if request else None,
+            **values,
         )
 
     def answer(self, request, kind="sufficient"):
         return request_services.contact(
-            self.actor, request.work_id, request.pk, uuid4(),
-            kind="response", response_kind=kind, occurred_on=timezone.localdate(), text="Сведения переданы",
+            self.actor,
+            request.work_id,
+            request.pk,
+            uuid4(),
+            kind="response",
+            response_kind=kind,
+            occurred_on=timezone.localdate(),
+            text="Сведения переданы",
         )
 
     def act(self, kind, **values):
@@ -48,14 +62,26 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
 
     def resolve(self, item, *, actor=None, key=None, resolution="done", **data):
         values = {"expected_at": item.remind_at, "expected_text": item.text, **data}
-        return reminders.resolve(actor or self.actor, item.work_id, item.pk, key or uuid4(), resolution=resolution, **values)
+        return reminders.resolve(
+            actor or self.actor,
+            item.work_id,
+            item.pk,
+            key or uuid4(),
+            resolution=resolution,
+            **values,
+        )
 
     def transfer(self, item, *, actor=None, key=None, **data):
         values = {
-            "expected_at": item.remind_at, "expected_text": item.text,
-            "remind_at": item.remind_at + timedelta(hours=2), "text": item.text, **data,
+            "expected_at": item.remind_at,
+            "expected_text": item.text,
+            "remind_at": item.remind_at + timedelta(hours=2),
+            "text": item.text,
+            **data,
         }
-        return reminders.change(actor or self.actor, item.work_id, item.pk, key or uuid4(), **values)
+        return reminders.change(
+            actor or self.actor, item.work_id, item.pk, key or uuid4(), **values
+        )
 
     def test_creation_in_work_and_request_uses_moscow_time_and_rejects_repeat(self):
         self.work.due_on = timezone.localdate() + timedelta(days=5)
@@ -68,14 +94,18 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         values["command_key"] = uuid4()
         self.assertEqual(self.client.post(linked, values).status_code, 302)
         self.assertEqual(self.client.post(linked, values).status_code, 409)
-        self.assertContains(self.client.post(linked, {**values, "text": "Иное"}), "Ключ операции", status_code=409)
+        self.assertContains(
+            self.client.post(linked, {**values, "text": "Иное"}), "Ключ операции", status_code=409
+        )
         one = self.work.reminders.get(request=None)
         related = obligation.reminders.get()
         self.assertEqual(one.remind_at, datetime(2026, 1, 3, 14, 25, 16, tzinfo=UTC))
         self.assertEqual(related.remind_at, one.remind_at)
         self.assertEqual(related.text, "")
         event = related.events.get()
-        self.assertEqual((event.kind, event.request_id, event.work_id), ("reminder_created", None, self.work.pk))
+        self.assertEqual(
+            (event.kind, event.request_id, event.work_id), ("reminder_created", None, self.work.pk)
+        )
         self.assertEqual(event.recorded_at, related.created_at)
         self.create(request=obligation)
         self.create()
@@ -122,9 +152,13 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         with self.assertRaises(ValidationError):
             self.transfer(reminder, key=retry, text="Новый контроль")
         change_event = reminder.events.get(kind="reminder_changed")
-        self.assertEqual(change_event.details["changes"]["Содержание"], {"old": "Исходный контроль", "new": "Новый контроль"})
         self.assertEqual(
-            change_event.details["changes"]["Контрольный момент"]["old"], timezone.localtime(reminder.remind_at).isoformat(),
+            change_event.details["changes"]["Содержание"],
+            {"old": "Исходный контроль", "new": "Новый контроль"},
+        )
+        self.assertEqual(
+            change_event.details["changes"]["Контрольный момент"]["old"],
+            timezone.localtime(reminder.remind_at).isoformat(),
         )
         with self.assertRaisesMessage(ValidationError, "Напоминание изменилось"):
             self.transfer(reminder, text="Устаревший текст")
@@ -151,7 +185,9 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         self.work.refresh_from_db()
         obligation.refresh_from_db()
         reminder.refresh_from_db()
-        self.assertEqual((self.work.status, obligation.status, reminder.resolution), ("open", "waiting", "done"))
+        self.assertEqual(
+            (self.work.status, obligation.status, reminder.resolution), ("open", "waiting", "done")
+        )
         event = reminder.events.get(kind="reminder_resolved")
         self.assertEqual((event.actor, event.recorded_at), (employee, reminder.resolved_at))
         self.assertEqual(obligation.entries.count(), 1)
@@ -194,24 +230,42 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         ordinary = self.create()
         self.answer(obligation, "partial")
         request_services.contact(
-            self.actor, self.work.pk, obligation.pk, uuid4(), kind="repeated", occurred_on=timezone.localdate(),
+            self.actor,
+            self.work.pk,
+            obligation.pk,
+            uuid4(),
+            kind="repeated",
+            occurred_on=timezone.localdate(),
         )
         request_services.change(
-            self.actor, self.work.pk, obligation.pk, uuid4(), EventKind.REQUEST_DUE_CHANGED,
-            expected_due_on=obligation.due_on, due_on=obligation.due_on + timedelta(days=1), reason="Согласовано",
+            self.actor,
+            self.work.pk,
+            obligation.pk,
+            uuid4(),
+            EventKind.REQUEST_DUE_CHANGED,
+            expected_due_on=obligation.due_on,
+            due_on=obligation.due_on + timedelta(days=1),
+            reason="Согласовано",
         )
         self.assertEqual(self.work.reminders.filter(resolved_at__isnull=True).count(), 3)
         response = self.answer(obligation)
         for reminder in (a, b):
             reminder.refresh_from_db()
-            self.assertEqual((reminder.resolution, reminder.resolved_at, reminder.resolved_by_id),
-                             ("cancelled", response.recorded_at, self.actor.pk))
+            self.assertEqual(
+                (reminder.resolution, reminder.resolved_at, reminder.resolved_by_id),
+                ("cancelled", response.recorded_at, self.actor.pk),
+            )
             self.assertEqual(reminder.events.get(kind="reminder_resolved").text, "Запрос исполнен.")
         self.answer(obligation, "late")
         obligation.refresh_from_db()
         request_services.change(
-            self.actor, self.work.pk, obligation.pk, uuid4(), EventKind.REQUEST_REOPENED,
-            expected_closed_at=obligation.closed_at, reason="Преждевременное исполнение",
+            self.actor,
+            self.work.pk,
+            obligation.pk,
+            uuid4(),
+            EventKind.REQUEST_REOPENED,
+            expected_closed_at=obligation.closed_at,
+            reason="Преждевременное исполнение",
         )
         self.assertEqual(list(self.work.reminders.filter(resolved_at__isnull=True)), [ordinary])
         self.assertEqual(obligation.entries.count(), 5)
@@ -223,15 +277,26 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
         with self.assertRaises(ValidationError):
             self.complete()
         request_services.change(
-            self.actor, self.work.pk, obligation.pk, uuid4(), EventKind.REQUEST_CANCELLED,
-            cancellation_kind="unnecessary", reason="Не требуется",
+            self.actor,
+            self.work.pk,
+            obligation.pk,
+            uuid4(),
+            EventKind.REQUEST_CANCELLED,
+            cancellation_kind="unnecessary",
+            reason="Не требуется",
         )
         self.complete()
-        self.assertEqual(request_reminder.events.get(kind="reminder_resolved").text, "Запрос отменён.")
-        self.assertEqual(work_reminder.events.get(kind="reminder_resolved").text, "Работа завершена.")
+        self.assertEqual(
+            request_reminder.events.get(kind="reminder_resolved").text, "Запрос отменён."
+        )
+        self.assertEqual(
+            work_reminder.events.get(kind="reminder_resolved").text, "Работа завершена."
+        )
         self.assertEqual(self.work.reminders.filter(resolution="cancelled").count(), 2)
 
-    def test_work_cancellation_atomically_stops_direct_and_linked_once_and_reopen_retains_history(self):
+    def test_work_cancellation_atomically_stops_direct_and_linked_once_and_reopen_retains_history(
+        self,
+    ):
         obligation = self.request()
         linked, direct = self.create(request=obligation), self.create()
         save_event = services.event
@@ -241,7 +306,10 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
                 kwargs["reminder"] = None  # The PostgreSQL scope constraint must reject this write.
             return save_event(work, actor, kind, **kwargs)
 
-        with patch("work.services.event", side_effect=reject_reminder_event), self.assertRaises(IntegrityError):
+        with (
+            patch("work.services.event", side_effect=reject_reminder_event),
+            self.assertRaises(IntegrityError),
+        ):
             self.act(EventKind.CANCELLED, cancellation_kind="erroneous", text="Ошибка")
         obligation.refresh_from_db()
         self.assertEqual(obligation.status, "waiting")
@@ -269,7 +337,9 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
             {"kind": "request_cancelled", "reminder": reminder},
         ):
             with transaction.atomic(), self.assertRaises(IntegrityError):
-                WorkEvent.objects.create(work=self.work, actor=self.actor, text="Проверка", **kwargs)
+                WorkEvent.objects.create(
+                    work=self.work, actor=self.actor, text="Проверка", **kwargs
+                )
 
     def race(self, first, second):
         barrier = Barrier(2)
@@ -290,7 +360,9 @@ class ReminderTests(ArchiveFixture, TransactionTestCase):
 
     def test_create_and_close_serialize_for_work_and_request(self):
         obligation = self.request()
-        _, answered = self.race(lambda: self.create(request=obligation), lambda: self.answer(obligation))
+        _, answered = self.race(
+            lambda: self.create(request=obligation), lambda: self.answer(obligation)
+        )
         self.assertTrue(answered)
         self.assertFalse(obligation.reminders.filter(resolved_at__isnull=True).exists())
         _, completed = self.race(self.create, self.complete)

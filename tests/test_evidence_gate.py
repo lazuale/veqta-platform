@@ -1,4 +1,5 @@
 """Targeted missing C09.3 checks, not a second R1–R3 suite."""
+
 import errno
 from unittest.mock import patch
 from uuid import uuid4
@@ -30,9 +31,18 @@ class EvidenceSecurity(ArchiveFixture, TransactionTestCase):
         self.assertEqual(client.get(target).status_code, 405)
         self.assertEqual(self.work.events.count(), before)
         day = timezone.localdate()
-        request = request_services.register(self.actor, self.work.pk, uuid4(), subject="Evidence",
-                                            recipient="Synthetic", occurred_on=day, due_on=day)
-        reminder = reminder_services.create(self.actor, self.work.pk, uuid4(), remind_at=timezone.now())
+        request = request_services.register(
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            subject="Evidence",
+            recipient="Synthetic",
+            occurred_on=day,
+            due_on=day,
+        )
+        reminder = reminder_services.create(
+            self.actor, self.work.pk, uuid4(), remind_at=timezone.now()
+        )
         other = self.make_work()
         for url in (
             reverse("work:request_action", args=[other.pk, request.pk, "respond"]),
@@ -41,18 +51,31 @@ class EvidenceSecurity(ArchiveFixture, TransactionTestCase):
         ):
             self.assertIn(self.client.get(url).status_code, (404, 405))
             self.assertEqual(self.client.post(url, data).status_code, 404)
-        self.assertEqual(self.client.get(reverse("work:detail", args=[other.pk]), {"fact": "x"}).status_code, 404)
+        self.assertEqual(
+            self.client.get(reverse("work:detail", args=[other.pk]), {"fact": "x"}).status_code, 404
+        )
         self.assertEqual(self.client.get(reverse("control")).status_code, 403)
-        self.assertEqual(self.client.get(reverse("control_facts"), {"metric": "open_work"}).status_code, 403)
+        self.assertEqual(
+            self.client.get(reverse("control_facts"), {"metric": "open_work"}).status_code, 403
+        )
 
     def test_login_redirect_and_search_return_are_local(self):
-        user = get_user_model().objects.create_user(username="redirect-probe", password="synthetic-test-password")
-        response = self.client.post(reverse("login") + "?next=https://example.invalid/", {
-            "username": user.username, "password": "synthetic-test-password", "next": "https://example.invalid/",
-        })
+        user = get_user_model().objects.create_user(
+            username="redirect-probe", password="synthetic-test-password"
+        )
+        response = self.client.post(
+            reverse("login") + "?next=https://example.invalid/",
+            {
+                "username": user.username,
+                "password": "synthetic-test-password",
+                "next": "https://example.invalid/",
+            },
+        )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, reverse("home"))
-        response = self.client.get(reverse("work:detail", args=[self.work.pk]), {"search": "q=https://example.invalid/"})
+        response = self.client.get(
+            reverse("work:detail", args=[self.work.pk]), {"search": "q=https://example.invalid/"}
+        )
         self.assertTrue(response.context["search_url"].startswith(reverse("search") + "?"))
 
 
@@ -61,7 +84,11 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
         old = self.upload()
         original = self.archive / old.relative_path
         old_bytes = original.read_bytes()
-        before = (Document.objects.count(), self.work.document_links.count(), self.work.events.count())
+        before = (
+            Document.objects.count(),
+            self.work.document_links.count(),
+            self.work.events.count(),
+        )
         real_link = storage.os.link
         real_mkdir = storage.os.mkdir
         real_fsync = storage.os.fsync
@@ -100,8 +127,14 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
             self.work.refresh_from_db()
             self.assertEqual(self.work.status, WorkStatus.OPEN)
             self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
-            self.assertEqual((Document.objects.count(), self.work.document_links.count(),
-                              self.work.events.count()), before)
+            self.assertEqual(
+                (
+                    Document.objects.count(),
+                    self.work.document_links.count(),
+                    self.work.events.count(),
+                ),
+                before,
+            )
             self.assertEqual(original.read_bytes(), old_bytes)
             op = ArchiveOperation.objects.filter(pk=key).first()
             if point == "staging":
@@ -113,6 +146,14 @@ class EvidenceENOSPC(ArchiveFixture, TransactionTestCase):
                 self.assertEqual(services.abort_pending(key, "ENOSPC"), ArchiveState.ABORTED)
                 self.assertEqual(original.read_bytes(), old_bytes)
                 self.assertTrue((self.staging / key.hex).exists())
-                self.assertEqual((Document.objects.count(), self.work.document_links.count(),
-                                  self.work.events.count()), before)
-            print(f"C09_ENOSPC {point}: injected, verified state and preserved original", flush=True)
+                self.assertEqual(
+                    (
+                        Document.objects.count(),
+                        self.work.document_links.count(),
+                        self.work.events.count(),
+                    ),
+                    before,
+                )
+            print(
+                f"C09_ENOSPC {point}: injected, verified state and preserved original", flush=True
+            )

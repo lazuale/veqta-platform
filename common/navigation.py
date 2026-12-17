@@ -10,7 +10,9 @@ def selected_id(value):
 
 
 def before_fact(queryset, fact):
-    return queryset.filter(Q(recorded_at__gt=fact.recorded_at) | Q(recorded_at=fact.recorded_at, pk__gt=fact.pk))
+    return queryset.filter(
+        Q(recorded_at__gt=fact.recorded_at) | Q(recorded_at=fact.recorded_at, pk__gt=fact.pk)
+    )
 
 
 def search_return(request):

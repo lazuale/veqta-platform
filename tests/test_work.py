@@ -33,8 +33,11 @@ class WorkTests(TestCase):
 
     def data(self, **extra):
         return {
-            "command_key": str(uuid4()), "direction": self.direction.pk,
-            "operation": self.operation.pk, "assignee": self.actor.pk, "priority": 1,
+            "command_key": str(uuid4()),
+            "direction": self.direction.pk,
+            "operation": self.operation.pk,
+            "assignee": self.actor.pk,
+            "priority": 1,
             **extra,
         }
 
@@ -44,9 +47,14 @@ class WorkTests(TestCase):
         return Work.objects.latest("pk")
 
     def action(self, work, action, **extra):
-        return self.client.post(reverse("work:action", args=[work.pk, action]), {
-            "command_key": str(uuid4()), "revision": work.revision, **extra,
-        })
+        return self.client.post(
+            reverse("work:action", args=[work.pk, action]),
+            {
+                "command_key": str(uuid4()),
+                "revision": work.revision,
+                **extra,
+            },
+        )
 
     def test_registration_context_and_idempotency(self):
         org = Organization.objects.create(code="avm", name="АВМ")
@@ -73,11 +81,17 @@ class WorkTests(TestCase):
         work.refresh_from_db()
         self.assertIsNone(work.completed_on)
         self.assertEqual(work.status, WorkStatus.OPEN)
-        self.assertEqual(self.action(work, "complete", text="Повторно исправлено",
-                                     completed_on=timezone.localdate()).status_code, 302)
+        self.assertEqual(
+            self.action(
+                work, "complete", text="Повторно исправлено", completed_on=timezone.localdate()
+            ).status_code,
+            302,
+        )
         work.refresh_from_db()
         self.assertEqual(work.events.filter(kind="completed").count(), 2)
-        self.assertContains(self.client.get(reverse("work:detail", args=[work.pk])), "Повторно исправлено")
+        self.assertContains(
+            self.client.get(reverse("work:detail", args=[work.pk])), "Повторно исправлено"
+        )
 
     def test_invalid_period_result_and_other(self):
         for values in [
@@ -87,26 +101,44 @@ class WorkTests(TestCase):
             {"completed_on": "2026-01-01"},
         ]:
             with self.subTest(values=values):
-                self.assertEqual(self.client.post(reverse("work:register"), self.data(**values)).status_code, 200)
+                self.assertEqual(
+                    self.client.post(reverse("work:register"), self.data(**values)).status_code, 200
+                )
         self.assertFalse(Work.objects.exists())
 
     def test_access_self_assignment_and_stale_revision(self):
         work = self.register()
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(reverse("work:detail", args=[work.pk])).status_code, 200)
-        self.assertEqual(self.action(work, "cancel", cancellation_kind="unnecessary", text="Нет").status_code, 403)
+        self.assertEqual(
+            self.action(work, "cancel", cancellation_kind="unnecessary", text="Нет").status_code,
+            403,
+        )
         self.assertEqual(self.action(work, "take").status_code, 302)
-        self.assertEqual(self.action(work, "complete", text="Готово", completed_on=timezone.localdate()).status_code, 200)
+        self.assertEqual(
+            self.action(
+                work, "complete", text="Готово", completed_on=timezone.localdate()
+            ).status_code,
+            200,
+        )
         work.refresh_from_db()
         self.assertEqual(work.assignee, self.other)
         self.assertEqual(work.created_by, self.actor)
-        self.assertEqual(self.action(work, "complete", text="Готово", completed_on=timezone.localdate()).status_code, 302)
+        self.assertEqual(
+            self.action(
+                work, "complete", text="Готово", completed_on=timezone.localdate()
+            ).status_code,
+            302,
+        )
 
     def test_manager_and_erroneous_cancellation(self):
         work = self.register()
         self.other.user_permissions.add(Permission.objects.get(codename="manage_work"))
         self.client.force_login(self.other)
-        self.assertEqual(self.action(work, "cancel", cancellation_kind="erroneous", text="Дубль").status_code, 302)
+        self.assertEqual(
+            self.action(work, "cancel", cancellation_kind="erroneous", text="Дубль").status_code,
+            302,
+        )
         work.refresh_from_db()
         self.assertEqual(work.cancellation_kind, "erroneous")
         self.assertEqual(work.status, WorkStatus.CANCELLED)
@@ -118,11 +150,15 @@ class WorkTests(TestCase):
         data = self.data(revision=work.revision, subject="Городня")
         self.assertEqual(self.client.post(url, data).status_code, 302)
         self.assertContains(self.client.post(url, data), "Работа была изменена")
-        self.assertContains(self.client.post(url, {**data, "subject": "Другой"}), "Работа была изменена")
+        self.assertContains(
+            self.client.post(url, {**data, "subject": "Другой"}), "Работа была изменена"
+        )
         work.refresh_from_db()
         self.assertEqual(work.subject, "Городня")
         self.assertEqual(work.events.get(kind="edited").details["changes"]["subject"]["old"], "")
-        self.assertEqual(self.client.post(url, self.data(revision=1, subject="Другой")).status_code, 200)
+        self.assertEqual(
+            self.client.post(url, self.data(revision=1, subject="Другой")).status_code, 200
+        )
         work.refresh_from_db()
         self.assertEqual(work.subject, "Городня")
 
@@ -135,11 +171,16 @@ class WorkTests(TestCase):
     def test_database_constraints(self):
         work = self.register()
         for values in [
-            {"status": "completed"}, {"priority": 7},
+            {"status": "completed"},
+            {"priority": 7},
             {"period_start": timezone.localdate(), "period_end": None},
             {"revision": 0},
         ]:
-            with self.subTest(values=values), self.assertRaises(IntegrityError), transaction.atomic():
+            with (
+                self.subTest(values=values),
+                self.assertRaises(IntegrityError),
+                transaction.atomic(),
+            ):
                 Work.objects.filter(pk=work.pk).update(**values)
         with self.assertRaises(IntegrityError), transaction.atomic():
             WorkEvent.objects.create(work=work, actor=self.actor, kind="registered")
@@ -155,7 +196,6 @@ class WorkTests(TestCase):
         self.assertContains(response, reverse("work:detail", args=[work.pk]))
         response = self.client.get(reverse("work:index"), {"status": "open", "scope": "mine"})
         self.assertNotContains(response, reverse("work:detail", args=[work.pk]))
-
 
     def test_registration_repeat_rejects_inactive_classifiers_and_assignee(self):
         org = Organization.objects.create(code="replay_org", name="Организация")
@@ -175,10 +215,18 @@ class WorkTests(TestCase):
         self.assertEqual(Work.objects.count(), 1)
         self.assertEqual(WorkEvent.objects.count(), 1)
         payload = {
-            "direction_id": self.direction.pk, "operation_id": self.operation.pk,
-            "organizations": [org.pk], "sites": [], "period_start": None, "period_end": None,
-            "subject": "", "description": "", "assignee_id": self.other.pk, "priority": 1,
-            "due_on": None, "identifiers": [],
+            "direction_id": self.direction.pk,
+            "operation_id": self.operation.pk,
+            "organizations": [org.pk],
+            "sites": [],
+            "period_start": None,
+            "period_end": None,
+            "subject": "",
+            "description": "",
+            "assignee_id": self.other.pk,
+            "priority": 1,
+            "due_on": None,
+            "identifiers": [],
         }
         self.actor.is_active = False
         self.actor.save(update_fields=["is_active"])
@@ -196,7 +244,8 @@ class WorkTests(TestCase):
         with patch("django.utils.timezone.localdate", return_value=day + timedelta(days=1)):
             self.assertContains(self.client.post(url, data), "Работа уже зарегистрирована")
             self.assertContains(
-                self.client.post(url, {**data, "completed_on": day}), "Работа уже зарегистрирована",
+                self.client.post(url, {**data, "completed_on": day}),
+                "Работа уже зарегистрирована",
             )
         work.refresh_from_db()
         self.assertEqual(work.completed_on, day)
@@ -209,14 +258,23 @@ class WorkTests(TestCase):
         self.assertEqual(self.client.post(url, data).status_code, 302)
         work.refresh_from_db()
         self.client.force_login(self.other)
-        changed_direction = Direction.objects.create(code="replay_direction", name="Новое направление")
+        changed_direction = Direction.objects.create(
+            code="replay_direction", name="Новое направление"
+        )
         changed = self.data(
-            direction=changed_direction.pk, revision=work.revision, subject="Следующее изменение",
+            direction=changed_direction.pk,
+            revision=work.revision,
+            subject="Следующее изменение",
             assignee=self.other.pk,
         )
         self.assertEqual(self.client.post(url, changed).status_code, 302)
         work.refresh_from_db()
-        self.assertEqual(self.action(work, "complete", text="Готово", completed_on=timezone.localdate()).status_code, 302)
+        self.assertEqual(
+            self.action(
+                work, "complete", text="Готово", completed_on=timezone.localdate()
+            ).status_code,
+            302,
+        )
         self.other.is_active = False
         self.other.save(update_fields=["is_active"])
         self.direction.is_active = False
@@ -229,10 +287,14 @@ class WorkTests(TestCase):
         self.assertEqual(work.subject, "Следующее изменение")
         self.assertEqual(work.events.filter(kind=EventKind.EDITED).count(), 2)
 
-
     def test_closed_edit_repeat_rejects_after_reopen(self):
         work = self.register()
-        self.assertEqual(self.action(work, "complete", text="Готово", completed_on=timezone.localdate()).status_code, 302)
+        self.assertEqual(
+            self.action(
+                work, "complete", text="Готово", completed_on=timezone.localdate()
+            ).status_code,
+            302,
+        )
         work.refresh_from_db()
         url = reverse("work:edit", args=[work.pk])
         data = self.data(revision=work.revision, subject="Исправленный контекст")
@@ -242,14 +304,17 @@ class WorkTests(TestCase):
         work.refresh_from_db()
         self.assertEqual(self.action(work, "reopen", text="Уточнение").status_code, 302)
         work.refresh_from_db()
-        changed = self.data(revision=work.revision, subject="Новый контекст", assignee=self.other.pk, priority=3)
+        changed = self.data(
+            revision=work.revision, subject="Новый контекст", assignee=self.other.pk, priority=3
+        )
         self.assertEqual(self.client.post(url, changed).status_code, 302)
         self.assertEqual(self.client.post(url, data).status_code, 403)
         self.assertEqual(self.client.post(url, {**data, "subject": "Изменено"}).status_code, 403)
         work.refresh_from_db()
-        self.assertEqual((work.subject, work.assignee_id, work.priority), ("Новый контекст", self.other.pk, 3))
+        self.assertEqual(
+            (work.subject, work.assignee_id, work.priority), ("Новый контекст", self.other.pk, 3)
+        )
         self.assertEqual(work.events.filter(kind=EventKind.EDITED).count(), 2)
-
 
     def test_registration_records_subject_date_without_technical_markers(self):
         day = timezone.localdate()
@@ -259,7 +324,9 @@ class WorkTests(TestCase):
         work = Work.objects.get()
         self.assertEqual(set(work.events.get(kind=EventKind.REGISTERED).details), {"context"})
         with patch("django.utils.timezone.localdate", return_value=day + timedelta(days=1)):
-            self.assertContains(self.client.post(url, {**data, "completed_on": ""}), "Работа уже зарегистрирована")
+            self.assertContains(
+                self.client.post(url, {**data, "completed_on": ""}), "Работа уже зарегистрирована"
+            )
         self.assertEqual(Work.objects.count(), 1)
         self.assertEqual(work.events.filter(kind=EventKind.COMPLETED).count(), 1)
 
@@ -301,8 +368,14 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
 
         def attempt(actor, direction_id, operation_id):
             data = {field: getattr(self.work, field) for field in services.CONTEXT_KEYS}
-            data.update(direction_id=direction_id, operation_id=operation_id, assignee_id=actor.pk,
-                        organizations=[], sites=[], identifiers=["race"])
+            data.update(
+                direction_id=direction_id,
+                operation_id=operation_id,
+                assignee_id=actor.pk,
+                organizations=[],
+                sites=[],
+                identifiers=["race"],
+            )
             try:
                 services.register(actor, key, data)
                 return True
@@ -312,10 +385,17 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
             finally:
                 connections.close_all()
 
-        with patch.object(services, "event", side_effect=synchronized), ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = [pool.submit(attempt, *args) for args in (
-                (self.actor, self.direction.pk, self.operation.pk), (other, direction.pk, operation.pk),
-            )]
+        with (
+            patch.object(services, "event", side_effect=synchronized),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            jobs = [
+                pool.submit(attempt, *args)
+                for args in (
+                    (self.actor, self.direction.pk, self.operation.pk),
+                    (other, direction.pk, operation.pk),
+                )
+            ]
             self.assertCountEqual([job.result(timeout=15) for job in jobs], [True, False])
         self.assertEqual(Work.objects.count(), original_count + 1)
         self.assertEqual(WorkEvent.objects.get(command_key=key).work.identifiers.count(), 1)
@@ -337,7 +417,14 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         def win():
             try:
                 self.assertTrue(loser_at_insert.wait(timeout=10))
-                services.act(winner, winning_work.pk, key, winning_work.revision, EventKind.COMMENT, text="Первый")
+                services.act(
+                    winner,
+                    winning_work.pk,
+                    key,
+                    winning_work.revision,
+                    EventKind.COMMENT,
+                    text="Первый",
+                )
             finally:
                 winner_committed.set()
                 connections.close_all()
@@ -348,7 +435,10 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
             finally:
                 connections.close_all()
 
-        with patch.object(services, "event", side_effect=wait_for_winner), ThreadPoolExecutor(max_workers=2) as pool:
+        with (
+            patch.object(services, "event", side_effect=wait_for_winner),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
             loser = pool.submit(lose)
             pool.submit(win).result(timeout=15)
             outcome = loser.result(timeout=15)
@@ -363,20 +453,40 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
     def test_concurrent_cancel_key_conflict_rolls_back_requests_reminders_and_history(self):
         day = timezone.localdate()
         request = request_services.register(
-            self.actor, self.work.pk, uuid4(), subject="Сверка", recipient="Участок", occurred_on=day, due_on=day,
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            subject="Сверка",
+            recipient="Участок",
+            occurred_on=day,
+            due_on=day,
         )
-        reminders = [reminder_services.create(
-            self.actor, self.work.pk, uuid4(), request_id=request_id, text="Контроль",
-            remind_at=timezone.now() + timedelta(days=1),
-        ) for request_id in (None, request.pk)]
+        reminders = [
+            reminder_services.create(
+                self.actor,
+                self.work.pk,
+                uuid4(),
+                request_id=request_id,
+                text="Контроль",
+                remind_at=timezone.now() + timedelta(days=1),
+            )
+            for request_id in (None, request.pk)
+        ]
         history_before = list(self.work.events.order_by("pk").values_list("pk", flat=True))
         revision = self.work.revision
         key = uuid4()
-        response = self.collide(key, lambda: self.client.post(
-            reverse("work:action", args=[self.work.pk, "cancel"]), {
-                "command_key": key, "revision": revision, "text": "Отмена", "cancellation_kind": "unnecessary",
-            },
-        ))
+        response = self.collide(
+            key,
+            lambda: self.client.post(
+                reverse("work:action", args=[self.work.pk, "cancel"]),
+                {
+                    "command_key": key,
+                    "revision": revision,
+                    "text": "Отмена",
+                    "cancellation_kind": "unnecessary",
+                },
+            ),
+        )
         self.assertContains(response, "Ключ операции уже использован")
         self.assert_open_revision(revision)
         request.refresh_from_db()
@@ -386,7 +496,9 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         for reminder in reminders:
             reminder.refresh_from_db()
             self.assertIsNone(reminder.resolved_at)
-        self.assertEqual(list(self.work.events.order_by("pk").values_list("pk", flat=True)), history_before)
+        self.assertEqual(
+            list(self.work.events.order_by("pk").values_list("pk", flat=True)), history_before
+        )
 
     def test_concurrent_edit_key_conflict_rolls_back_context(self):
         revision = self.work.revision
@@ -403,7 +515,9 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         self.collide(key, edit)
         self.assert_open_revision(revision)
         self.assertEqual(self.work.subject, original_subject)
-        self.assertEqual(set(self.work.organizations.values_list("pk", flat=True)), original_organizations)
+        self.assertEqual(
+            set(self.work.organizations.values_list("pk", flat=True)), original_organizations
+        )
         self.assertFalse(self.work.identifiers.exists())
         self.assertFalse(self.work.events.exists())
 
@@ -412,15 +526,26 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         history_links = WorkEventDocument.objects.filter(document=document)
         links_before = list(history_links.order_by("pk").values_list("pk", flat=True))
         reminder = reminder_services.create(
-            self.actor, self.work.pk, uuid4(), text="Контроль", remind_at=timezone.now() + timedelta(days=1),
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            text="Контроль",
+            remind_at=timezone.now() + timedelta(days=1),
         )
         revision = self.work.revision
         key = uuid4()
 
         def complete():
             with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
-                services.act(self.actor, self.work.pk, key, revision, EventKind.COMPLETED,
-                             completed_on=timezone.localdate(), document_ids=[document.pk])
+                services.act(
+                    self.actor,
+                    self.work.pk,
+                    key,
+                    revision,
+                    EventKind.COMPLETED,
+                    completed_on=timezone.localdate(),
+                    document_ids=[document.pk],
+                )
 
         self.collide(key, complete)
         self.assert_open_revision(revision)
@@ -429,7 +554,9 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         self.assertIsNone(reminder.resolved_at)
         self.assertTrue(self.work.document_links.filter(document=document, role="result").exists())
         self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
-        self.assertEqual(list(history_links.order_by("pk").values_list("pk", flat=True)), links_before)
+        self.assertEqual(
+            list(history_links.order_by("pk").values_list("pk", flat=True)), links_before
+        )
 
     def test_document_link_collision_with_work_comment_rolls_back(self):
         document = self.upload()
@@ -446,7 +573,9 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
 
         response = self.collide(key, correct)
         self.assertContains(response, "Ключ операции уже использован", status_code=409)
-        self.assertTrue(Work.objects.get(pk=self.work.pk).document_links.filter(pk=relation.pk).exists())
+        self.assertTrue(
+            Work.objects.get(pk=self.work.pk).document_links.filter(pk=relation.pk).exists()
+        )
         self.assertFalse(target.document_links.exists())
         self.assertEqual(list(document.work_event_links.values_list("pk", flat=True)), before)
 
@@ -458,8 +587,9 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
 
         def attach():
             with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
-                archive_services.attach(self.actor, self.work.pk, document.pk, key,
-                                        "material", revision=revision)
+                archive_services.attach(
+                    self.actor, self.work.pk, document.pk, key, "material", revision=revision
+                )
 
         self.collide(key, attach)
         self.assert_open_revision(revision)
@@ -473,7 +603,10 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         second_work.assignee = second_actor
         second_work.save(update_fields=["assignee"])
         second = archive_services.register(
-            second_actor, second_work.pk, uuid4(), self.data(),
+            second_actor,
+            second_work.pk,
+            uuid4(),
+            self.data(),
             SimpleUploadedFile("second.pdf", b"second original"),
         )
         pairs = [(self.actor, self.work, first), (second_actor, second_work, second)]
@@ -497,7 +630,10 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
                     connections.close_all()
                 return True
 
-            with patch.object(services, "event", side_effect=synchronized), ThreadPoolExecutor(max_workers=2) as pool:
+            with (
+                patch.object(services, "event", side_effect=synchronized),
+                ThreadPoolExecutor(max_workers=2) as pool,
+            ):
                 results = [pool.submit(attempt, pair) for pair in pairs]
                 results = [future.result(timeout=15) for future in results]
             self.assertCountEqual(results, [True, False])
@@ -508,25 +644,52 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
 
         def correct(actor, work, document):
             relation = document.work_links.get(work=work)
-            links.correct_link(actor, work.pk, document.pk, relation.pk, work.pk, "material", key, "Уточнение")
+            links.correct_link(
+                actor, work.pk, document.pk, relation.pk, work.pk, "material", key, "Уточнение"
+            )
 
         results = race(key, correct)
         for success, (_, work, document) in zip(results, pairs, strict=True):
-            self.assertEqual(document.work_links.get(work=work).role, "material" if success else "basis")
-            self.assertEqual(work.events.filter(kind=EventKind.DOCUMENT_DETACHED).count(), int(success))
+            self.assertEqual(
+                document.work_links.get(work=work).role, "material" if success else "basis"
+            )
+            self.assertEqual(
+                work.events.filter(kind=EventKind.DOCUMENT_DETACHED).count(), int(success)
+            )
         for actor, work, _ in pairs:
             work.refresh_from_db()
-            services.act(actor, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
-                         text="Готово", completed_on=timezone.localdate())
+            services.act(
+                actor,
+                work.pk,
+                uuid4(),
+                work.revision,
+                EventKind.COMPLETED,
+                text="Готово",
+                completed_on=timezone.localdate(),
+            )
         key = uuid4()
-        results = race(key, lambda actor, work, document: links.add_historical(
-            actor, work.pk, document.pk, key, "Историческое дополнение",
-        ))
+        results = race(
+            key,
+            lambda actor, work, document: links.add_historical(
+                actor,
+                work.pk,
+                document.pk,
+                key,
+                "Историческое дополнение",
+            ),
+        )
         for success, (_, work, document) in zip(results, pairs, strict=True):
-            self.assertEqual(work.events.filter(kind=EventKind.DOCUMENT_HISTORICAL).count(), int(success))
-            self.assertEqual(WorkEventDocument.objects.filter(
-                event__work=work, event__kind=EventKind.DOCUMENT_HISTORICAL, document=document,
-            ).count(), int(success))
+            self.assertEqual(
+                work.events.filter(kind=EventKind.DOCUMENT_HISTORICAL).count(), int(success)
+            )
+            self.assertEqual(
+                WorkEventDocument.objects.filter(
+                    event__work=work,
+                    event__kind=EventKind.DOCUMENT_HISTORICAL,
+                    document=document,
+                ).count(),
+                int(success),
+            )
 
     def test_unrelated_event_constraint_is_not_masked_by_uuid_conflict(self):
         document = self.upload()
@@ -537,8 +700,19 @@ class WorkCommandRaceTests(ArchiveFixture, TransactionTestCase):
         def invalid(work, actor, kind, **kwargs):
             return record(work, actor, kind, **{**kwargs, "text": ""})
 
-        with patch.object(services, "event", side_effect=invalid), self.assertRaises(IntegrityError):
-            links.correct_link(self.actor, self.work.pk, document.pk, relation.pk, self.work.pk,
-                               "material", uuid4(), "Исправление")
+        with (
+            patch.object(services, "event", side_effect=invalid),
+            self.assertRaises(IntegrityError),
+        ):
+            links.correct_link(
+                self.actor,
+                self.work.pk,
+                document.pk,
+                relation.pk,
+                self.work.pk,
+                "material",
+                uuid4(),
+                "Исправление",
+            )
         self.assertEqual(document.work_links.get().pk, relation.pk)
         self.assertEqual(list(document.work_event_links.values_list("pk", flat=True)), before)

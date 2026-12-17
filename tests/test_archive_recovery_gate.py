@@ -25,8 +25,13 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
 
     def close(self, actor):
         work_services.act(
-            actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
-            text="Работа завершена", completed_on=timezone.localdate(),
+            actor,
+            self.work.pk,
+            uuid4(),
+            self.work.revision,
+            EventKind.COMPLETED,
+            text="Работа завершена",
+            completed_on=timezone.localdate(),
         )
 
     def test_operator_can_withdraw_an_uncommitted_publication_after_author_deactivation(self):
@@ -42,7 +47,13 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
         self.assertTrue(target.samefile(staged))
 
         for _ in range(2):
-            call_command("reconcile_archive", str(key), abort=True, reason="Автор недоступен", stdout=StringIO())
+            call_command(
+                "reconcile_archive",
+                str(key),
+                abort=True,
+                reason="Автор недоступен",
+                stdout=StringIO(),
+            )
         operation.refresh_from_db()
         self.assertEqual(operation.state, ArchiveState.ABORTED)
         self.assertEqual(operation.reason, "Автор недоступен")
@@ -54,7 +65,10 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
     def test_operator_can_abort_one_failed_publication_without_losing_confirmed_original(self):
         original = self.upload()
         key = uuid4()
-        with patch("documents.services.commit_document", side_effect=RuntimeError("DB rollback")), self.assertRaises(RuntimeError):
+        with (
+            patch("documents.services.commit_document", side_effect=RuntimeError("DB rollback")),
+            self.assertRaises(RuntimeError),
+        ):
             self.upload(key, content=b"staged original")
         replacement = self.deactivate_actor()
         with self.assertRaises(PermissionDenied):
@@ -62,7 +76,13 @@ class ArchiveRecoveryGateTests(ArchiveFixture, TransactionTestCase):
         with self.assertRaises(ValidationError):
             self.close(replacement)
         for _ in range(2):
-            call_command("reconcile_archive", str(key), abort=True, reason="Автор недоступен", stdout=StringIO())
+            call_command(
+                "reconcile_archive",
+                str(key),
+                abort=True,
+                reason="Автор недоступен",
+                stdout=StringIO(),
+            )
         operation = ArchiveOperation.objects.get(pk=key)
         self.assertEqual(operation.state, ArchiveState.ABORTED)
         self.assertEqual((self.staging / key.hex).read_bytes(), b"staged original")

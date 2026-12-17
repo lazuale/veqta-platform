@@ -32,9 +32,9 @@ from .request_views import requests_with_sent
 
 
 def works():
-    return Work.objects.select_related("direction", "operation", "assignee", "created_by").prefetch_related(
-        "organizations", "sites"
-    )
+    return Work.objects.select_related(
+        "direction", "operation", "assignee", "created_by"
+    ).prefetch_related("organizations", "sites")
 
 
 @login_required
@@ -54,16 +54,27 @@ def index(request):
             queryset = queryset.filter(assignee__isnull=True)
         queryset = filter_context(queryset, data)
         if data["identifier"]:
-            queryset = queryset.filter(**identifier_condition(
-                WorkIdentifier, "work", [normalized_identifier(data["identifier"])],
-            ))
+            queryset = queryset.filter(
+                **identifier_condition(
+                    WorkIdentifier,
+                    "work",
+                    [normalized_identifier(data["identifier"])],
+                )
+            )
     else:
         queryset = queryset.none()
     page = Paginator(queryset, 50).get_page(request.GET.get("page"))
     params.pop("page", None)
-    return render(request, "work/index.html", {
-        "form": form, "page": page, "params": params.urlencode(), "today": timezone.localdate(),
-    })
+    return render(
+        request,
+        "work/index.html",
+        {
+            "form": form,
+            "page": page,
+            "params": params.urlencode(),
+            "today": timezone.localdate(),
+        },
+    )
 
 
 @login_required
@@ -76,41 +87,69 @@ def register(request):
         if form_valid and originals_valid:
             rows = selected_originals(originals)
             if rows and form.cleaned_data["already_completed"]:
-                form.add_error("already_completed", "Сначала зарегистрируйте оригиналы, затем явно завершите работу.")
+                form.add_error(
+                    "already_completed",
+                    "Сначала зарегистрируйте оригиналы, затем явно завершите работу.",
+                )
             else:
                 try:
                     work = services.register(
-                        request.user, form.cleaned_data["command_key"], form.payload(),
-                        result=form.cleaned_data["result"], completed_on=form.cleaned_data.get("completed_on"),
+                        request.user,
+                        form.cleaned_data["command_key"],
+                        form.payload(),
+                        result=form.cleaned_data["result"],
+                        completed_on=form.cleaned_data.get("completed_on"),
                     )
                 except ValidationError as exc:
                     form.add_error(None, exc)
                 else:
                     if rows:
-                        return publish_originals(request, work, rows, context={
-                            name: form.payload()[name] for name in (
-                                "direction_id", "organizations", "sites", "period_start", "period_end", "subject",
-                            )
-                        })
+                        return publish_originals(
+                            request,
+                            work,
+                            rows,
+                            context={
+                                name: form.payload()[name]
+                                for name in (
+                                    "direction_id",
+                                    "organizations",
+                                    "sites",
+                                    "period_start",
+                                    "period_end",
+                                    "subject",
+                                )
+                            },
+                        )
                     return redirect("work:detail", pk=work.pk)
-    return render(request, "work/form.html", {"form": form, "register": True, "originals": originals})
+    return render(
+        request, "work/form.html", {"form": form, "register": True, "originals": originals}
+    )
 
 
 def timeline(work, events, number, target=None):
     contacts = RequestEntry.objects.filter(request__work=work)
-    event_rows = events.order_by().annotate(source=Value("event")).values_list("recorded_at", "pk", "source")
-    contact_rows = contacts.annotate(source=Value("contact")).values_list("recorded_at", "pk", "source")
+    event_rows = (
+        events.order_by().annotate(source=Value("event")).values_list("recorded_at", "pk", "source")
+    )
+    contact_rows = contacts.annotate(source=Value("contact")).values_list(
+        "recorded_at", "pk", "source"
+    )
     ordered = event_rows.union(contact_rows, all=True).order_by("-recorded_at", "source", "-pk")
     paginator = Paginator(ordered, 30)
     if target:
         fact = get_object_or_404(events, pk=selected_id(target))
-        earlier = before_fact(events, fact).count() + contacts.filter(recorded_at__gte=fact.recorded_at).count()
+        earlier = (
+            before_fact(events, fact).count()
+            + contacts.filter(recorded_at__gte=fact.recorded_at).count()
+        )
         number = earlier // paginator.per_page + 1
     page = paginator.get_page(number)
     rows = list(page.object_list)
     items = {
         "event": events.in_bulk([pk for _, pk, source in rows if source == "event"]),
-        "contact": contacts.select_related("actor", "request").prefetch_related("document_links__document").in_bulk(
+        "contact": contacts.select_related("actor", "request")
+        .prefetch_related("document_links__document")
+        .in_bulk(
             [pk for _, pk, source in rows if source == "contact"],
         ),
     }
@@ -123,22 +162,37 @@ def detail(request, pk):
     work = get_object_or_404(works(), pk=pk)
     manageable = services.can_manage(request.user, work)
     now = timezone.now()
-    events = work.events.select_related("actor", "request", "reminder").prefetch_related("document_links").order_by(
-        "-recorded_at", "-pk",
+    events = (
+        work.events.select_related("actor", "request", "reminder")
+        .prefetch_related("document_links")
+        .order_by(
+            "-recorded_at",
+            "-pk",
+        )
     )
-    reminders = work.reminders.filter(resolved_at__isnull=True).select_related("request").order_by("remind_at", "pk")
+    reminders = (
+        work.reminders.filter(resolved_at__isnull=True)
+        .select_related("request")
+        .order_by("remind_at", "pk")
+    )
     reminder_pages = Paginator(reminders, 20)
     reminder_number = request.GET.get("reminders")
     if target := request.GET.get("reminder"):
         selected_reminder = get_object_or_404(reminders, pk=selected_id(target))
-        earlier = reminders.filter(Q(remind_at__lt=selected_reminder.remind_at) | Q(
-            remind_at=selected_reminder.remind_at, pk__lt=selected_reminder.pk,
-        )).count()
+        earlier = reminders.filter(
+            Q(remind_at__lt=selected_reminder.remind_at)
+            | Q(
+                remind_at=selected_reminder.remind_at,
+                pk__lt=selected_reminder.pk,
+            )
+        ).count()
         reminder_number = earlier // reminder_pages.per_page + 1
     reminder_page = reminder_pages.get_page(reminder_number)
     for reminder in reminder_page:
         reminder.manageable = manageable or reminder.created_by_id == request.user.pk
-        reminder.done_form = ReminderActionForm(reminder=reminder, auto_id=f"reminder_done_{reminder.pk}_%s")
+        reminder.done_form = ReminderActionForm(
+            reminder=reminder, auto_id=f"reminder_done_{reminder.pk}_%s"
+        )
     obligations = requests_with_sent(work.requests.all()).order_by("due_on", "pk")
     selected = None
     if target := request.GET.get("request"):
@@ -146,7 +200,9 @@ def detail(request, pk):
     request_page = Paginator(obligations, 20).get_page(request.GET.get("requests"))
     contacts = None
     if selected:
-        entries = selected.entries.select_related("actor", "request").prefetch_related("document_links__document")
+        entries = selected.entries.select_related("actor", "request").prefetch_related(
+            "document_links__document"
+        )
         contact_pages = Paginator(entries.order_by("-recorded_at", "-pk"), 20)
         contact_number = request.GET.get("contacts")
         if target := request.GET.get("contact"):
@@ -164,25 +220,43 @@ def detail(request, pk):
     workspace_url = None
     if "workspace" in request.GET:
         workspace_url = reverse("home", query=QueryDict(request.GET["workspace"]))
-    return render(request, "work/detail.html", {
-        "work": work, "manageable": manageable,
-        "pending_original": ArchiveOperation.objects.filter(
-            work=work, state=ArchiveState.PENDING,
-        ).exists(),
-        "document_links": Paginator(work.document_links.select_related(
-            "document", "document__document_type",
-        ).order_by("-document__registered_at", "document_id", "role", "pk"), 30).get_page(
-            request.GET.get("documents"),
-        ),
-        "events": timeline(work, events, request.GET.get("page"), request.GET.get("fact")),
-        "result": events.filter(kind=EventKind.COMPLETED).first() if work.status == WorkStatus.COMPLETED else None,
-        "comment_form": CommentForm(work=work),
-        "take_form": ActionForm(work=work),
-        "requests": request_page, "selected_request": selected, "request_contacts": contacts,
-        "reminders": reminder_page, "now": now,
-        "pagination_params": params, "today": timezone.localdate(now), "workspace_url": workspace_url,
-        "search_url": search_return(request), "control_url": control_return(request),
-    })
+    return render(
+        request,
+        "work/detail.html",
+        {
+            "work": work,
+            "manageable": manageable,
+            "pending_original": ArchiveOperation.objects.filter(
+                work=work,
+                state=ArchiveState.PENDING,
+            ).exists(),
+            "document_links": Paginator(
+                work.document_links.select_related(
+                    "document",
+                    "document__document_type",
+                ).order_by("-document__registered_at", "document_id", "role", "pk"),
+                30,
+            ).get_page(
+                request.GET.get("documents"),
+            ),
+            "events": timeline(work, events, request.GET.get("page"), request.GET.get("fact")),
+            "result": events.filter(kind=EventKind.COMPLETED).first()
+            if work.status == WorkStatus.COMPLETED
+            else None,
+            "comment_form": CommentForm(work=work),
+            "take_form": ActionForm(work=work),
+            "requests": request_page,
+            "selected_request": selected,
+            "request_contacts": contacts,
+            "reminders": reminder_page,
+            "now": now,
+            "pagination_params": params,
+            "today": timezone.localdate(now),
+            "workspace_url": workspace_url,
+            "search_url": search_return(request),
+            "control_url": control_return(request),
+        },
+    )
 
 
 @login_required
@@ -191,11 +265,18 @@ def edit(request, pk):
     work = get_object_or_404(works(), pk=pk)
     if not services.can_manage(request.user, work):
         raise PermissionDenied
-    form = EditForm(request.POST if request.method == "POST" else None, instance=work, actor=request.user)
+    form = EditForm(
+        request.POST if request.method == "POST" else None, instance=work, actor=request.user
+    )
     if request.method == "POST" and form.is_valid():
         try:
-            services.edit(request.user, pk, form.cleaned_data["command_key"],
-                          form.cleaned_data["revision"], form.payload())
+            services.edit(
+                request.user,
+                pk,
+                form.cleaned_data["command_key"],
+                form.cleaned_data["revision"],
+                form.payload(),
+            )
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
@@ -226,14 +307,21 @@ def action(request, pk, action_name):
             raise PermissionDenied
     form = form_class(request.POST if request.method == "POST" else None, work=work)
     navigating = kind == EventKind.COMPLETED and form.picker_navigation
-    if kind not in (EventKind.COMMENT, EventKind.ASSIGNED) and not services.can_manage(request.user, work):
+    if kind not in (EventKind.COMMENT, EventKind.ASSIGNED) and not services.can_manage(
+        request.user, work
+    ):
         raise PermissionDenied
     if request.method == "POST" and not navigating and form.is_valid():
         data = form.cleaned_data
         try:
             services.act(
-                request.user, pk, data["command_key"], data["revision"], kind,
-                text=data.get("text", ""), completed_on=data.get("completed_on"),
+                request.user,
+                pk,
+                data["command_key"],
+                data["revision"],
+                kind,
+                text=data.get("text", ""),
+                completed_on=data.get("completed_on"),
                 cancellation_kind=data.get("cancellation_kind", ""),
                 document_ids=[document.pk for document in data.get("documents", ())],
             )
@@ -241,6 +329,13 @@ def action(request, pk, action_name):
             form.add_error(None, exc)
         else:
             return redirect("work:detail", pk=pk)
-    return render(request, "work/action.html", {
-        "work": work, "form": form, "title": title, "completion": kind == EventKind.COMPLETED,
-    })
+    return render(
+        request,
+        "work/action.html",
+        {
+            "work": work,
+            "form": form,
+            "title": title,
+            "completion": kind == EventKind.COMPLETED,
+        },
+    )

@@ -19,7 +19,9 @@ from .models import (
 
 
 def can_change(actor, reminder, work):
-    return actor.is_active and (reminder.created_by_id == actor.pk or services.can_manage(actor, work))
+    return actor.is_active and (
+        reminder.created_by_id == actor.pk or services.can_manage(actor, work)
+    )
 
 
 def check_parents(work, request):
@@ -51,7 +53,14 @@ def schedule(remind_at, text):
 
 def write_event(work, reminder, actor, kind, now, *, key=None, text="", details=None):
     return services.command_event(
-        work, actor, kind, reminder=reminder, recorded_at=now, key=key, text=text, details=details,
+        work,
+        actor,
+        kind,
+        reminder=reminder,
+        recorded_at=now,
+        key=key,
+        text=text,
+        details=details,
     )
 
 
@@ -64,17 +73,33 @@ def create(actor, work_id, key, *, remind_at, text="", request_id=None):
     check_parents(work, request)
     now = timezone.now()
     reminder = Reminder.objects.create(
-        work=work, request=request, remind_at=remind_at, text=text, created_by=actor, created_at=now,
+        work=work,
+        request=request,
+        remind_at=remind_at,
+        text=text,
+        created_by=actor,
+        created_at=now,
     )
-    write_event(work, reminder, actor, kind, now, key=key, text=text, details={
-        "remind_at": timezone.localtime(remind_at).isoformat(),
-    })
+    write_event(
+        work,
+        reminder,
+        actor,
+        kind,
+        now,
+        key=key,
+        text=text,
+        details={
+            "remind_at": timezone.localtime(remind_at).isoformat(),
+        },
+    )
     return reminder
 
 
 def lock_reminder(actor, work_id, reminder_id):
     # The first read finds only immutable parent IDs. The locked read sees the current schedule.
-    request_id = Reminder.objects.values_list("request_id", flat=True).get(pk=reminder_id, work_id=work_id)
+    request_id = Reminder.objects.values_list("request_id", flat=True).get(
+        pk=reminder_id, work_id=work_id
+    )
     work, actor, request = lock_parents(actor, work_id, request_id)
     reminder = Reminder.objects.select_for_update().get(pk=reminder_id, work=work)
     return work, actor, request, reminder
@@ -101,7 +126,8 @@ def change(actor, work_id, reminder_id, key, *, expected_at, expected_text, remi
     changes = {}
     if remind_at != reminder.remind_at:
         changes["Контрольный момент"] = {
-            "old": timezone.localtime(reminder.remind_at).isoformat(), "new": timezone.localtime(remind_at).isoformat(),
+            "old": timezone.localtime(reminder.remind_at).isoformat(),
+            "new": timezone.localtime(remind_at).isoformat(),
         }
     if text != reminder.text:
         changes["Содержание"] = {"old": reminder.text, "new": text}
@@ -117,7 +143,13 @@ def record_resolution(work, reminder, actor, now, resolution, reason, *, key=Non
     reminder.resolution, reminder.resolved_at, reminder.resolved_by = resolution, now, actor
     reminder.save(update_fields=["resolution", "resolved_at", "resolved_by"])
     write_event(
-        work, reminder, actor, EventKind.REMINDER_RESOLVED, now, key=key, text=reason,
+        work,
+        reminder,
+        actor,
+        EventKind.REMINDER_RESOLVED,
+        now,
+        key=key,
+        text=reason,
         details={"resolution": resolution},
     )
 

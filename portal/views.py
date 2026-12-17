@@ -50,17 +50,42 @@ def home(request):
     if page_number := request.GET.get("page"):
         current["page"] = page_number
     page, counts, totals, today = workspace_page(
-        request.user, filters, timezone.now(), page_number, current.urlencode(),
+        request.user,
+        filters,
+        timezone.now(),
+        page_number,
+        current.urlencode(),
     )
-    return render(request, "portal/workspace.html", {
-        "form": form, "page": page, "params": params.urlencode(), "today": today, "scope": filters["scope"],
-        "modes": [(key, label, location(scope=key, unassigned=params.get("unassigned") if key == "department" else ""))
-                  for key, label in form.fields["scope"].choices],
-        "groups": [{"key": key, "label": label, "count": counts[key], "url": location(group=key)}
-                   for key, label in GROUPS.items()],
-        "active_group": filters["group"], "all_groups": location(group=""),
-        "totals": [(label, totals[key]) for key, label in RECORD_TYPES.items()], "total": sum(totals.values()),
-    })
+    return render(
+        request,
+        "portal/workspace.html",
+        {
+            "form": form,
+            "page": page,
+            "params": params.urlencode(),
+            "today": today,
+            "scope": filters["scope"],
+            "modes": [
+                (
+                    key,
+                    label,
+                    location(
+                        scope=key,
+                        unassigned=params.get("unassigned") if key == "department" else "",
+                    ),
+                )
+                for key, label in form.fields["scope"].choices
+            ],
+            "groups": [
+                {"key": key, "label": label, "count": counts[key], "url": location(group=key)}
+                for key, label in GROUPS.items()
+            ],
+            "active_group": filters["group"],
+            "all_groups": location(group=""),
+            "totals": [(label, totals[key]) for key, label in RECORD_TYPES.items()],
+            "total": sum(totals.values()),
+        },
+    )
 
 
 @login_required
@@ -92,7 +117,10 @@ def search(request):
             current["page"] = number
         return_params = params.urlencode()
         page, report = search_queries.results(
-            form.cleaned_data, number, None if batch else current.urlencode(), data.get("batch_only", "") if batch else "",
+            form.cleaned_data,
+            number,
+            None if batch else current.urlencode(),
+            data.get("batch_only", "") if batch else "",
         )
     tabs = []
     for key, label in SEARCH_TABS.items():
@@ -100,12 +128,24 @@ def search(request):
         query["tab"] = key
         tabs.append((key, label, reverse("search", query=query)))
     matched = sum(bool(row["work"] or row["document"]) for row in report)
-    return render(request, "portal/search.html", {
-        "form": form, "page": page, "report": report, "batch": batch, "tab": data.get("tab", ""),
-        "tabs": tabs, "params": return_params, "search_path": path, "search_q": form["q"].value(),
-        "batch_only": data.get("batch_only", "") if batch else "",
-        "matched": matched, "unmatched": len(report) - matched,
-    })
+    return render(
+        request,
+        "portal/search.html",
+        {
+            "form": form,
+            "page": page,
+            "report": report,
+            "batch": batch,
+            "tab": data.get("tab", ""),
+            "tabs": tabs,
+            "params": return_params,
+            "search_path": path,
+            "search_q": form["q"].value(),
+            "batch_only": data.get("batch_only", "") if batch else "",
+            "matched": matched,
+            "unmatched": len(report) - matched,
+        },
+    )
 
 
 def control_input(request, form_class):
@@ -119,7 +159,9 @@ def control_input(request, form_class):
 
 
 def control_params(request, form):
-    params = {name: form[name].value() for name in ControlFilterForm.base_fields if form[name].value()}
+    params = {
+        name: form[name].value() for name in ControlFilterForm.base_fields if form[name].value()
+    }
     if page := request.GET.get("assignees"):
         params["assignees"] = page
     return params
@@ -134,9 +176,20 @@ def control(request):
     if not form.is_valid():
         return render(request, "portal/control.html", context, status=400)
     params = control_params(request, form)
-    context.update(control_queries.summary(form.cleaned_data, now, today, zone, params, form.assignees,
-                                           request.GET.get("assignees")))
-    context["params"] = urlencode({key: value for key, value in params.items() if key != "assignees"})
+    context.update(
+        control_queries.summary(
+            form.cleaned_data,
+            now,
+            today,
+            zone,
+            params,
+            form.assignees,
+            request.GET.get("assignees"),
+        )
+    )
+    context["params"] = urlencode(
+        {key: value for key, value in params.items() if key != "assignees"}
+    )
     return render(request, "portal/control.html", context)
 
 
@@ -145,7 +198,10 @@ def control(request):
 @require_safe
 def control_facts(request):
     metric = request.GET.get("metric")
-    if metric not in control_queries.CURRENT_LABELS and metric not in control_queries.MOVEMENT_LABELS:
+    if (
+        metric not in control_queries.CURRENT_LABELS
+        and metric not in control_queries.MOVEMENT_LABELS
+    ):
         raise Http404
     form, now, today, zone = control_input(request, ControlDetailForm)
     if not form.is_valid():
@@ -157,17 +213,33 @@ def control_facts(request):
             details[key] = form.cleaned_data[key]
     facts_query = urlencode(details)
     current = urlencode({**details, "page": request.GET.get("page", "1")})
-    title, kind, page = control_queries.fact_page(metric, form.cleaned_data, now, today, zone,
-                                                  request.GET.get("page"), current)
+    title, kind, page = control_queries.fact_page(
+        metric, form.cleaned_data, now, today, zone, request.GET.get("page"), current
+    )
     data = form.cleaned_data
     direction = data["direction"]
     if data["by_direction"] is not None:
-        direction = Direction.objects.filter(pk=data["by_direction"]).values_list("name", flat=True).first()
+        direction = (
+            Direction.objects.filter(pk=data["by_direction"]).values_list("name", flat=True).first()
+        )
     assignee_id = data["by_assignee"] if data["by_assignee"] is not None else data["assignee"]
     assignee = form.assignees.get(int(assignee_id)) if assignee_id != "" else None
-    return render(request, "portal/control_facts.html", {
-        "form": form, "title": title, "kind": kind, "page": page, "scope": "department",
-        "summary_url": reverse("control", query=params), "params": facts_query,
-        "start": data["start"], "end": data["end"],
-        "direction": direction, "organization": data["organization"], "site": data["site"], "assignee": assignee,
-    })
+    return render(
+        request,
+        "portal/control_facts.html",
+        {
+            "form": form,
+            "title": title,
+            "kind": kind,
+            "page": page,
+            "scope": "department",
+            "summary_url": reverse("control", query=params),
+            "params": facts_query,
+            "start": data["start"],
+            "end": data["end"],
+            "direction": direction,
+            "organization": data["organization"],
+            "site": data["site"],
+            "assignee": assignee,
+        },
+    )

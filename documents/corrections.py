@@ -16,8 +16,15 @@ from .models import (
     DocumentIdentifier,
 )
 
-METADATA_FIELDS = ("direction_id", "document_type_id", "subject", "number", "document_date",
-                   "period_start", "period_end")
+METADATA_FIELDS = (
+    "direction_id",
+    "document_type_id",
+    "subject",
+    "number",
+    "document_date",
+    "period_start",
+    "period_end",
+)
 
 
 def can_correct(actor, document):
@@ -51,7 +58,10 @@ def locked_document(actor, document_id):
 def checked_classifiers(document, data):
     locked_context(data, document, include_previous=True)
     lock_choices(
-        DocumentType, [data["document_type_id"]], [document.document_type_id], include_existing=True,
+        DocumentType,
+        [data["document_type_id"]],
+        [document.document_type_id],
+        include_existing=True,
     )
 
 
@@ -61,7 +71,9 @@ def readable_values(document):
 
     return {
         **{
-            name: value.isoformat() if name in ("period_start", "period_end", "document_date") and value else value
+            name: value.isoformat()
+            if name in ("period_start", "period_end", "document_date") and value
+            else value
             for name, value in current_values(document).items()
         },
         "direction": reference(document.direction),
@@ -83,10 +95,14 @@ def apply(document, actor, key, data, reason):
     new = set(data["identifiers"])
     if old - new:
         document.identifiers.filter(value__in=old - new).delete()
-    DocumentIdentifier.objects.bulk_create([
-        DocumentIdentifier(document=document, value=value, normalized=normalized_identifier(value))
-        for value in sorted(new - old)
-    ])
+    DocumentIdentifier.objects.bulk_create(
+        [
+            DocumentIdentifier(
+                document=document, value=value, normalized=normalized_identifier(value)
+            )
+            for value in sorted(new - old)
+        ]
+    )
     after = readable_values(document)
     changes = {
         name: {"old": value, "new": after[name]}
@@ -94,7 +110,10 @@ def apply(document, actor, key, data, reason):
         if name not in ("direction_id", "document_type_id") and value != after[name]
     }
     DocumentEvent.objects.create(
-        document=document, actor=actor, command_key=key, text=reason,
+        document=document,
+        actor=actor,
+        command_key=key,
+        text=reason,
         kind=DocumentEventKind.METADATA_CHANGED,
         details={"changes": changes},
     )
@@ -106,8 +125,10 @@ def correct(actor, document_id, key, revision, data, reason):
     if not reason or len(reason) > 2000:
         raise ValidationError("Укажите причину исправления до 2000 символов.")
     data = {
-        **data, "identifiers": sorted(set(data["identifiers"])),
-        "organizations": sorted(set(data["organizations"])), "sites": sorted(set(data["sites"])),
+        **data,
+        "identifiers": sorted(set(data["identifiers"])),
+        "organizations": sorted(set(data["organizations"])),
+        "sites": sorted(set(data["sites"])),
     }
     actor, document = locked_document(actor, document_id)
     check_revision(document, revision)
@@ -120,6 +141,8 @@ def correct(actor, document_id, key, revision, data, reason):
         apply(document, actor, key, data, reason)
     except IntegrityError as exc:
         if work_services.is_unique_violation(exc, "documents_documentevent_command_key_key"):
-            raise services.ArchiveConflict("Ключ исправления уже использован для другого запроса.") from exc
+            raise services.ArchiveConflict(
+                "Ключ исправления уже использован для другого запроса."
+            ) from exc
         raise
     return True

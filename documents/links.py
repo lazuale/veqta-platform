@@ -18,8 +18,12 @@ from .models import Document
 
 
 def lock_document(document_id):
-    return Document.objects.select_for_update(of=("self",)).select_related("document_type").get(
-        pk=document_id,
+    return (
+        Document.objects.select_for_update(of=("self",))
+        .select_related("document_type")
+        .get(
+            pk=document_id,
+        )
     )
 
 
@@ -30,8 +34,10 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     if reason is None:
         raise ValidationError("Укажите основание исправления.")
     works = {
-        work.pk: work for work in Work.objects.select_for_update()
-        .filter(pk__in=[work_id, target_id]).order_by("pk")
+        work.pk: work
+        for work in Work.objects.select_for_update()
+        .filter(pk__in=[work_id, target_id])
+        .order_by("pk")
     }
     if work_id not in works or target_id not in works:
         raise ValidationError("Выбранная работа недоступна.")
@@ -44,14 +50,23 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     current = WorkDocument.objects.filter(work=work, document=document, pk=link_id).first()
     if current is None or (work_id == target_id and current.role == role):
         raise services.ArchiveConflict("Связь уже исправлена или назначение совпадает.")
-    if work_id != target_id and not WorkDocument.objects.filter(work=work, document=document).exclude(
-        pk=current.pk,
-    ).exists() and (
-        WorkEventDocument.objects.filter(
-            event__work=work, document=document,
-            event__kind__in=[EventKind.COMPLETED, EventKind.DOCUMENT_HISTORICAL],
-        ).exists()
-        or RequestEntryDocument.objects.filter(entry__request__work=work, document=document).exists()
+    if (
+        work_id != target_id
+        and not WorkDocument.objects.filter(work=work, document=document)
+        .exclude(
+            pk=current.pk,
+        )
+        .exists()
+        and (
+            WorkEventDocument.objects.filter(
+                event__work=work,
+                document=document,
+                event__kind__in=[EventKind.COMPLETED, EventKind.DOCUMENT_HISTORICAL],
+            ).exists()
+            or RequestEntryDocument.objects.filter(
+                entry__request__work=work, document=document
+            ).exists()
+        )
     ):
         raise services.ArchiveConflict("Оригинал зафиксирован в истории этой работы.")
 
@@ -65,12 +80,24 @@ def correct_link(actor, work_id, document_id, link_id, target_id, role, key, rea
     if target.pk != work.pk and created:
         services.bump_link_revision(target)
     services.linked_event(
-        work, document, actor, EventKind.DOCUMENT_DETACHED, current.role,
-        key=key, text=reason, changes=changes,
+        work,
+        document,
+        actor,
+        EventKind.DOCUMENT_DETACHED,
+        current.role,
+        key=key,
+        text=reason,
+        changes=changes,
     )
     if target.pk != work.pk and created:
         services.linked_event(
-            target, document, actor, EventKind.DOCUMENT_ATTACHED, role, text=reason, changes=changes,
+            target,
+            document,
+            actor,
+            EventKind.DOCUMENT_ATTACHED,
+            role,
+            text=reason,
+            changes=changes,
         )
 
 
@@ -89,5 +116,11 @@ def add_historical(actor, work_id, document_id, key, note):
     if created:
         services.bump_link_revision(work)
     services.linked_event(
-        work, document, actor, EventKind.DOCUMENT_HISTORICAL, role, key=key, text=note,
+        work,
+        document,
+        actor,
+        EventKind.DOCUMENT_HISTORICAL,
+        role,
+        key=key,
+        text=note,
     )

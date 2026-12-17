@@ -21,15 +21,21 @@ class ControlTests(TestCase):
     def setUpTestData(cls):
         user_model = get_user_model()
         cls.manager = user_model.objects.create_user(username="manager")
-        cls.manager.user_permissions.add(Permission.objects.get(codename="manage_work", content_type__app_label="work"))
+        cls.manager.user_permissions.add(
+            Permission.objects.get(codename="manage_work", content_type__app_label="work")
+        )
         cls.worker = user_model.objects.create_user(username="worker")
         cls.staff = user_model.objects.create_user(username="staff", is_staff=True)
         cls.former = user_model.objects.create_user(username="former", is_active=False)
         cls.direction = Direction.objects.get(code="waybills")
-        cls.inactive_direction = Direction.objects.create(code="disused", name="Прежнее направление", is_active=False)
+        cls.inactive_direction = Direction.objects.create(
+            code="disused", name="Прежнее направление", is_active=False
+        )
         cls.operation = Operation.objects.get(code="correction")
         cls.org = Organization.objects.create(code="control_org", name="Основная организация")
-        cls.other_org = Organization.objects.create(code="another_org", name="Дополнительная организация")
+        cls.other_org = Organization.objects.create(
+            code="another_org", name="Дополнительная организация"
+        )
         cls.site = Site.objects.create(code="control_site", name="Участок контроля")
         cls.other_site = Site.objects.create(code="another_site", name="Второй участок")
 
@@ -39,17 +45,32 @@ class ControlTests(TestCase):
         self.client.force_login(self.manager)
 
     def work(self, **fields):
-        return Work.objects.create(**{
-            "direction": self.direction, "operation": self.operation, "created_by": self.manager,
-            "assignee": self.worker, "subject": "Сверка", **fields,
-        })
+        return Work.objects.create(
+            **{
+                "direction": self.direction,
+                "operation": self.operation,
+                "created_by": self.manager,
+                "assignee": self.worker,
+                "subject": "Сверка",
+                **fields,
+            }
+        )
 
     def obligation(self, work, due_on, **fields):
-        return Request.objects.create(work=work, created_by=self.manager, subject="Ответ", recipient="Участок",
-                                      initial_due_on=due_on, due_on=due_on, **fields)
+        return Request.objects.create(
+            work=work,
+            created_by=self.manager,
+            subject="Ответ",
+            recipient="Участок",
+            initial_due_on=due_on,
+            due_on=due_on,
+            **fields,
+        )
 
     def reminder(self, work, instant, **fields):
-        return Reminder.objects.create(work=work, created_by=self.manager, remind_at=instant, **fields)
+        return Reminder.objects.create(
+            work=work, created_by=self.manager, remind_at=instant, **fields
+        )
 
     def view(self, name="control", **params):
         with patch.object(timezone, "now", return_value=self.now):
@@ -58,7 +79,11 @@ class ControlTests(TestCase):
         return response
 
     def metrics(self, response):
-        return {entry["key"]: entry["count"] for group in response.context["indicators"] for entry in group}
+        return {
+            entry["key"]: entry["count"]
+            for group in response.context["indicators"]
+            for entry in group
+        }
 
     def events(self, response):
         return {entry["key"]: entry["count"] for entry in response.context["movement"]}
@@ -70,7 +95,9 @@ class ControlTests(TestCase):
             self.assertNotContains(self.client.get(reverse("home")), 'href="/control/"')
             self.assertEqual(self.client.get(reverse("control")).status_code, 403)
             for metric in ("completed", "late_work"):
-                self.assertEqual(self.client.get(reverse("control_facts"), {"metric": metric}).status_code, 403)
+                self.assertEqual(
+                    self.client.get(reverse("control_facts"), {"metric": metric}).status_code, 403
+                )
         self.client.logout()
         self.assertRedirects(self.client.get(reverse("control")), "/login/?next=/control/")
 
@@ -80,29 +107,52 @@ class ControlTests(TestCase):
         overdue.organizations.set([self.org, self.other_org])
         overdue.sites.set([self.site, self.other_site])
         unassigned = self.work(assignee=None)
-        inactive = self.work(direction=self.inactive_direction, assignee=self.former, due_on=self.today)
-        cancelled = self.work(status="cancelled", cancellation_kind="unnecessary", closed_by=self.manager,
-                              closed_at=self.now, due_on=before)
+        inactive = self.work(
+            direction=self.inactive_direction, assignee=self.former, due_on=self.today
+        )
+        cancelled = self.work(
+            status="cancelled",
+            cancellation_kind="unnecessary",
+            closed_by=self.manager,
+            closed_at=self.now,
+            due_on=before,
+        )
         self.obligation(overdue, before)
         self.obligation(overdue, before)
         self.obligation(unassigned, before)
         self.obligation(inactive, self.today)
-        self.obligation(inactive, before, status="fulfilled", closed_at=self.now, closed_by=self.manager)
+        self.obligation(
+            inactive, before, status="fulfilled", closed_at=self.now, closed_by=self.manager
+        )
         self.reminder(overdue, self.now)
         self.reminder(inactive, self.now + timedelta(microseconds=1))
-        self.reminder(overdue, self.now, resolved_at=self.now, resolved_by=self.manager, resolution="done")
+        self.reminder(
+            overdue, self.now, resolved_at=self.now, resolved_by=self.manager, resolution="done"
+        )
         self.reminder(cancelled, self.now)
         expected = {
-            "open_work": 3, "late_work": 1, "today_work": 1, "undated_work": 1, "unassigned_work": 1,
-            "inactive_work": 1, "critical_work": 1, "waiting_request": 4, "late_request": 3,
-            "today_request": 1, "active_reminder": 2, "due_reminder": 1,
+            "open_work": 3,
+            "late_work": 1,
+            "today_work": 1,
+            "undated_work": 1,
+            "unassigned_work": 1,
+            "inactive_work": 1,
+            "critical_work": 1,
+            "waiting_request": 4,
+            "late_request": 3,
+            "today_request": 1,
+            "active_reminder": 2,
+            "due_reminder": 1,
         }
         overview = self.view()
         self.assertEqual(self.metrics(overview), expected)
         self.assertContains(overview, self.inactive_direction.name)
         self.assertContains(overview, self.former.username)
         self.assertContains(overview, "Не назначен")
-        for section, columns in (("directions", DIRECTION_COLUMNS), ("assignees", ASSIGNEE_COLUMNS)):
+        for section, columns in (
+            ("directions", DIRECTION_COLUMNS),
+            ("assignees", ASSIGNEE_COLUMNS),
+        ):
             rows = overview.context[section]
             for index, key in enumerate(columns):
                 self.assertEqual(sum(row["cells"][index]["count"] for row in rows), expected[key])
@@ -123,37 +173,81 @@ class ControlTests(TestCase):
     def test_movement_counts_transitions_and_uses_moscow_recording_interval(self):
         work = self.work()
         start = datetime(2026, 11, 30, 21, 0, tzinfo=UTC)
+
         def event(kind, instant, **values):
-            return WorkEvent.objects.create(work=work, actor=self.manager, kind=kind, recorded_at=instant, **values)
+            return WorkEvent.objects.create(
+                work=work, actor=self.manager, kind=kind, recorded_at=instant, **values
+            )
 
         event(EventKind.REGISTERED, start)
-        first = event(EventKind.COMPLETED, start + timedelta(days=2), occurred_on=date(2026, 11, 28))
+        first = event(
+            EventKind.COMPLETED, start + timedelta(days=2), occurred_on=date(2026, 11, 28)
+        )
         event(EventKind.REOPENED, start + timedelta(days=3), text="Возврат к работе")
-        second = event(EventKind.COMPLETED, start + timedelta(days=5), occurred_on=date(2026, 12, 3))
-        event(EventKind.CANCELLED, start + timedelta(days=6), text="Утрата необходимости",
-              details={"cancellation_kind": "unnecessary"})
-        event(EventKind.CANCELLED, start + timedelta(days=7), text="Дубль",
-              details={"cancellation_kind": "erroneous"})
+        second = event(
+            EventKind.COMPLETED, start + timedelta(days=5), occurred_on=date(2026, 12, 3)
+        )
+        event(
+            EventKind.CANCELLED,
+            start + timedelta(days=6),
+            text="Утрата необходимости",
+            details={"cancellation_kind": "unnecessary"},
+        )
+        event(
+            EventKind.CANCELLED,
+            start + timedelta(days=7),
+            text="Дубль",
+            details={"cancellation_kind": "erroneous"},
+        )
         event(EventKind.CANCELLED, start + timedelta(days=8), text="Старая отмена")
-        event(EventKind.CANCELLED, start + timedelta(days=9), text="Неизвестный тип",
-              details={"cancellation_kind": "legacy"})
-        event(EventKind.CANCELLED, start - timedelta(microseconds=1), text="До месяца",
-              details={"cancellation_kind": "unnecessary"})
+        event(
+            EventKind.CANCELLED,
+            start + timedelta(days=9),
+            text="Неизвестный тип",
+            details={"cancellation_kind": "legacy"},
+        )
+        event(
+            EventKind.CANCELLED,
+            start - timedelta(microseconds=1),
+            text="До месяца",
+            details={"cancellation_kind": "unnecessary"},
+        )
         event(EventKind.COMPLETED, start + timedelta(days=31), occurred_on=date(2026, 12, 31))
-        WorkEvent.objects.bulk_create([WorkEvent(work=work, actor=self.manager, kind=EventKind.COMMENT,
-                                                recorded_at=self.now + timedelta(seconds=index), text="Поздняя заметка")
-                                       for index in range(35)])
+        WorkEvent.objects.bulk_create(
+            [
+                WorkEvent(
+                    work=work,
+                    actor=self.manager,
+                    kind=EventKind.COMMENT,
+                    recorded_at=self.now + timedelta(seconds=index),
+                    text="Поздняя заметка",
+                )
+                for index in range(35)
+            ]
+        )
         default = self.view()
-        self.assertEqual(self.events(default), {
-            "registered": 1, "completed": 2, "cancelled_unnecessary": 1, "cancelled_erroneous": 1,
-            "cancelled_unknown": 2, "reopened": 1,
-        })
+        self.assertEqual(
+            self.events(default),
+            {
+                "registered": 1,
+                "completed": 2,
+                "cancelled_unnecessary": 1,
+                "cancelled_erroneous": 1,
+                "cancelled_unknown": 2,
+                "reopened": 1,
+            },
+        )
         other_period = self.view(start="2026-11-01", end="2026-11-30")
         self.assertEqual(self.events(other_period)["cancelled_unnecessary"], 1)
         self.assertEqual(sum(self.events(other_period).values()), 1)
         self.assertEqual(self.metrics(default), self.metrics(other_period))
-        detail = self.view("control_facts", metric="completed", start="2026-12-01", end="2026-12-31",
-                           assignee=work.assignee_id)
+        detail = self.view(
+            "control_facts",
+            metric="completed",
+            start="2026-12-01",
+            end="2026-12-31",
+            assignee=work.assignee_id,
+        )
         self.assertEqual([row["item"].pk for row in detail.context["page"]], [second.pk, first.pk])
         self.assertContains(detail, "28.11.2026")
         self.assertContains(detail, f"Текущий контекст Work: {work.direction} · {work.subject}")
@@ -170,13 +264,17 @@ class ControlTests(TestCase):
             self.view()
         for index in range(20):
             member = get_user_model().objects.create_user(username=f"worker-{index}")
-            direction = Direction.objects.create(code=f"control_{index}", name=f"Направление {index}")
+            direction = Direction.objects.create(
+                code=f"control_{index}", name=f"Направление {index}"
+            )
             work = self.work(assignee=member, direction=direction)
             self.obligation(work, self.today)
             self.reminder(work, self.now)
         with CaptureQueriesContext(connection) as many:
             response = self.view()
         self.assertEqual(len(few), len(many))
-        self.assertEqual(sum("UNION ALL" in query["sql"] and "GROUP BY" in query["sql"] for query in many), 1)
+        self.assertEqual(
+            sum("UNION ALL" in query["sql"] and "GROUP BY" in query["sql"] for query in many), 1
+        )
         self.assertEqual(len(response.context["assignees"]), 15)
         self.assertEqual(len(self.view(assignees=2).context["assignees"]), 6)

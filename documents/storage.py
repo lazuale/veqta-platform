@@ -16,7 +16,8 @@ DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 INVALID_COMPONENT = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 RESERVED = re.compile(
-    r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$", re.IGNORECASE,
+    r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$",
+    re.IGNORECASE,
 )
 MAX_PATH_UNITS = 220
 CHUNK_SIZE = 1024 * 1024
@@ -37,8 +38,10 @@ def windows_units(text):
 def archive_parts(path):
     parts = path.split("/")
     if windows_units(path) > MAX_PATH_UNITS or any(
-        not part or part != unicodedata.normalize("NFC", part)
-        or part.endswith((".", " ")) or INVALID_COMPONENT.search(part)
+        not part
+        or part != unicodedata.normalize("NFC", part)
+        or part.endswith((".", " "))
+        or INVALID_COMPONENT.search(part)
         or RESERVED.fullmatch(part.split(".")[0].rstrip())
         for part in parts
     ):
@@ -76,19 +79,28 @@ def archive_path(key, data, classifiers, date):
     suffix = Path(data["original_filename"]).suffix
     extension = safe_component(suffix)
     extension = f".{extension}" if extension else ""
-    stem = safe_component("_".join(filter(None, (
-        str(classifiers["document_type"][0]), data["subject"],
-        str(organization[0]) if len(organization) == 1 else "",
-        str(classifiers["sites"][0]) if len(classifiers["sites"]) == 1 else "",
-        period, data["number"],
-    ))))
+    stem = safe_component(
+        "_".join(
+            filter(
+                None,
+                (
+                    str(classifiers["document_type"][0]),
+                    data["subject"],
+                    str(organization[0]) if len(organization) == 1 else "",
+                    str(classifiers["sites"][0]) if len(classifiers["sites"]) == 1 else "",
+                    period,
+                    data["number"],
+                ),
+            )
+        )
+    )
     directory = "/".join(folders)
     tail = f"_{key.hex}{extension}"
     budget = MAX_PATH_UNITS - windows_units(f"{directory}/{tail}")
     if budget < 1:
         raise ValidationError("Расширение файла слишком длинное для архивного пути.")
     # Slice in Windows path units without leaving an unpaired surrogate.
-    stem = stem.encode("utf-16-le")[:2 * budget].decode("utf-16-le", errors="ignore")
+    stem = stem.encode("utf-16-le")[: 2 * budget].decode("utf-16-le", errors="ignore")
     result = f"{directory}/{safe_component(stem)}{tail}"
     archive_parts(result)
     return result
@@ -138,7 +150,8 @@ def storage_roots():
         info = os.fstat(staging_fd)
         archive_info = os.fstat(archive_fd)
         if (
-            info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700
+            info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700
             or os.path.samestat(info, archive_info)
         ):
             raise ArchiveError("Временный каталог должен принадлежать службе и иметь режим 0700.")
@@ -176,7 +189,8 @@ def verify(stream, size, sha256):
 
 def inspect_upload(upload):
     if (
-        not upload.name.strip() or len(upload.name) > 255
+        not upload.name.strip()
+        or len(upload.name) > 255
         or re.search(r"[/\\\x00-\x1f]", upload.name)
     ):
         raise ValidationError("Недопустимое исходное имя файла.")
@@ -199,10 +213,15 @@ def stage_upload(staging, name, upload, size, digest):
         pass
     else:
         with existing:
-            raise ArchiveError("В staging уже есть файл этой попытки. Требуется операторская сверка.")
+            raise ArchiveError(
+                "В staging уже есть файл этой попытки. Требуется операторская сверка."
+            )
     temporary = f"{uuid4().hex}.part"
     fd = os.open(
-        temporary, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=staging,
+        temporary,
+        os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW,
+        0o600,
+        dir_fd=staging,
     )
     with os.fdopen(fd, "w+b") as output:
         try:
@@ -238,7 +257,10 @@ def published_original(archive, staging, operation):
             assert_identity(staging, source_name, source)
             with suppress(FileExistsError):
                 os.link(
-                    source_name, name, src_dir_fd=staging, dst_dir_fd=destination,
+                    source_name,
+                    name,
+                    src_dir_fd=staging,
+                    dst_dir_fd=destination,
                     follow_symlinks=False,
                 )
             try:
@@ -255,7 +277,10 @@ def published_original(archive, staging, operation):
 def clean_staging(archive, staging, operation):
     *folders, name = archive_parts(operation.target_path)
     staged_name = operation.id.hex
-    with directory(folders, parent=archive) as destination, open_regular(destination, name) as original:
+    with (
+        directory(folders, parent=archive) as destination,
+        open_regular(destination, name) as original,
+    ):
         verify(original, operation.size_bytes, operation.sha256)
         try:
             staged = open_regular(staging, staged_name)

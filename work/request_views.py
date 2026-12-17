@@ -40,8 +40,12 @@ def requests_with_sent(queryset):
 
 
 def request_location(work_id, request_id, *, query=None, contact=None):
-    return reverse("work:detail", args=[work_id], query={**(query or {}), "request": request_id},
-                   fragment=f"contact-{contact}" if contact else f"request-{request_id}")
+    return reverse(
+        "work:detail",
+        args=[work_id],
+        query={**(query or {}), "request": request_id},
+        fragment=f"contact-{contact}" if contact else f"request-{request_id}",
+    )
 
 
 @login_required
@@ -49,8 +53,11 @@ def request_location(work_id, request_id, *, query=None, contact=None):
 def index(request):
     today = timezone.localdate()
     form = RequestFilterForm(request.GET or {"status": RequestStatus.WAITING, "scope": "all"})
-    queryset = requests_with_sent(Request.objects.select_related("work__direction", "work__assignee")).order_by(
-        "due_on", "pk",
+    queryset = requests_with_sent(
+        Request.objects.select_related("work__direction", "work__assignee")
+    ).order_by(
+        "due_on",
+        "pk",
     )
     if form.is_valid():
         values = form.cleaned_data
@@ -61,20 +68,36 @@ def index(request):
             queryset = queryset.filter(work__assignee=request.user)
         if values["due"]:
             queryset = queryset.filter(status=RequestStatus.WAITING)
-            queryset = queryset.filter(due_on__lt=today) if values["due"] == "overdue" else queryset.filter(due_on=today)
+            queryset = (
+                queryset.filter(due_on__lt=today)
+                if values["due"] == "overdue"
+                else queryset.filter(due_on=today)
+            )
         queryset = filter_context(queryset, values, parent="work")
         if values["identifier"]:
-            queryset = queryset.filter(work__in=Work.objects.filter(**identifier_condition(
-                WorkIdentifier, "work", [normalized_identifier(values["identifier"])],
-            )))
+            queryset = queryset.filter(
+                work__in=Work.objects.filter(
+                    **identifier_condition(
+                        WorkIdentifier,
+                        "work",
+                        [normalized_identifier(values["identifier"])],
+                    )
+                )
+            )
     else:
         queryset = queryset.none()
     params = request.GET.copy()
     params.pop("page", None)
-    return render(request, "work/request_index.html", {
-        "form": form, "today": today, "page": Paginator(queryset, 50).get_page(request.GET.get("page")),
-        "params": params.urlencode(),
-    })
+    return render(
+        request,
+        "work/request_index.html",
+        {
+            "form": form,
+            "today": today,
+            "page": Paginator(queryset, 50).get_page(request.GET.get("page")),
+            "params": params.urlencode(),
+        },
+    )
 
 
 @login_required
@@ -92,19 +115,30 @@ def register(request, pk):
         if form.is_valid():
             try:
                 obligation = request_services.register(
-                    request.user, pk, form.cleaned_data["command_key"], **form.payload(),
+                    request.user,
+                    pk,
+                    form.cleaned_data["command_key"],
+                    **form.payload(),
                 )
             except ValidationError as exc:
                 form.add_error(None, exc)
                 status = 409
             else:
                 return redirect(request_location(pk, obligation.pk))
-    return render(request, "work/request_action.html", {
-        "work": work, "form": form, "title": "Зафиксировать исходящий запрос",
-        "show_archive": True,
-        "unavailable": "Зарегистрировать запрос можно в открытой работе."
-        if (not post or navigating) and status == 409 else "",
-    }, status=status)
+    return render(
+        request,
+        "work/request_action.html",
+        {
+            "work": work,
+            "form": form,
+            "title": "Зафиксировать исходящий запрос",
+            "show_archive": True,
+            "unavailable": "Зарегистрировать запрос можно в открытой работе."
+            if (not post or navigating) and status == 409
+            else "",
+        },
+        status=status,
+    )
 
 
 CONTACT_ACTIONS = {
@@ -124,7 +158,9 @@ CHANGE_ACTIONS = {
 def action(request, pk, request_pk, action_name):
     if action_name not in CONTACT_ACTIONS and action_name not in CHANGE_ACTIONS:
         raise Http404
-    obligation = get_object_or_404(Request.objects.select_related("work"), pk=request_pk, work_id=pk)
+    obligation = get_object_or_404(
+        Request.objects.select_related("work"), pk=request_pk, work_id=pk
+    )
     work = obligation.work
     post = request.method == "POST"
     contact = action_name in CONTACT_ACTIONS
@@ -140,9 +176,13 @@ def action(request, pk, request_pk, action_name):
         if not contact and not services.can_manage(request.user, work):
             raise PermissionDenied
         if action_name in ("repeat", "due", "cancel"):
-            unavailable = work.status != WorkStatus.OPEN or obligation.status != RequestStatus.WAITING
+            unavailable = (
+                work.status != WorkStatus.OPEN or obligation.status != RequestStatus.WAITING
+            )
         elif action_name == "reopen":
-            unavailable = work.status != WorkStatus.OPEN or obligation.status != RequestStatus.FULFILLED
+            unavailable = (
+                work.status != WorkStatus.OPEN or obligation.status != RequestStatus.FULFILLED
+            )
         if unavailable:
             unavailable = "Действие недоступно в текущем состоянии запроса."
             status = 409
@@ -152,15 +192,28 @@ def action(request, pk, request_pk, action_name):
             try:
                 command = request_services.contact if contact else request_services.change
                 command(
-                    request.user, pk, request_pk, form.cleaned_data["command_key"],
-                    kind=kind, **form.payload(),
+                    request.user,
+                    pk,
+                    request_pk,
+                    form.cleaned_data["command_key"],
+                    kind=kind,
+                    **form.payload(),
                 )
             except ValidationError as exc:
                 form.add_error(None, exc)
                 status = 409
             else:
                 return redirect(request_location(pk, request_pk))
-    return render(request, "work/request_action.html", {
-        "work": work, "obligation": obligation, "form": form, "title": title,
-        "show_archive": contact, "unavailable": unavailable,
-    }, status=status)
+    return render(
+        request,
+        "work/request_action.html",
+        {
+            "work": work,
+            "obligation": obligation,
+            "form": form,
+            "title": title,
+            "show_archive": contact,
+            "unavailable": unavailable,
+        },
+        status=status,
+    )

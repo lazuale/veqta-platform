@@ -13,17 +13,33 @@ PERIOD_FIELDS = ("period_start", "period_end")
 
 
 class ContextFilterForm(forms.Form):
-    direction = forms.ModelChoiceField(label="Направление", queryset=Direction.objects.all(), required=False)
-    organization = forms.ModelChoiceField(label="Организация", queryset=Organization.objects.all(), required=False)
+    direction = forms.ModelChoiceField(
+        label="Направление", queryset=Direction.objects.all(), required=False
+    )
+    organization = forms.ModelChoiceField(
+        label="Организация", queryset=Organization.objects.all(), required=False
+    )
     site = forms.ModelChoiceField(label="Участок", queryset=Site.objects.all(), required=False)
-    period_from = forms.DateField(label="Отчётный период с", required=False, input_formats=["%Y-%m-%d"],
-                                  widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
-    period_to = forms.DateField(label="Отчётный период по", required=False, input_formats=["%Y-%m-%d"],
-                                widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
+    period_from = forms.DateField(
+        label="Отчётный период с",
+        required=False,
+        input_formats=["%Y-%m-%d"],
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+    )
+    period_to = forms.DateField(
+        label="Отчётный период по",
+        required=False,
+        input_formats=["%Y-%m-%d"],
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+    )
 
     def clean(self):
         data = super().clean()
-        if data.get("period_from") and data.get("period_to") and data["period_from"] > data["period_to"]:
+        if (
+            data.get("period_from")
+            and data.get("period_to")
+            and data["period_from"] > data["period_to"]
+        ):
             self.add_error("period_to", "Конец периода должен быть не раньше начала.")
         return data
 
@@ -36,11 +52,22 @@ def filter_context(queryset, data, *, parent=""):
         queryset = queryset.filter(**{prefix("direction"): data["direction"]})
     for field, relation in (("organization", "organizations"), ("site", "sites")):
         if data.get(field):
-            model = queryset.model._meta.get_field(parent).related_model if parent else queryset.model
+            model = (
+                queryset.model._meta.get_field(parent).related_model if parent else queryset.model
+            )
             through = getattr(model, relation).through
-            queryset = queryset.filter(Exists(through.objects.filter(**{
-                f"{model._meta.model_name}_id": OuterRef(f"{parent}_id" if parent else "pk"), field: data[field],
-            })))
+            queryset = queryset.filter(
+                Exists(
+                    through.objects.filter(
+                        **{
+                            f"{model._meta.model_name}_id": OuterRef(
+                                f"{parent}_id" if parent else "pk"
+                            ),
+                            field: data[field],
+                        }
+                    )
+                )
+            )
     if data.get("period_from"):
         queryset = queryset.filter(**{prefix("period_end__gte"): data["period_from"]})
     if data.get("period_to"):
@@ -70,7 +97,8 @@ def lock_choices(model, ids, existing=(), *, include_existing=False):
     wanted = set(ids)
     locked = wanted | set(existing) if include_existing else wanted
     items = [
-        item for item in model.objects.select_for_update().filter(pk__in=locked).order_by("pk")
+        item
+        for item in model.objects.select_for_update().filter(pk__in=locked).order_by("pk")
         if item.pk in wanted
     ]
     if len(items) != len(wanted) or any(
@@ -85,8 +113,10 @@ def locked_context(data, current=None, *, include_previous=False):
         raise ValidationError("Некорректный период.")
     return {
         name: lock_choices(
-            model, [data["direction_id"]] if name == "direction" else data[name],
-            classifier_ids(current, name), include_existing=include_previous,
+            model,
+            [data["direction_id"]] if name == "direction" else data[name],
+            classifier_ids(current, name),
+            include_existing=include_previous,
         )
         for name, model in CONTEXT_CLASSIFIERS
     }
@@ -105,7 +135,8 @@ class ContextFormFields:
 
     def date_widget(self, name):
         self.fields[name].widget = forms.DateInput(
-            format="%Y-%m-%d", attrs={"type": "date", "class": "form-control"},
+            format="%Y-%m-%d",
+            attrs={"type": "date", "class": "form-control"},
         )
 
     def clean(self):

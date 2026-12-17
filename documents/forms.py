@@ -19,8 +19,16 @@ class DocumentMetadataForm(ContextFormFields, BootstrapFields, forms.ModelForm):
     class Meta:
         model = Document
         fields = (
-            "direction", "organizations", "sites", "period_start", "period_end",
-            "subject", "document_type", "number", "document_date", "identifiers",
+            "direction",
+            "organizations",
+            "sites",
+            "period_start",
+            "period_end",
+            "subject",
+            "document_type",
+            "number",
+            "document_date",
+            "identifiers",
         )
 
     def __init__(self, *args, work=None, **kwargs):
@@ -34,9 +42,12 @@ class DocumentMetadataForm(ContextFormFields, BootstrapFields, forms.ModelForm):
         document_type.queryset = usable_choices(document_type.queryset, types)
         if work:
             self.initial.update(
-                direction=work.direction_id, organizations=classifier_ids(work, "organizations"),
-                sites=classifier_ids(work, "sites"), period_start=work.period_start,
-                period_end=work.period_end, subject=work.subject,
+                direction=work.direction_id,
+                organizations=classifier_ids(work, "organizations"),
+                sites=classifier_ids(work, "sites"),
+                period_start=work.period_start,
+                period_end=work.period_end,
+                subject=work.subject,
             )
 
     def document_payload(self):
@@ -48,16 +59,21 @@ class DocumentMetadataForm(ContextFormFields, BootstrapFields, forms.ModelForm):
 
 
 class OriginalForm(DocumentMetadataForm):
-    role = forms.ChoiceField(label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL)
+    role = forms.ChoiceField(
+        label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL
+    )
     original = forms.FileField(label="Файл")
-    confirm_duplicate = forms.BooleanField(label="Зарегистрировать как отдельный оригинал", required=False)
+    confirm_duplicate = forms.BooleanField(
+        label="Зарегистрировать как отдельный оригинал", required=False
+    )
 
     class Meta(DocumentMetadataForm.Meta):
         fields = (*DocumentMetadataForm.Meta.fields, "role", "original", "confirm_duplicate")
 
     def payload(self):
         return {
-            **self.context_payload(), **self.document_payload(),
+            **self.context_payload(),
+            **self.document_payload(),
             "confirm_duplicate": self.cleaned_data["confirm_duplicate"],
         }
 
@@ -71,8 +87,12 @@ def reason_field(label):
 
 class HistoricalOriginalForm(OriginalForm):
     note = reason_field("Пояснение к историческому дополнению")
-    role = forms.ChoiceField(choices=[(DocumentRole.MATERIAL, DocumentRole.MATERIAL.label)],
-                             initial=DocumentRole.MATERIAL, widget=forms.HiddenInput, required=False)
+    role = forms.ChoiceField(
+        choices=[(DocumentRole.MATERIAL, DocumentRole.MATERIAL.label)],
+        initial=DocumentRole.MATERIAL,
+        widget=forms.HiddenInput,
+        required=False,
+    )
 
     def document_payload(self):
         return {**super().document_payload(), "role": DocumentRole.MATERIAL}
@@ -86,9 +106,13 @@ class CorrectionForm(DocumentMetadataForm):
         # Use initial values instead of a bound ModelForm instance, which Django mutates on validation.
         super().__init__(*args, work=document, **kwargs)
         self.initial.update(
-            document_type=document.document_type_id, number=document.number,
-            document_date=document.document_date, revision=document.revision,
-            identifiers="\n".join(document.identifiers.order_by("value").values_list("value", flat=True)),
+            document_type=document.document_type_id,
+            number=document.number,
+            document_date=document.document_date,
+            revision=document.revision,
+            identifiers="\n".join(
+                document.identifiers.order_by("value").values_list("value", flat=True)
+            ),
         )
 
     def payload(self):
@@ -110,19 +134,22 @@ class LinkCorrectionForm(BootstrapFields, forms.Form):
 class AttachForm(BootstrapFields, forms.Form):
     revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     command_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
-    role = forms.ChoiceField(label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL)
+    role = forms.ChoiceField(
+        label="Назначение", choices=DocumentRole.choices, initial=DocumentRole.MATERIAL
+    )
 
 
 class ArchiveFilterForm(BootstrapFields, ContextFilterForm):
     document_type = forms.ModelChoiceField(
-        label="Вид документа", queryset=DocumentType.objects.all(), required=False,
+        label="Вид документа",
+        queryset=DocumentType.objects.all(),
+        required=False,
         empty_label="Все виды",
     )
     number = forms.CharField(label="Номер или идентификатор", required=False, max_length=255)
 
 
 class OriginalRowForm(OriginalForm):
-
     own_organizations = forms.BooleanField(label="Уточнить организации", required=False)
     own_sites = forms.BooleanField(label="Уточнить участки", required=False)
     own_period = forms.BooleanField(label="Уточнить отчётный период", required=False)
@@ -161,7 +188,9 @@ class OriginalFormSet(forms.BaseFormSet):
         expected = sum(bool(row.get("original")) for row in rows)
         received = sum(len(self.files.getlist(name)) for name in self.files)
         if expected != received:
-            raise forms.ValidationError("Для каждого выбранного файла нужна одна строка регистрации.")
+            raise forms.ValidationError(
+                "Для каждого выбранного файла нужна одна строка регистрации."
+            )
         keys = [row["command_key"] for row in rows]
         if len(set(keys)) != len(keys):
             raise forms.ValidationError("Две строки используют один ключ регистрации.")
@@ -175,8 +204,12 @@ class OriginalFormSet(forms.BaseFormSet):
 def original_formset(request):
     limit = settings.ARCHIVE_BATCH_MAX_FILES
     formset_class = forms.formset_factory(
-        OriginalRowForm, formset=OriginalFormSet, extra=1,
-        max_num=limit, absolute_max=limit, validate_max=True,
+        OriginalRowForm,
+        formset=OriginalFormSet,
+        extra=1,
+        max_num=limit,
+        absolute_max=limit,
+        validate_max=True,
     )
     if request.method != "POST":
         return formset_class(prefix="originals")
@@ -190,5 +223,6 @@ def original_formset(request):
 def selected_originals(formset):
     return [
         (form.cleaned_data["command_key"], form.payload(), form.cleaned_data["original"])
-        for form in formset if form.has_changed()
+        for form in formset
+        if form.has_changed()
     ]

@@ -41,7 +41,9 @@ class ArchiveFixture:
         self.staging = Path(temporary.name) / "staging"
         self.archive.mkdir()
         self.staging.mkdir(mode=0o700)
-        self.enterContext(self.settings(ARCHIVE_ROOT=self.archive, ARCHIVE_STAGING_ROOT=self.staging))
+        self.enterContext(
+            self.settings(ARCHIVE_ROOT=self.archive, ARCHIVE_STAGING_ROOT=self.staging)
+        )
 
         self.actor = get_user_model().objects.create_user(username="employee")
         self.direction = Direction.objects.create(code="archive_test", name="Архив")
@@ -52,8 +54,7 @@ class ArchiveFixture:
             for index in (1, 2)
         ]
         self.sites = [
-            Site.objects.create(code=f"site_{index}", name=f"Участок {index}")
-            for index in (1, 2)
+            Site.objects.create(code=f"site_{index}", name=f"Участок {index}") for index in (1, 2)
         ]
         self.period_start = date(2026, 11, 1)
         self.period_end = date(2026, 11, 30)
@@ -64,9 +65,13 @@ class ArchiveFixture:
 
     def make_work(self):
         return Work.objects.create(
-            direction=self.direction, operation=self.operation, created_by=self.actor,
-            assignee=self.actor, subject="Проверка оригинала",
-            period_start=self.period_start, period_end=self.period_end,
+            direction=self.direction,
+            operation=self.operation,
+            created_by=self.actor,
+            assignee=self.actor,
+            subject="Проверка оригинала",
+            period_start=self.period_start,
+            period_end=self.period_end,
         )
 
     def data(self, **overrides):
@@ -75,15 +80,23 @@ class ArchiveFixture:
             "document_type_id": self.document_type.pk,
             "organizations": [item.pk for item in self.organizations],
             "sites": [item.pk for item in self.sites],
-            "period_start": self.period_start, "period_end": self.period_end,
-            "document_date": None, "subject": self.work.subject, "number": "А-001",
-            "role": "basis", "identifiers": ["А-001"], "confirm_duplicate": False,
+            "period_start": self.period_start,
+            "period_end": self.period_end,
+            "document_date": None,
+            "subject": self.work.subject,
+            "number": "А-001",
+            "role": "basis",
+            "identifiers": ["А-001"],
+            "confirm_duplicate": False,
             **overrides,
         }
 
     def upload(self, key=None, *, content=CONTENT, **overrides):
         document = services.register(
-            self.actor, self.work.pk, key or uuid4(), self.data(**overrides),
+            self.actor,
+            self.work.pk,
+            key or uuid4(),
+            self.data(**overrides),
             SimpleUploadedFile("Акт.pdf", content),
         )
         self.work.refresh_from_db()
@@ -99,7 +112,8 @@ class ArchiveFixture:
         data["identifiers"] = "\n".join(data["identifiers"])
         data.pop("document_date")
         return {
-            **data, "command_key": str(key),
+            **data,
+            "command_key": str(key),
             "original": SimpleUploadedFile("Акт.pdf", CONTENT),
         }
 
@@ -112,7 +126,9 @@ class ArchiveFixture:
                 self.upload(key)
         else:
             with (
-                patch("documents.storage.clean_staging", side_effect=OSError("cleanup interrupted")),
+                patch(
+                    "documents.storage.clean_staging", side_effect=OSError("cleanup interrupted")
+                ),
                 self.assertLogs("documents.services", level="ERROR"),
             ):
                 self.upload(key)
@@ -122,15 +138,28 @@ class ArchiveFixture:
 class ArchiveTests(ArchiveFixture, TransactionTestCase):
     def test_registration_inherits_complete_context_and_keeps_independent_snapshot(self):
         form = self.client.get(self.upload_url()).context["form"]
-        for field in ("direction", "organizations", "sites", "period_start", "period_end", "subject"):
-            self.assertEqual(form.initial[field], {
-                "direction": self.direction.pk,
-                "organizations": [item.pk for item in self.organizations],
-                "sites": [item.pk for item in self.sites],
-                "period_start": self.period_start, "period_end": self.period_end,
-                "subject": self.work.subject,
-            }[field])
-        response = self.client.post(self.upload_url(), self.form_data(uuid4(), subject="Архивное уточнение"))
+        for field in (
+            "direction",
+            "organizations",
+            "sites",
+            "period_start",
+            "period_end",
+            "subject",
+        ):
+            self.assertEqual(
+                form.initial[field],
+                {
+                    "direction": self.direction.pk,
+                    "organizations": [item.pk for item in self.organizations],
+                    "sites": [item.pk for item in self.sites],
+                    "period_start": self.period_start,
+                    "period_end": self.period_end,
+                    "subject": self.work.subject,
+                }[field],
+            )
+        response = self.client.post(
+            self.upload_url(), self.form_data(uuid4(), subject="Архивное уточнение")
+        )
         self.assertRedirects(response, reverse("work:detail", args=[self.work.pk]))
         document = Document.objects.get()
         self.assertEqual(document.subject, "Архивное уточнение")
@@ -151,7 +180,9 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(document.subject, "Архивное уточнение")
         self.assertEqual(list(document.organizations.all()), self.organizations)
         self.assertEqual(list(document.sites.all()), self.sites)
-        self.assertContains(self.client.get(reverse("documents:detail", args=[document.pk])), "Архивное уточнение")
+        self.assertContains(
+            self.client.get(reverse("documents:detail", args=[document.pk])), "Архивное уточнение"
+        )
 
     def test_used_key_rejects_identical_and_changed_parameters_or_bytes(self):
         key = uuid4()
@@ -221,17 +252,24 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
 
         def attempt(actor, item, key):
             try:
-                services.register(actor, item.pk, key, self.data(), SimpleUploadedFile("race.pdf", CONTENT))
+                services.register(
+                    actor, item.pk, key, self.data(), SimpleUploadedFile("race.pdf", CONTENT)
+                )
                 return True
             except services.ArchiveConflict:
                 return False
             finally:
                 connections.close_all()
 
-        with patch.object(storage, "stage_upload", side_effect=synchronize), ThreadPoolExecutor(max_workers=2) as pool:
+        with (
+            patch.object(storage, "stage_upload", side_effect=synchronize),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
             jobs = [
                 pool.submit(attempt, actor, item, key)
-                for (actor, item), key in zip(((self.actor, self.work), (other, work)), keys, strict=True)
+                for (actor, item), key in zip(
+                    ((self.actor, self.work), (other, work)), keys, strict=True
+                )
             ]
             self.assertCountEqual([job.result(timeout=15) for job in jobs], [True, False])
         self.assertEqual(Document.objects.count(), 1)
@@ -243,15 +281,26 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         document = self.upload(key)
         other = get_user_model().objects.create_user(username="other-publisher")
         with self.assertRaisesMessage(services.ArchiveConflict, "другого запроса"):
-            services.register(other, self.work.pk, key, self.data(), SimpleUploadedFile("other.pdf", CONTENT))
+            services.register(
+                other, self.work.pk, key, self.data(), SimpleUploadedFile("other.pdf", CONTENT)
+            )
         with self.assertRaisesMessage(services.ArchiveConflict, "другого запроса"):
-            services.register(self.actor, self.make_work().pk, key, self.data(), SimpleUploadedFile("other.pdf", CONTENT))
+            services.register(
+                self.actor,
+                self.make_work().pk,
+                key,
+                self.data(),
+                SimpleUploadedFile("other.pdf", CONTENT),
+            )
         self.assertEqual(Document.objects.get(), document)
 
     def test_known_subject_refusal_aborts_and_keeps_staged_bytes(self):
         key = uuid4()
         with (
-            patch("documents.services.commit_document", side_effect=ValidationError("Предметный отказ")),
+            patch(
+                "documents.services.commit_document",
+                side_effect=ValidationError("Предметный отказ"),
+            ),
             self.assertRaisesMessage(ValidationError, "Предметный отказ"),
         ):
             self.upload(key)
@@ -266,7 +315,9 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         key = uuid4()
         response = self.client.post(self.upload_url(), self.form_data(key))
         self.assertContains(
-            response, reverse("documents:attach", args=[self.work.pk, first.pk]), status_code=409,
+            response,
+            reverse("documents:attach", args=[self.work.pk, first.pk]),
+            status_code=409,
         )
         self.assertEqual(Document.objects.count(), 1)
         confirmed = self.form_data(key, confirm_duplicate=True)
@@ -286,13 +337,25 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
             self.client.post(url, {"command_key": key, "role": "material", "revision": revision}),
             reverse("work:detail", args=[another.pk]),
         )
-        self.assertEqual(self.client.post(url, {"command_key": key, "role": "material", "revision": revision}).status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                url, {"command_key": key, "role": "material", "revision": revision}
+            ).status_code,
+            409,
+        )
         another.refresh_from_db()
         self.assertRedirects(
-            self.client.post(url, {"command_key": uuid4(), "role": "material", "revision": another.revision}),
+            self.client.post(
+                url, {"command_key": uuid4(), "role": "material", "revision": another.revision}
+            ),
             reverse("work:detail", args=[another.pk]),
         )
-        self.assertEqual(self.client.post(url, {"command_key": key, "role": "result", "revision": another.revision}).status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                url, {"command_key": key, "role": "result", "revision": another.revision}
+            ).status_code,
+            409,
+        )
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(WorkDocument.objects.filter(work=another, document=document).count(), 1)
         self.assertEqual(another.events.get().document_links.get().document_id, document.pk)
@@ -333,8 +396,15 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(receipt.state, ArchiveState.PUBLISHED)
         original = self.archive / receipt.target_path
         self.assertEqual(original.read_bytes(), CONTENT)
-        work_services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
-                          text="Готово", completed_on=timezone.localdate())
+        work_services.act(
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            self.work.revision,
+            EventKind.COMPLETED,
+            text="Готово",
+            completed_on=timezone.localdate(),
+        )
         self.assertTrue((self.staging / key.hex).exists())
         call_command("reconcile_archive", str(key), stdout=StringIO())
         self.assertTrue((self.staging / key.hex).exists())
@@ -354,7 +424,10 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
             commit(*args, **kwargs)
             raise OperationalError("synthetic lost COMMIT confirmation")
 
-        with patch.object(services, "commit_document", side_effect=lose_confirmation), self.assertRaises(OperationalError):
+        with (
+            patch.object(services, "commit_document", side_effect=lose_confirmation),
+            self.assertRaises(OperationalError),
+        ):
             self.upload(key)
         operation = ArchiveOperation.objects.get(pk=key)
         self.assertEqual(operation.state, ArchiveState.PUBLISHED)
@@ -390,8 +463,11 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
             target.write_bytes(CONTENT)
             return publish(archive, staging, operation)
 
-        with patch.object(storage, "published_original", side_effect=foreign_target), self.assertRaises(
-            storage.ArchiveCollision,
+        with (
+            patch.object(storage, "published_original", side_effect=foreign_target),
+            self.assertRaises(
+                storage.ArchiveCollision,
+            ),
         ):
             self.upload(key)
         receipt = ArchiveOperation.objects.get(pk=key)
@@ -458,8 +534,13 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         def try_close():
             try:
                 work_services.act(
-                    self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
-                    text="Выполнено", completed_on=timezone.localdate(),
+                    self.actor,
+                    self.work.pk,
+                    uuid4(),
+                    self.work.revision,
+                    EventKind.COMPLETED,
+                    text="Выполнено",
+                    completed_on=timezone.localdate(),
                 )
             finally:
                 connections.close_all()
@@ -482,8 +563,13 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         self.upload()
         self.work.refresh_from_db()
         work_services.act(
-            self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
-            text="Выполнено", completed_on=timezone.localdate(),
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            self.work.revision,
+            EventKind.COMPLETED,
+            text="Выполнено",
+            completed_on=timezone.localdate(),
         )
         with self.assertRaises(services.ArchiveConflict):
             self.upload(key)
@@ -529,14 +615,17 @@ class ArchiveTests(ArchiveFixture, TransactionTestCase):
         document = self.upload()
         for invalid in (
             {"original_filename": "folder/file.pdf"},
-            {"size_bytes": 0}, {"sha256": "incorrect"},
+            {"size_bytes": 0},
+            {"sha256": "incorrect"},
             {"period_end": None},
         ):
             with self.assertRaises(IntegrityError), transaction.atomic():
                 Document.objects.filter(pk=document.pk).update(**invalid)
         second = self.upload(confirm_duplicate=True)
         with self.assertRaises(IntegrityError), transaction.atomic():
-            Document.objects.filter(pk=second.pk).update(relative_path=document.relative_path.upper())
+            Document.objects.filter(pk=second.pk).update(
+                relative_path=document.relative_path.upper()
+            )
 
 
 class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
@@ -549,16 +638,24 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         document_type = data.pop("document_type_id")
         return {
             **{name: value if value is not None else "" for name, value in data.items()},
-            "direction": direction, "document_type": document_type,
-            "identifiers": "\n".join(data["identifiers"]), "command_key": key,
-            "revision": document.revision, "reason": "Сверено с исходником",
+            "direction": direction,
+            "document_type": document_type,
+            "identifiers": "\n".join(data["identifiers"]),
+            "command_key": key,
+            "revision": document.revision,
+            "reason": "Сверено с исходником",
         }
 
     def close(self, *, cancel=False):
         kind = EventKind.CANCELLED if cancel else EventKind.COMPLETED
         work_services.act(
-            self.actor, self.work.pk, uuid4(), self.work.revision, kind,
-            text="Исходный результат", completed_on=None if cancel else timezone.localdate(),
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            self.work.revision,
+            kind,
+            text="Исходный результат",
+            completed_on=None if cancel else timezone.localdate(),
             cancellation_kind="unnecessary" if cancel else "",
         )
         self.work.refresh_from_db()
@@ -571,30 +668,51 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         url = reverse("documents:correct", args=[document.pk])
         key = uuid4()
         form = self.form_correction(
-            key, document, direction_id=changed_direction.pk, number="А-002",
-            identifiers=["А-002"], organizations=[self.organizations[0].pk], sites=[],
+            key,
+            document,
+            direction_id=changed_direction.pk,
+            number="А-002",
+            identifiers=["А-002"],
+            organizations=[self.organizations[0].pk],
+            sites=[],
         )
         self.assertEqual(self.client.post(url, form).status_code, 302)
         self.assertEqual(self.client.post(url, form).status_code, 409)
         corrected = Document.objects.get(pk=document.pk)
-        for field in ("registered_by_id", "registered_at", "original_filename", "size_bytes", "sha256", "relative_path"):
+        for field in (
+            "registered_by_id",
+            "registered_at",
+            "original_filename",
+            "size_bytes",
+            "sha256",
+            "relative_path",
+        ):
             self.assertEqual(getattr(corrected, field), getattr(document, field))
         self.assertEqual((self.archive / corrected.relative_path).read_bytes(), CONTENT)
         event = corrected.events.get()
-        self.assertEqual(event.details["changes"]["direction"], {
-            "old": {"id": old_direction.pk, "name": old_direction.name},
-            "new": {"id": changed_direction.pk, "name": changed_direction.name},
-        })
-        self.assertEqual(event.details["changes"]["identifiers"], {"old": ["А-001"], "new": ["А-002"]})
+        self.assertEqual(
+            event.details["changes"]["direction"],
+            {
+                "old": {"id": old_direction.pk, "name": old_direction.name},
+                "new": {"id": changed_direction.pk, "name": changed_direction.name},
+            },
+        )
+        self.assertEqual(
+            event.details["changes"]["identifiers"], {"old": ["А-001"], "new": ["А-002"]}
+        )
         changed_direction.name = "Переименовано после исправления"
         changed_direction.save(update_fields=["name"])
-        self.assertContains(self.client.get(reverse("documents:detail", args=[document.pk])), "Новое направление")
+        self.assertContains(
+            self.client.get(reverse("documents:detail", args=[document.pk])), "Новое направление"
+        )
         self.work.refresh_from_db()
         self.assertEqual(self.work.direction_id, old_direction.pk)
         self.assertEqual(self.work.organizations.count(), 2)
         self.assertEqual(self.work.events.count(), 1)
         self.assertEqual(self.client.post(url, {**form, "command_key": uuid4()}).status_code, 409)
-        self.assertEqual(self.client.post(url, {**form, "number": "другой запрос"}).status_code, 409)
+        self.assertEqual(
+            self.client.post(url, {**form, "number": "другой запрос"}).status_code, 409
+        )
 
     def test_noop_has_no_event_or_revision_and_stale_form_is_rejected(self):
         document = self.upload()
@@ -603,10 +721,17 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         before = ArchiveOperation.objects.count()
         with patch("documents.storage.archive_directory", side_effect=OSError("archive offline")):
             self.assertFalse(corrections.correct(self.actor, document.pk, key, 1, data, "Проверка"))
-            response = self.client.post(reverse("documents:correct", args=[document.pk]),
-                                        self.form_correction(key, document), follow=True)
+            response = self.client.post(
+                reverse("documents:correct", args=[document.pk]),
+                self.form_correction(key, document),
+                follow=True,
+            )
             self.assertContains(response, "Изменений нет.")
-            self.assertTrue(corrections.correct(self.actor, document.pk, key, 1, {**data, "number": "2"}, "Исправление"))
+            self.assertTrue(
+                corrections.correct(
+                    self.actor, document.pk, key, 1, {**data, "number": "2"}, "Исправление"
+                )
+            )
             with self.assertRaises(services.ArchiveConflict):
                 corrections.correct(self.actor, document.pk, key, 1, data, "Проверка")
         document.refresh_from_db()
@@ -614,7 +739,9 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(document.events.count(), 1)
         self.assertEqual(ArchiveOperation.objects.count(), before)
         with self.assertRaises(services.ArchiveConflict):
-            corrections.correct(self.actor, document.pk, key, 2, {**data, "number": "3"}, "Повтор ключа")
+            corrections.correct(
+                self.actor, document.pk, key, 2, {**data, "number": "3"}, "Повтор ключа"
+            )
         self.assertEqual(document.events.get().command_key, key)
 
     def test_permissions_and_retaining_inactive_classifiers(self):
@@ -632,8 +759,12 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         document.refresh_from_db()
         with self.assertRaises(ValidationError):
             corrections.correct(
-                employee, document.pk, uuid4(), document.revision,
-                self.correction_data(document, direction_id=inactive.pk), "Проверка",
+                employee,
+                document.pk,
+                uuid4(),
+                document.revision,
+                self.correction_data(document, direction_id=inactive.pk),
+                "Проверка",
             )
         self.assertEqual(document.revision, 2)
 
@@ -642,14 +773,29 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         original_path = document.relative_path
         original = self.archive / original_path
         before = original.stat()
-        data = self.correction_data(document, organizations=[], sites=[], period_start=date(2025, 12, 31),
-                                    period_end=date(2026, 1, 2), number="Новый номер", identifiers=["Новый ID"])
+        data = self.correction_data(
+            document,
+            organizations=[],
+            sites=[],
+            period_start=date(2025, 12, 31),
+            period_end=date(2026, 1, 2),
+            number="Новый номер",
+            identifiers=["Новый ID"],
+        )
         with (
-            patch("documents.storage.archive_directory", side_effect=OSError("Samba unavailable")) as archive,
-            patch("documents.storage.storage_roots", side_effect=OSError("Samba unavailable")) as staging,
-            patch("documents.storage.open_regular", side_effect=OSError("Samba unavailable")) as open_file,
+            patch(
+                "documents.storage.archive_directory", side_effect=OSError("Samba unavailable")
+            ) as archive,
+            patch(
+                "documents.storage.storage_roots", side_effect=OSError("Samba unavailable")
+            ) as staging,
+            patch(
+                "documents.storage.open_regular", side_effect=OSError("Samba unavailable")
+            ) as open_file,
         ):
-            self.assertTrue(corrections.correct(self.actor, document.pk, uuid4(), 1, data, "Сверка"))
+            self.assertTrue(
+                corrections.correct(self.actor, document.pk, uuid4(), 1, data, "Сверка")
+            )
             archive.assert_not_called()
             staging.assert_not_called()
             open_file.assert_not_called()
@@ -669,17 +815,29 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         other = get_user_model().objects.create_user(username="other-corrector")
         other.user_permissions.add(Permission.objects.get(codename="correct_document"))
         barrier = Barrier(2)
+
         def attempt(actor, number):
             try:
                 barrier.wait(timeout=10)
-                corrections.correct(actor, document.pk, uuid4(), 1, self.correction_data(document, number=number), "Сверка")
+                corrections.correct(
+                    actor,
+                    document.pk,
+                    uuid4(),
+                    1,
+                    self.correction_data(document, number=number),
+                    "Сверка",
+                )
                 return True
             except services.ArchiveConflict:
                 return False
             finally:
                 connections.close_all()
+
         with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = [pool.submit(attempt, actor, number) for actor, number in ((self.actor, "1"), (other, "2"))]
+            jobs = [
+                pool.submit(attempt, actor, number)
+                for actor, number in ((self.actor, "1"), (other, "2"))
+            ]
             self.assertCountEqual([job.result(timeout=15) for job in jobs], [True, False])
         document.refresh_from_db()
         self.assertIn(document.number, ["1", "2"])
@@ -726,19 +884,35 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
                 self.assertTrue(loser_ready.wait(timeout=10))
                 # Simulate another writer of the existing unique event key.
                 # Bypass the application advisory lock to exercise the DB constraint itself.
-                insert(document=another, actor=other, command_key=key,
-                       kind=DocumentEventKind.METADATA_CHANGED, text="Победитель", details={"changes": {}})
+                insert(
+                    document=another,
+                    actor=other,
+                    command_key=key,
+                    kind=DocumentEventKind.METADATA_CHANGED,
+                    text="Победитель",
+                    details={"changes": {}},
+                )
             finally:
                 winner_committed.set()
                 connections.close_all()
 
         before = corrections.current_values(document)
-        with ThreadPoolExecutor(max_workers=1) as pool, patch("documents.corrections.DocumentEvent.objects.create", side_effect=create):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch("documents.corrections.DocumentEvent.objects.create", side_effect=create),
+        ):
             future = pool.submit(winner)
-            with self.assertRaisesMessage(services.ArchiveConflict, "Ключ исправления уже использован"):
-                corrections.correct(self.actor, document.pk, key, 1,
-                                    {**before, "number": "lost", "organizations": [], "identifiers": ["lost"]},
-                                    "Сверка")
+            with self.assertRaisesMessage(
+                services.ArchiveConflict, "Ключ исправления уже использован"
+            ):
+                corrections.correct(
+                    self.actor,
+                    document.pk,
+                    key,
+                    1,
+                    {**before, "number": "lost", "organizations": [], "identifiers": ["lost"]},
+                    "Сверка",
+                )
             future.result(timeout=15)
         document.refresh_from_db()
         self.assertEqual(corrections.current_values(document), before)
@@ -750,11 +924,22 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         document = self.upload()
         before = corrections.current_values(document)
         insert = DocumentEvent.objects.create
+
         def invalid(**kwargs):
             return insert(**{**kwargs, "text": ""})
-        with patch("documents.corrections.DocumentEvent.objects.create", side_effect=invalid), self.assertRaises(IntegrityError):
-            corrections.correct(self.actor, document.pk, uuid4(), 1,
-                                {**before, "number": "invalid", "sites": [], "identifiers": []}, "Сверка")
+
+        with (
+            patch("documents.corrections.DocumentEvent.objects.create", side_effect=invalid),
+            self.assertRaises(IntegrityError),
+        ):
+            corrections.correct(
+                self.actor,
+                document.pk,
+                uuid4(),
+                1,
+                {**before, "number": "invalid", "sites": [], "identifiers": []},
+                "Сверка",
+            )
         document.refresh_from_db()
         self.assertEqual(corrections.current_values(document), before)
         self.assertEqual(document.revision, 1)
@@ -763,20 +948,37 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
     def test_historical_path_event_remains_readable(self):
         document = self.upload()
         DocumentEvent.objects.create(
-            document=document, actor=self.actor, command_key=uuid4(), kind=DocumentEventKind.PATH_CHANGED,
+            document=document,
+            actor=self.actor,
+            command_key=uuid4(),
+            kind=DocumentEventKind.PATH_CHANGED,
             text="Историческое размещение",
-            details={"changes": {"relative_path": {"old": "old.pdf", "new": document.relative_path}}},
+            details={
+                "changes": {"relative_path": {"old": "old.pdf", "new": document.relative_path}}
+            },
         )
-        self.assertContains(self.client.get(reverse("documents:detail", args=[document.pk])), "old.pdf")
-        self.assertContains(self.client.get(reverse("documents:detail", args=[document.pk])), "Исправлено размещение")
+        self.assertContains(
+            self.client.get(reverse("documents:detail", args=[document.pk])), "old.pdf"
+        )
+        self.assertContains(
+            self.client.get(reverse("documents:detail", args=[document.pk])),
+            "Исправлено размещение",
+        )
 
     def test_link_correction_keeps_history_and_always_leaves_a_live_link(self):
         document = self.upload()
         current = document.work_links.get()
         target = self.make_work()
-        services.attach(self.actor, target.pk, document.pk, uuid4(), "material", revision=target.revision)
+        services.attach(
+            self.actor, target.pk, document.pk, uuid4(), "material", revision=target.revision
+        )
         url = reverse("documents:correct_link", args=[self.work.pk, current.pk, document.pk])
-        data = {"target": target.pk, "role": "material", "command_key": uuid4(), "reason": "Неверная работа"}
+        data = {
+            "target": target.pk,
+            "role": "material",
+            "command_key": uuid4(),
+            "reason": "Неверная работа",
+        }
         self.assertEqual(self.client.post(url, data).status_code, 302)
         self.assertEqual(self.client.post(url, data).status_code, 409)
         self.assertEqual(document.work_links.get().work_id, target.pk)
@@ -786,7 +988,16 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(corrected.details["link_change"]["old"]["role"], "basis")
         self.assertEqual(corrected.details["link_change"]["new"]["work"], target.pk)
         live = document.work_links.get()
-        links.correct_link(self.actor, target.pk, document.pk, live.pk, target.pk, "basis", uuid4(), "Уточнена роль")
+        links.correct_link(
+            self.actor,
+            target.pk,
+            document.pk,
+            live.pk,
+            target.pk,
+            "basis",
+            uuid4(),
+            "Уточнена роль",
+        )
         self.assertEqual(document.work_links.get().role, "basis")
         self.assertEqual(WorkEventDocument.objects.filter(document=document).count(), 4)
 
@@ -799,7 +1010,9 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
         self.client.force_login(get_user_model().objects.create_user(username="ordinary-employee"))
         url = reverse("documents:historical_register", args=[self.work.pk])
         data = self.form_data(uuid4(), role="material")
-        data.update(note="Получен после закрытия", original=SimpleUploadedFile("Дополнение.pdf", b"new"))
+        data.update(
+            note="Получен после закрытия", original=SimpleUploadedFile("Дополнение.pdf", b"new")
+        )
         self.assertEqual(self.client.post(url, data).status_code, 302)
         url = reverse("documents:historical_attach", args=[self.work.pk, original.pk])
         form = {"command_key": uuid4(), "note": "Связанный оригинал из архива"}
@@ -818,26 +1031,51 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
     def test_historical_intent_aborts_then_new_publication_preserves_history(self):
         self.close(cancel=True)
         key = uuid4()
-        with patch("documents.services.record_link", side_effect=RuntimeError("DB rollback")), self.assertRaises(RuntimeError):
+        with (
+            patch("documents.services.record_link", side_effect=RuntimeError("DB rollback")),
+            self.assertRaises(RuntimeError),
+        ):
             services.register(
-                self.actor, self.work.pk, key, self.data(role="material"),
-                SimpleUploadedFile("Дополнение.pdf", CONTENT), note="Дополнение к отменённой работе",
+                self.actor,
+                self.work.pk,
+                key,
+                self.data(role="material"),
+                SimpleUploadedFile("Дополнение.pdf", CONTENT),
+                note="Дополнение к отменённой работе",
             )
         with self.assertRaises(ValidationError):
             work_services.act(
-                self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.REOPENED, text="Проверка",
+                self.actor,
+                self.work.pk,
+                uuid4(),
+                self.work.revision,
+                EventKind.REOPENED,
+                text="Проверка",
             )
         self.assertEqual(services.abort_pending(key, "Сверка"), ArchiveState.ABORTED)
         services.register(
-            self.actor, self.work.pk, uuid4(), self.data(role="material"),
-            SimpleUploadedFile("Дополнение.pdf", CONTENT), note="Дополнение к отменённой работе",
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            self.data(role="material"),
+            SimpleUploadedFile("Дополнение.pdf", CONTENT),
+            note="Дополнение к отменённой работе",
         )
-        self.assertEqual(self.work.events.get(kind=EventKind.DOCUMENT_HISTORICAL).text, "Дополнение к отменённой работе")
+        self.assertEqual(
+            self.work.events.get(kind=EventKind.DOCUMENT_HISTORICAL).text,
+            "Дополнение к отменённой работе",
+        )
         historical = self.work.document_links.get()
         with self.assertRaises(services.ArchiveConflict):
             links.correct_link(
-                self.actor, self.work.pk, historical.document_id, historical.pk,
-                self.make_work().pk, "material", uuid4(), "Проверка истории",
+                self.actor,
+                self.work.pk,
+                historical.document_id,
+                historical.pk,
+                self.make_work().pk,
+                "material",
+                uuid4(),
+                "Проверка истории",
             )
         self.work.refresh_from_db()
         self.assertEqual(self.work.status, WorkStatus.CANCELLED)
@@ -860,18 +1098,26 @@ class ArchiveCorrectionTests(ArchiveFixture, TransactionTestCase):
 
     def test_publication_repeat_rejected_after_reclassification_and_stale_correction_fails(self):
         publication_key = uuid4()
-        self.assertEqual(self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 302)
+        self.assertEqual(
+            self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 302
+        )
         document = Document.objects.get()
         url = reverse("documents:correct", args=[document.pk])
         noop = self.form_correction(uuid4(), document)
         self.assertEqual(self.client.post(url, noop).status_code, 302)
         new_direction = Direction.objects.create(code="reclassified", name="Уточнённое направление")
-        self.assertEqual(self.client.post(
-            url, self.form_correction(uuid4(), document, direction_id=new_direction.pk),
-        ).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                url,
+                self.form_correction(uuid4(), document, direction_id=new_direction.pk),
+            ).status_code,
+            302,
+        )
         self.direction.is_active = False
         self.direction.save(update_fields=["is_active"])
         self.assertEqual(self.client.post(url, noop).status_code, 409)
-        self.assertEqual(self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 409)
+        self.assertEqual(
+            self.client.post(self.upload_url(), self.form_data(publication_key)).status_code, 409
+        )
         self.assertEqual(Document.objects.count(), 1)
         self.assertEqual(document.events.count(), 1)

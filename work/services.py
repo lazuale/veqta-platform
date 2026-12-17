@@ -24,20 +24,27 @@ from .models import (
 
 User = get_user_model()
 CONTEXT_KEYS = (
-    "direction_id", "operation_id", "subject", "description", "period_start", "period_end",
-    "assignee_id", "priority", "due_on",
+    "direction_id",
+    "operation_id",
+    "subject",
+    "description",
+    "period_start",
+    "period_end",
+    "assignee_id",
+    "priority",
+    "due_on",
 )
 
 
 def can_manage(actor, work):
-    return actor.is_active and (
-        work.assignee_id == actor.pk or actor.has_perm("work.manage_work")
-    )
+    return actor.is_active and (work.assignee_id == actor.pk or actor.has_perm("work.manage_work"))
 
 
 def check_command_key(key):
     if WorkEvent.objects.filter(command_key=key).exists():
-        raise ValidationError("Ключ операции уже использован для другого действия. Откройте актуальную карточку.")
+        raise ValidationError(
+            "Ключ операции уже использован для другого действия. Откройте актуальную карточку."
+        )
 
 
 def lock_actors(actor, assignee_id=None):
@@ -66,8 +73,10 @@ def locked_actor(actor, assignee_id=None, previous_assignee=None):
 
 def validate_context(data, work=None):
     locked_context(data, work)
-    operation, = lock_choices(
-        Operation, [data["operation_id"]], [work.operation_id] if work else (),
+    (operation,) = lock_choices(
+        Operation,
+        [data["operation_id"]],
+        [work.operation_id] if work else (),
     )
     if operation.code == "other" and not data["subject"].strip():
         raise ValidationError("Уточните предмет работы.")
@@ -102,20 +111,39 @@ def apply_context(work, data):
     existing = set(work.identifiers.values_list("value", flat=True))
     wanted = set(data["identifiers"])
     work.identifiers.exclude(value__in=wanted).delete()
-    WorkIdentifier.objects.bulk_create([
-        WorkIdentifier(work=work, value=value, normalized=normalized_identifier(value))
-        for value in data["identifiers"] if value not in existing
-    ])
+    WorkIdentifier.objects.bulk_create(
+        [
+            WorkIdentifier(work=work, value=value, normalized=normalized_identifier(value))
+            for value in data["identifiers"]
+            if value not in existing
+        ]
+    )
 
 
 def event(
-    work, actor, kind, *, key=None, text="", occurred_on=None, details=None,
-    request=None, reminder=None, recorded_at=None,
+    work,
+    actor,
+    kind,
+    *,
+    key=None,
+    text="",
+    occurred_on=None,
+    details=None,
+    request=None,
+    reminder=None,
+    recorded_at=None,
 ):
     details = dict(details or {})
     return WorkEvent.objects.create(
-        work=work, actor=actor, kind=kind, command_key=key, text=text, request=request,
-        occurred_on=occurred_on, details=details, reminder=reminder,
+        work=work,
+        actor=actor,
+        kind=kind,
+        command_key=key,
+        text=text,
+        request=request,
+        occurred_on=occurred_on,
+        details=details,
+        reminder=reminder,
         recorded_at=recorded_at if recorded_at is not None else timezone.now(),
     )
 
@@ -139,9 +167,12 @@ def check_archive_idle(work):
     from documents.models import ArchiveOperation, ArchiveState
 
     if ArchiveOperation.objects.filter(
-        work=work, state=ArchiveState.PENDING,
+        work=work,
+        state=ArchiveState.PENDING,
     ).exists():
-        raise ValidationError("Сначала завершите регистрацию документов или выполните сверку архива.")
+        raise ValidationError(
+            "Сначала завершите регистрацию документов или выполните сверку архива."
+        )
 
 
 def result_originals(work):
@@ -164,10 +195,16 @@ def result_snapshot(document):
     context.extend(item.name for item in document.sites.all())
     if document.period_start:
         context.append(f"{document.period_start:%d.%m.%Y}–{document.period_end:%d.%m.%Y}")
-    return {"title": document.title, "filename": document.original_filename, "context": " · ".join(context)}
+    return {
+        "title": document.title,
+        "filename": document.original_filename,
+        "context": " · ".join(context),
+    }
 
 
-def finish(work, actor, result, completed_on, *, document_ids=(), initial_registration=False, key=None):
+def finish(
+    work, actor, result, completed_on, *, document_ids=(), initial_registration=False, key=None
+):
     """Called within the transaction that locked Work and the current actor or created Work."""
     if not (initial_registration or can_manage(actor, work)):
         raise PermissionDenied
@@ -180,23 +217,33 @@ def finish(work, actor, result, completed_on, *, document_ids=(), initial_regist
     wanted = set(document_ids)
     validate_completion(result, completed_on, bool(wanted))
     documents = list(
-        result_originals(work).filter(pk__in=wanted).order_by("pk")
-        .select_for_update().prefetch_related("document_type", "direction", "organizations", "sites")
+        result_originals(work)
+        .filter(pk__in=wanted)
+        .order_by("pk")
+        .select_for_update()
+        .prefetch_related("document_type", "direction", "organizations", "sites")
     )
     if len(documents) != len(wanted):
-        raise ValidationError("Выберите зарегистрированные оригиналы этой работы с назначением «Результат».")
+        raise ValidationError(
+            "Выберите зарегистрированные оригиналы этой работы с назначением «Результат»."
+        )
     details = {}
     if documents:
         details["originals"] = {
             str(document.pk): result_snapshot(document) for document in documents
         }
     completed = command_event(
-        work, actor, EventKind.COMPLETED, key=key,
-        text=result, occurred_on=completed_on, details=details,
+        work,
+        actor,
+        EventKind.COMPLETED,
+        key=key,
+        text=result,
+        occurred_on=completed_on,
+        details=details,
     )
-    WorkEventDocument.objects.bulk_create([
-        WorkEventDocument(event=completed, document=document) for document in documents
-    ])
+    WorkEventDocument.objects.bulk_create(
+        [WorkEventDocument(event=completed, document=document) for document in documents]
+    )
     work.status = WorkStatus.COMPLETED
     work.completed_on = completed_on
     work.closed_at = completed.recorded_at
@@ -208,12 +255,13 @@ def finish(work, actor, result, completed_on, *, document_ids=(), initial_regist
     stop_active(work, actor, completed.recorded_at, "Работа завершена.")
 
 
-
 @transaction.atomic
 def register(actor, key, data, *, result="", completed_on=None):
     actor, target = lock_actors(actor, data["assignee_id"])
     if WorkEvent.objects.filter(command_key=key).exists():
-        raise ValidationError("Работа уже зарегистрирована или ключ операции использован. Откройте актуальную карточку.")
+        raise ValidationError(
+            "Работа уже зарегистрирована или ключ операции использован. Откройте актуальную карточку."
+        )
     check_assignee(target, data["assignee_id"])
     validate_context(data)
     work = Work(created_by=actor)
@@ -251,7 +299,8 @@ def edit(actor, work_id, key, revision, data):
     after = snapshot(work)
     changes = {
         name: {"old": value, "new": after[name]}
-        for name, value in before.items() if value != after[name]
+        for name, value in before.items()
+        if value != after[name]
     }
     if not changes:
         raise ValidationError("Реквизиты не изменены.")
@@ -261,7 +310,16 @@ def edit(actor, work_id, key, revision, data):
 
 @transaction.atomic
 def act(
-    actor, work_id, key, revision, kind, *, text="", completed_on=None, cancellation_kind="", document_ids=(),
+    actor,
+    work_id,
+    key,
+    revision,
+    kind,
+    *,
+    text="",
+    completed_on=None,
+    cancellation_kind="",
+    document_ids=(),
 ):
     work = Work.objects.select_for_update().get(pk=work_id)
     actor = locked_actor(actor)
@@ -270,10 +328,7 @@ def act(
     check_command_key(key)
     if kind != EventKind.COMMENT:
         check_revision(work, revision)
-    if (
-        kind in (EventKind.CANCELLED, EventKind.ASSIGNED)
-        and work.status != WorkStatus.OPEN
-    ):
+    if kind in (EventKind.CANCELLED, EventKind.ASSIGNED) and work.status != WorkStatus.OPEN:
         raise ValidationError("Работа уже закрыта.")
     if kind in (EventKind.COMMENT, EventKind.CANCELLED, EventKind.REOPENED) and not text.strip():
         raise ValidationError("Укажите содержание действия.")
@@ -307,7 +362,10 @@ def act(
         if work.assignee_id == actor.pk:
             raise ValidationError("Вы уже ответственный.")
         details["changes"] = {
-            "assignee": {"old": snapshot(work)["assignee"], "new": {"id": actor.pk, "name": str(actor)}}
+            "assignee": {
+                "old": snapshot(work)["assignee"],
+                "new": {"id": actor.pk, "name": str(actor)},
+            }
         }
         work.assignee = actor
     elif kind != EventKind.COMMENT:
@@ -315,8 +373,16 @@ def act(
     if kind != EventKind.COMMENT:
         work.revision += 1
         fields = (
-            ("assignee_id", "revision") if kind == EventKind.ASSIGNED else
-            ("status", "completed_on", "closed_at", "closed_by", "cancellation_kind", "revision")
+            ("assignee_id", "revision")
+            if kind == EventKind.ASSIGNED
+            else (
+                "status",
+                "completed_on",
+                "closed_at",
+                "closed_by",
+                "cancellation_kind",
+                "revision",
+            )
         )
         work.save(update_fields=fields)
     command_event(work, actor, kind, key=key, text=text, details=details)

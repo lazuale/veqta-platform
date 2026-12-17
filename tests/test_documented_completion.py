@@ -19,8 +19,13 @@ from work.models import EventKind, Work, WorkEventDocument, WorkStatus
 class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
     def complete(self, originals=(), *, key=None, text="", revision=None):
         return services.act(
-            self.actor, self.work.pk, key or uuid4(), self.work.revision if revision is None else revision,
-            EventKind.COMPLETED, text=text, completed_on=timezone.localdate(),
+            self.actor,
+            self.work.pk,
+            key or uuid4(),
+            self.work.revision if revision is None else revision,
+            EventKind.COMPLETED,
+            text=text,
+            completed_on=timezone.localdate(),
             document_ids=[document.pk for document in originals],
         )
 
@@ -37,10 +42,16 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         form = self.client.get(self.action_url())
         self.assertContains(form, "Акт подтверждения")
         self.assertNotContains(form, material.title)
-        result = self.client.post(self.action_url(), {
-            "command_key": uuid4(), "revision": self.work.revision, "completed_on": timezone.localdate(),
-            "documents": [proof.pk], "text": "   ",
-        })
+        result = self.client.post(
+            self.action_url(),
+            {
+                "command_key": uuid4(),
+                "revision": self.work.revision,
+                "completed_on": timezone.localdate(),
+                "documents": [proof.pk],
+                "text": "   ",
+            },
+        )
         self.assertEqual(result.status_code, 302)
         event = self.result()
         self.assertEqual(event.text, "")
@@ -50,7 +61,7 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(self.work.closed_at, event.recorded_at)
         self.assertEqual(self.work.completed_on, event.occurred_on)
         page = self.client.get(reverse("work:detail", args=[self.work.pk]))
-        self.assertContains(page, f'{proof.title} · {proof.original_filename}', count=2)
+        self.assertContains(page, f"{proof.title} · {proof.original_filename}", count=2)
 
     def test_empty_ineligible_foreign_and_unauthorized_completion_is_rejected(self):
         self.upload(role="result", subject="Не выбрано")
@@ -58,15 +69,29 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         foreign = self.upload(role="material", content=b"foreign")
         original_link = self.work.document_links.get(document=foreign)
         other = self.make_work()
-        links.correct_link(self.actor, self.work.pk, foreign.pk, original_link.pk, other.pk, "result", uuid4(), "Другая работа")
+        links.correct_link(
+            self.actor,
+            self.work.pk,
+            foreign.pk,
+            original_link.pk,
+            other.pk,
+            "result",
+            uuid4(),
+            "Другая работа",
+        )
         for originals, text in (((), "  \t "), ((material,), "Текст допустим"), ((foreign,), "")):
             with self.assertRaises(ValidationError):
                 self.complete(originals, text=text)
         outsider = type(self.actor).objects.create_user(username="completion-outsider")
         with self.assertRaises(PermissionDenied):
             services.act(
-                outsider, self.work.pk, uuid4(), self.work.revision, EventKind.COMPLETED,
-                text="Чужая работа", completed_on=timezone.localdate(),
+                outsider,
+                self.work.pk,
+                uuid4(),
+                self.work.revision,
+                EventKind.COMPLETED,
+                text="Чужая работа",
+                completed_on=timezone.localdate(),
             )
         self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
 
@@ -80,20 +105,44 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
             self.complete((b, a), key=key, text="Проверено")
         event = self.result()
         self.assertEqual(event.text, "Проверено")
-        self.assertEqual(set(event.document_links.values_list("document_id", flat=True)), {a.pk, b.pk})
+        self.assertEqual(
+            set(event.document_links.values_list("document_id", flat=True)), {a.pk, b.pk}
+        )
         self.work.refresh_from_db()
-        services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.REOPENED, text="Уточнение")
+        services.act(
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            self.work.revision,
+            EventKind.REOPENED,
+            text="Уточнение",
+        )
         self.work.refresh_from_db()
         form = self.client.get(self.action_url()).context["form"]
         self.assertFalse(form["documents"].value())
         current_link = self.work.document_links.get(document=a, role="result")
-        links.correct_link(self.actor, self.work.pk, a.pk, current_link.pk, self.work.pk, "material", uuid4(), "Уточнение роли")
-        unchanged_retry = self.client.post(self.action_url(), {
-            "command_key": key, "revision": revision, "text": "Проверено",
-            "completed_on": timezone.localdate(), "documents": [b.pk, a.pk],
-        })
+        links.correct_link(
+            self.actor,
+            self.work.pk,
+            a.pk,
+            current_link.pk,
+            self.work.pk,
+            "material",
+            uuid4(),
+            "Уточнение роли",
+        )
+        unchanged_retry = self.client.post(
+            self.action_url(),
+            {
+                "command_key": key,
+                "revision": revision,
+                "text": "Проверено",
+                "completed_on": timezone.localdate(),
+                "documents": [b.pk, a.pk],
+            },
+        )
         self.assertEqual(unchanged_retry.status_code, 200)
-        self.assertTrue(unchanged_retry.context['form'].errors)
+        self.assertTrue(unchanged_retry.context["form"].errors)
         with self.assertRaisesMessage(ValidationError, "Ключ операции уже использован"):
             self.complete((b,), key=key, text="Проверено", revision=revision)
         self.work.refresh_from_db()
@@ -119,16 +168,23 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         self.assertEqual(WorkEventDocument.objects.count(), linked_before)
         self.assertFalse(self.work.events.filter(kind=EventKind.COMPLETED).exists())
 
-    def test_correction_after_completion_preserves_snapshot_and_historical_addition_is_separate(self):
+    def test_correction_after_completion_preserves_snapshot_and_historical_addition_is_separate(
+        self,
+    ):
         proof = self.upload(role="result", number="ИСХ-001")
         before = proof.title
         original_path = proof.relative_path
         self.complete((proof,))
         fact = self.result()
         self.assertEqual(fact.details["originals"][str(proof.pk)]["title"], before)
-        corrections.correct(self.actor, proof.pk, uuid4(), proof.revision,
-                            {**corrections.current_values(proof), "organizations": [], "number": "УТОЧ-002"},
-                            "Уточнение")
+        corrections.correct(
+            self.actor,
+            proof.pk,
+            uuid4(),
+            proof.revision,
+            {**corrections.current_values(proof), "organizations": [], "number": "УТОЧ-002"},
+            "Уточнение",
+        )
         proof.refresh_from_db()
         self.assertEqual(proof.number, "УТОЧ-002")
         self.assertEqual(proof.relative_path, original_path)
@@ -136,10 +192,16 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
         fact.refresh_from_db()
         self.assertEqual(fact.details["originals"][str(proof.pk)]["title"], before)
         self.assertEqual(fact.document_links.get().document_id, proof.pk)
-        self.assertEqual(self.work.events.get(kind=EventKind.DOCUMENT_HISTORICAL).document_links.count(), 1)
-        self.assertContains(self.client.get(reverse("work:detail", args=[self.work.pk])), before, count=2)
+        self.assertEqual(
+            self.work.events.get(kind=EventKind.DOCUMENT_HISTORICAL).document_links.count(), 1
+        )
+        self.assertContains(
+            self.client.get(reverse("work:detail", args=[self.work.pk])), before, count=2
+        )
 
-    def test_concurrent_link_transfer_cannot_remove_last_association_after_completion_or_reopen(self):
+    def test_concurrent_link_transfer_cannot_remove_last_association_after_completion_or_reopen(
+        self,
+    ):
         proof = self.upload(role="result")
         relation = self.work.document_links.get(document=proof)
         other = self.make_work()
@@ -149,7 +211,14 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
             try:
                 entered.set()
                 links.correct_link(
-                    self.actor, self.work.pk, proof.pk, relation.pk, other.pk, "result", uuid4(), "Перенос",
+                    self.actor,
+                    self.work.pk,
+                    proof.pk,
+                    relation.pk,
+                    other.pk,
+                    "result",
+                    uuid4(),
+                    "Перенос",
                 )
             finally:
                 connections.close_all()
@@ -162,11 +231,25 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
             with self.assertRaises(archive_services.ArchiveConflict):
                 competing.result(timeout=10)
         self.work.refresh_from_db()
-        services.act(self.actor, self.work.pk, uuid4(), self.work.revision, EventKind.REOPENED, text="Доработка")
+        services.act(
+            self.actor,
+            self.work.pk,
+            uuid4(),
+            self.work.revision,
+            EventKind.REOPENED,
+            text="Доработка",
+        )
         with self.assertRaises(archive_services.ArchiveConflict):
             transfer()
         links.correct_link(
-            self.actor, self.work.pk, proof.pk, relation.pk, self.work.pk, "material", uuid4(), "Смена назначения",
+            self.actor,
+            self.work.pk,
+            proof.pk,
+            relation.pk,
+            self.work.pk,
+            "material",
+            uuid4(),
+            "Смена назначения",
         )
         self.assertEqual(proof.work_links.get().role, "material")
         self.assertEqual(self.result().document_links.get().document_id, proof.pk)
@@ -187,5 +270,7 @@ class DocumentedCompletionTests(ArchiveFixture, TransactionTestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             first, second = pool.submit(attempt), pool.submit(attempt)
-            self.assertCountEqual([first.result(timeout=15), second.result(timeout=15)], [True, False])
+            self.assertCountEqual(
+                [first.result(timeout=15), second.result(timeout=15)], [True, False]
+            )
         self.assertEqual(self.result().document_links.get().document_id, proof.pk)

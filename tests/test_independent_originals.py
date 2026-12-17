@@ -33,15 +33,20 @@ class IndependentOriginalTests(TransactionTestCase):
         self.staging = Path(temporary.name) / "staging"
         self.archive.mkdir()
         self.staging.mkdir(mode=0o700)
-        self.enterContext(self.settings(ARCHIVE_ROOT=self.archive, ARCHIVE_STAGING_ROOT=self.staging))
+        self.enterContext(
+            self.settings(ARCHIVE_ROOT=self.archive, ARCHIVE_STAGING_ROOT=self.staging)
+        )
         self.actor = get_user_model().objects.create_user(username="batch-employee")
         self.direction = Direction.objects.create(code="batch", name="Групповая проверка")
         self.operation = Operation.objects.create(code="batch", name="Получение")
         self.kind = DocumentType.objects.create(code="batch", name="Акт")
         self.organizations = [
-            Organization.objects.create(code=f"batch_org_{i}", name=f"Организация {i}") for i in (1, 2)
+            Organization.objects.create(code=f"batch_org_{i}", name=f"Организация {i}")
+            for i in (1, 2)
         ]
-        self.sites = [Site.objects.create(code=f"batch_site_{i}", name=f"Участок {i}") for i in (1, 2)]
+        self.sites = [
+            Site.objects.create(code=f"batch_site_{i}", name=f"Участок {i}") for i in (1, 2)
+        ]
         self.key = uuid4()
         self.url = reverse("work:register")
         self.client.force_login(self.actor)
@@ -49,19 +54,29 @@ class IndependentOriginalTests(TransactionTestCase):
     def form(self, rows=(), *, key=None, completed=False):
         data = {
             "command_key": key or self.key,
-            "direction": self.direction.pk, "operation": self.operation.pk,
-            "assignee": self.actor.pk, "priority": 1, "subject": "Сверка",
+            "direction": self.direction.pk,
+            "operation": self.operation.pk,
+            "assignee": self.actor.pk,
+            "priority": 1,
+            "subject": "Сверка",
             "organizations": [item.pk for item in self.organizations],
             "sites": [item.pk for item in self.sites],
-            "period_start": "2026-01-01", "period_end": "2026-01-31",
-            "originals-TOTAL_FORMS": len(rows), "originals-INITIAL_FORMS": 0,
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "originals-TOTAL_FORMS": len(rows),
+            "originals-INITIAL_FORMS": 0,
         }
         if completed:
-            data.update(already_completed="on", result="Работа выполнена", completed_on=timezone.localdate())
+            data.update(
+                already_completed="on", result="Работа выполнена", completed_on=timezone.localdate()
+            )
         for index, (row_key, name, content, overrides) in enumerate(rows):
             fields = {
-                "command_key": row_key, "original": SimpleUploadedFile(name, content),
-                "role": "basis", "document_type": self.kind.pk, **overrides,
+                "command_key": row_key,
+                "original": SimpleUploadedFile(name, content),
+                "role": "basis",
+                "document_type": self.kind.pk,
+                **overrides,
             }
             data.update({f"originals-{index}-{name}": value for name, value in fields.items()})
         return data
@@ -86,10 +101,19 @@ class IndependentOriginalTests(TransactionTestCase):
     def test_registered_originals_keep_individual_context_and_survive_lost_response(self):
         rows = [
             (uuid4(), "one.pdf", b"first", {}),
-            (uuid4(), "two.pdf", b"second", {
-                "subject": "Индивидуальный предмет", "number": "002", "role": "result",
-                "own_sites": "on", "sites": [self.sites[0].pk], "own_period": "on",
-            }),
+            (
+                uuid4(),
+                "two.pdf",
+                b"second",
+                {
+                    "subject": "Индивидуальный предмет",
+                    "number": "002",
+                    "role": "result",
+                    "own_sites": "on",
+                    "sites": [self.sites[0].pk],
+                    "own_period": "on",
+                },
+            ),
         ]
         response = self.client.post(self.url, self.form(rows))
         work = Work.objects.get()
@@ -98,7 +122,9 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertContains(retry, "Работа уже зарегистрирована")
         self.assertEqual(Work.objects.count(), 1)
         self.assertEqual(work.events.filter(kind=EventKind.REGISTERED).count(), 1)
-        first, second = [Document.objects.get(original_filename=name) for name in ("one.pdf", "two.pdf")]
+        first, second = [
+            Document.objects.get(original_filename=name) for name in ("one.pdf", "two.pdf")
+        ]
         self.assertEqual(list(first.organizations.all()), self.organizations)
         self.assertEqual(list(first.sites.all()), self.sites)
         self.assertEqual(first.period_start, date(2026, 1, 1))
@@ -124,7 +150,10 @@ class IndependentOriginalTests(TransactionTestCase):
                 raise OSError("filesystem error")
             return publish(archive, staging, operation)
 
-        with patch("documents.storage.published_original", side_effect=interrupted), self.assertLogs("documents.views"):
+        with (
+            patch("documents.storage.published_original", side_effect=interrupted),
+            self.assertLogs("documents.views"),
+        ):
             response = self.client.post(self.url, self.form([one, two]))
         self.assertContains(response, "two.pdf", status_code=503)
         self.assertContains(response, "one.pdf", status_code=503)
@@ -134,8 +163,15 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertEqual((self.archive / proof.relative_path).read_bytes(), b"complete")
         self.assertEqual(ArchiveOperation.objects.get(pk=two[0]).state, ArchiveState.PENDING)
         with self.assertRaises(ValidationError):
-            work_services.act(self.actor, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
-                              completed_on=timezone.localdate(), document_ids=[proof.pk])
+            work_services.act(
+                self.actor,
+                work.pk,
+                uuid4(),
+                work.revision,
+                EventKind.COMPLETED,
+                completed_on=timezone.localdate(),
+                document_ids=[proof.pk],
+            )
         self.assertFalse(work.events.filter(kind=EventKind.COMPLETED).exists())
         # Independent retry of the missing upload: no group or saved completion.
         url = reverse("documents:register_originals", args=[work.pk])
@@ -148,11 +184,20 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertEqual(Document.objects.count(), 2)
         work.refresh_from_db()
         self.assertEqual(work.status, WorkStatus.OPEN)
-        work_services.act(self.actor, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
-                          completed_on=timezone.localdate(), document_ids=[proof.pk])
+        work_services.act(
+            self.actor,
+            work.pk,
+            uuid4(),
+            work.revision,
+            EventKind.COMPLETED,
+            completed_on=timezone.localdate(),
+            document_ids=[proof.pk],
+        )
         work.refresh_from_db()
         self.assertEqual(work.status, WorkStatus.COMPLETED)
-        self.assertEqual(work.events.get(kind=EventKind.COMPLETED).document_links.get().document_id, proof.pk)
+        self.assertEqual(
+            work.events.get(kind=EventKind.COMPLETED).document_links.get().document_id, proof.pk
+        )
 
     def test_completion_fields_with_files_are_rejected_without_writes(self):
         row = (uuid4(), "one.pdf", b"proof", {"role": "result"})
@@ -167,7 +212,9 @@ class IndependentOriginalTests(TransactionTestCase):
         response = self.client.post(self.url, self.form([one, two]))
         work = Work.objects.get()
         doc = Document.objects.get()
-        self.assertContains(response, reverse("documents:attach", args=[work.pk, doc.pk]), status_code=409)
+        self.assertContains(
+            response, reverse("documents:attach", args=[work.pk, doc.pk]), status_code=409
+        )
         self.assertEqual(doc.original_filename, "a.pdf")
         url = reverse("documents:register_originals", args=[work.pk])
         confirmed = (two[0], two[1], two[2], {"confirm_duplicate": "on", "role": "material"})
@@ -186,10 +233,24 @@ class IndependentOriginalTests(TransactionTestCase):
         work = Work.objects.get()
         proof = Document.objects.get()
         with self.assertRaises(PermissionDenied):
-            work_services.act(self.actor, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
-                              completed_on=timezone.localdate(), document_ids=[proof.pk])
-        work_services.act(other, work.pk, uuid4(), work.revision, EventKind.COMPLETED,
-                          completed_on=timezone.localdate(), document_ids=[proof.pk])
+            work_services.act(
+                self.actor,
+                work.pk,
+                uuid4(),
+                work.revision,
+                EventKind.COMPLETED,
+                completed_on=timezone.localdate(),
+                document_ids=[proof.pk],
+            )
+        work_services.act(
+            other,
+            work.pk,
+            uuid4(),
+            work.revision,
+            EventKind.COMPLETED,
+            completed_on=timezone.localdate(),
+            document_ids=[proof.pk],
+        )
         work.refresh_from_db()
         self.assertEqual(work.status, WorkStatus.COMPLETED)
 
@@ -220,9 +281,16 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertEqual(work.events.count(), before)
         link = work.document_links.get()
         from documents import links
-        target = Work.objects.create(direction=self.direction, operation=self.operation,
-                                     created_by=self.actor, assignee=self.actor)
-        links.correct_link(self.actor, work.pk, doc.pk, link.pk, target.pk, "material", uuid4(), "Исправление")
+
+        target = Work.objects.create(
+            direction=self.direction,
+            operation=self.operation,
+            created_by=self.actor,
+            assignee=self.actor,
+        )
+        links.correct_link(
+            self.actor, work.pk, doc.pk, link.pk, target.pk, "material", uuid4(), "Исправление"
+        )
         self.assertEqual(self.client.post(url, data).status_code, 409)
         self.assertFalse(work.document_links.exists())
         self.assertEqual(target.document_links.get().document_id, doc.pk)
@@ -236,15 +304,21 @@ class IndependentOriginalTests(TransactionTestCase):
         row = (uuid4(), "one.pdf", b"proof", {})
         self.assertEqual(self.client.post(self.url, self.form([row])).status_code, 302)
         doc = Document.objects.get()
-        target = Work.objects.create(direction=self.direction, operation=self.operation,
-                                     created_by=self.actor, assignee=self.actor)
+        target = Work.objects.create(
+            direction=self.direction,
+            operation=self.operation,
+            created_by=self.actor,
+            assignee=self.actor,
+        )
         revision = target.revision
         starting = Barrier(2)
 
         def attach():
             try:
                 starting.wait(timeout=10)
-                return services.attach(self.actor, target.pk, doc.pk, uuid4(), "material", revision=revision)
+                return services.attach(
+                    self.actor, target.pk, doc.pk, uuid4(), "material", revision=revision
+                )
             except ValidationError:
                 return False
             finally:
@@ -258,6 +332,12 @@ class IndependentOriginalTests(TransactionTestCase):
         self.assertEqual(target.document_links.count(), 1)
         self.assertEqual(target.events.filter(kind=EventKind.DOCUMENT_ATTACHED).count(), 1)
         with self.assertRaises(ValidationError):
-            services.attach(self.actor, target.pk, doc.pk, target.events.get().command_key, "result",
-                            revision=target.revision)
+            services.attach(
+                self.actor,
+                target.pk,
+                doc.pk,
+                target.events.get().command_key,
+                "result",
+                revision=target.revision,
+            )
         self.assertEqual(target.document_links.count(), 1)

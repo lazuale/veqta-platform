@@ -19,27 +19,45 @@ def location(work, obligation=None):
 @require_http_methods(["GET", "POST"])
 def register(request, pk, request_pk=None):
     work = get_object_or_404(Work, pk=pk)
-    obligation = None if request_pk is None else get_object_or_404(Request, pk=request_pk, work=work)
+    obligation = (
+        None if request_pk is None else get_object_or_404(Request, pk=request_pk, work=work)
+    )
     post = request.method == "POST"
     form = ReminderScheduleForm(request.POST if post else None)
     unavailable = not post and (
-        work.status != WorkStatus.OPEN or (obligation is not None and obligation.status != RequestStatus.WAITING)
+        work.status != WorkStatus.OPEN
+        or (obligation is not None and obligation.status != RequestStatus.WAITING)
     )
     status = 409 if unavailable else 200
     if post:
         status = 400
         if form.is_valid():
             try:
-                commands.create(request.user, pk, form.cleaned_data["command_key"], request_id=request_pk, **form.payload())
+                commands.create(
+                    request.user,
+                    pk,
+                    form.cleaned_data["command_key"],
+                    request_id=request_pk,
+                    **form.payload(),
+                )
             except ValidationError as exc:
                 form.add_error(None, exc)
                 status = 409
             else:
                 return redirect(location(work, obligation))
-    return render(request, "work/reminder_action.html", {
-        "work": work, "obligation": obligation, "form": form, "title": "Добавить напоминание",
-        "back": location(work, obligation), "unavailable": unavailable,
-    }, status=status)
+    return render(
+        request,
+        "work/reminder_action.html",
+        {
+            "work": work,
+            "obligation": obligation,
+            "form": form,
+            "title": "Добавить напоминание",
+            "back": location(work, obligation),
+            "unavailable": unavailable,
+        },
+        status=status,
+    )
 
 
 ACTIONS = {
@@ -57,7 +75,9 @@ def action(request, pk, reminder_pk, action_name):
     post = request.method == "POST"
     if not post and action_name == "done":
         return HttpResponseNotAllowed(["POST"])
-    reminder = get_object_or_404(Reminder.objects.select_related("work", "request"), pk=reminder_pk, work_id=pk)
+    reminder = get_object_or_404(
+        Reminder.objects.select_related("work", "request"), pk=reminder_pk, work_id=pk
+    )
     work, obligation = reminder.work, reminder.request
     form_class, title = ACTIONS[action_name]
     if not post and not commands.can_change(request.user, reminder, work):
@@ -73,14 +93,28 @@ def action(request, pk, reminder_pk, action_name):
                 if action_name == "change":
                     commands.change(*args, **form.payload())
                 else:
-                    resolution = ReminderResolution.DONE if action_name == "done" else ReminderResolution.CANCELLED
+                    resolution = (
+                        ReminderResolution.DONE
+                        if action_name == "done"
+                        else ReminderResolution.CANCELLED
+                    )
                     commands.resolve(*args, resolution=resolution, **form.payload())
             except ValidationError as exc:
                 form.add_error(None, exc)
                 status = 409
             else:
                 return redirect(location(work, obligation))
-    return render(request, "work/reminder_action.html", {
-        "work": work, "obligation": obligation, "reminder": reminder, "form": form, "title": title,
-        "back": location(work, obligation), "unavailable": unavailable,
-    }, status=status)
+    return render(
+        request,
+        "work/reminder_action.html",
+        {
+            "work": work,
+            "obligation": obligation,
+            "reminder": reminder,
+            "form": form,
+            "title": title,
+            "back": location(work, obligation),
+            "unavailable": unavailable,
+        },
+        status=status,
+    )

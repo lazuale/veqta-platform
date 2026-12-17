@@ -11,13 +11,17 @@ from work.models import ContextFields
 
 class Document(ContextFields):
     document_type = models.ForeignKey(
-        "directories.documenttype", on_delete=models.PROTECT, verbose_name="Вид документа",
+        "directories.documenttype",
+        on_delete=models.PROTECT,
+        verbose_name="Вид документа",
     )
     subject = models.CharField("Уточнение предмета", max_length=255, blank=True, default="")
     number = models.CharField("Номер документа", max_length=120, blank=True, default="")
     document_date = models.DateField("Дата документа", blank=True, null=True)
     registered_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="registered_documents",
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="registered_documents",
     )
     registered_at = models.DateTimeField(default=timezone.now)
     original_filename = models.CharField(max_length=255)
@@ -36,7 +40,9 @@ class Document(ContextFields):
                 condition=Q(original_filename__regex=r"\S") & ~Q(original_filename__regex=r"[/\\]"),
                 name="documents_filename_ck",
             ),
-            models.CheckConstraint(condition=Q(relative_path__regex=r"\S"), name="documents_path_ck"),
+            models.CheckConstraint(
+                condition=Q(relative_path__regex=r"\S"), name="documents_path_ck"
+            ),
             models.CheckConstraint(
                 condition=Q(size_bytes__gt=0, sha256__regex=r"^[0-9a-f]{64}$", revision__gte=1),
                 name="documents_content_ck",
@@ -62,7 +68,9 @@ class DocumentIdentifier(models.Model):
     class Meta:
         default_permissions = ()
         constraints: ClassVar = [
-            models.UniqueConstraint(fields=["document", "value"], name="documents_identifier_value_uq"),
+            models.UniqueConstraint(
+                fields=["document", "value"], name="documents_identifier_value_uq"
+            ),
             models.CheckConstraint(
                 condition=Q(value__regex=r"\S", normalized__regex=r"\S"),
                 name="documents_identifier_text_ck",
@@ -93,7 +101,9 @@ class DocumentEvent(models.Model):
             ),
         ]
         indexes: ClassVar = [
-            models.Index(fields=["document", "-recorded_at", "-id"], name="documents_event_order_idx"),
+            models.Index(
+                fields=["document", "-recorded_at", "-id"], name="documents_event_order_idx"
+            ),
         ]
 
 
@@ -105,11 +115,17 @@ class ArchiveState(models.TextChoices):
 
 class ArchiveOperation(models.Model):
     id = models.UUIDField(primary_key=True, editable=False)
-    state = models.CharField(max_length=16, choices=ArchiveState.choices, default=ArchiveState.PENDING)
+    state = models.CharField(
+        max_length=16, choices=ArchiveState.choices, default=ArchiveState.PENDING
+    )
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     work = models.ForeignKey("work.work", on_delete=models.PROTECT)
     document = models.ForeignKey(
-        Document, on_delete=models.PROTECT, null=True, blank=True, related_name="archive_operations",
+        Document,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="archive_operations",
     )
     target_path = models.CharField(max_length=512)
     size_bytes = models.PositiveBigIntegerField()
@@ -137,15 +153,19 @@ class ArchiveOperation(models.Model):
                 name="archive_operation_document_ck",
             ),
             models.CheckConstraint(
-                condition=Q(size_bytes__gt=0, sha256__regex=r"^[0-9a-f]{64}$", target_path__regex=r"\S"),
+                condition=Q(
+                    size_bytes__gt=0, sha256__regex=r"^[0-9a-f]{64}$", target_path__regex=r"\S"
+                ),
                 name="archive_operation_content_ck",
             ),
             models.UniqueConstraint(
-                Lower("target_path"), condition=Q(state="pending"),
+                Lower("target_path"),
+                condition=Q(state="pending"),
                 name="archive_operation_path_uq",
             ),
             models.UniqueConstraint(
-                fields=["document"], condition=Q(document__isnull=False),
+                fields=["document"],
+                condition=Q(document__isnull=False),
                 name="archive_operation_publish_uq",
             ),
         ]

@@ -1,4 +1,5 @@
 """One-off C09.3 catalogue and model comparison. No schema writes."""
+
 import hashlib
 import json
 import os
@@ -35,8 +36,10 @@ catalog = {}
 with connection.cursor() as cursor:
     for name, sql in queries.items():
         cursor.execute(sql)
-        catalog[name] = [dict(zip([col.name for col in cursor.description], row, strict=True))
-                         for row in cursor.fetchall()]
+        catalog[name] = [
+            dict(zip([col.name for col in cursor.description], row, strict=True))
+            for row in cursor.fetchall()
+        ]
     tables = set(connection.introspection.table_names(cursor))
     models = {}
     discrepancies = []
@@ -48,13 +51,21 @@ with connection.cursor() as cursor:
         if table not in tables:
             discrepancies.append(f"missing table {table}")
             continue
-        description = {col.name: col for col in connection.introspection.get_table_description(cursor, table)}
+        description = {
+            col.name: col for col in connection.introspection.get_table_description(cursor, table)
+        }
         constraints = connection.introspection.get_constraints(cursor, table)
         models[table] = {
             "app": model._meta.app_label,
-            "columns": {name: {"type": field.db_type(connection), "null": field.null,
-                               "pk": field.primary_key, "unique": field.unique}
-                        for name, field in expected.items()},
+            "columns": {
+                name: {
+                    "type": field.db_type(connection),
+                    "null": field.null,
+                    "pk": field.primary_key,
+                    "unique": field.unique,
+                }
+                for name, field in expected.items()
+            },
             "constraints": constraints,
         }
         if set(expected) != set(description):
@@ -63,15 +74,20 @@ with connection.cursor() as cursor:
             col = description.get(name)
             if col and field.null != col.null_ok:
                 discrepancies.append(f"{table}.{name}: nullable differs")
-            if field.primary_key and not any(x["primary_key"] and x["columns"] == [name]
-                                             for x in constraints.values()):
+            if field.primary_key and not any(
+                x["primary_key"] and x["columns"] == [name] for x in constraints.values()
+            ):
                 discrepancies.append(f"{table}.{name}: missing PK")
-            if field.unique and not any(x["unique"] and x["columns"] == [name]
-                                        for x in constraints.values()):
+            if field.unique and not any(
+                x["unique"] and x["columns"] == [name] for x in constraints.values()
+            ):
                 discrepancies.append(f"{table}.{name}: missing UNIQUE")
             if field.remote_field and field.many_to_one and field.db_constraint:
                 target = (field.remote_field.model._meta.db_table, field.target_field.column)
-                if not any(x["foreign_key"] == target and x["columns"] == [name] for x in constraints.values()):
+                if not any(
+                    x["foreign_key"] == target and x["columns"] == [name]
+                    for x in constraints.values()
+                ):
                     discrepancies.append(f"{table}.{name}: missing FK")
         for item in [*model._meta.constraints, *model._meta.indexes]:
             if item.name not in constraints:
@@ -80,13 +96,21 @@ with connection.cursor() as cursor:
     if extra:
         discrepancies.append(f"extra tables {sorted(extra)}")
 (root / "catalog.json").write_text(json.dumps(catalog, default=str, ensure_ascii=False, indent=2))
-(root / "models-introspection.json").write_text(json.dumps(models, default=str, ensure_ascii=False, indent=2))
+(root / "models-introspection.json").write_text(
+    json.dumps(models, default=str, ensure_ascii=False, indent=2)
+)
 manifest = {
-    "revision": os.getenv("GITHUB_SHA"), "python": platform.python_version(),
-    "django": django.get_version(), "postgres": catalog["version"],
-    "lock_sha256": {name: hashlib.sha256(Path(name).read_bytes()).hexdigest()
-                    for name in ("requirements.lock", "requirements-dev.lock")},
-    "tables": len(tables), "models": len(models), "discrepancies": discrepancies,
+    "revision": os.getenv("GITHUB_SHA"),
+    "python": platform.python_version(),
+    "django": django.get_version(),
+    "postgres": catalog["version"],
+    "lock_sha256": {
+        name: hashlib.sha256(Path(name).read_bytes()).hexdigest()
+        for name in ("requirements.lock", "requirements-dev.lock")
+    },
+    "tables": len(tables),
+    "models": len(models),
+    "discrepancies": discrepancies,
 }
 (root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
 print("C09_SCHEMA", json.dumps(manifest, ensure_ascii=False))

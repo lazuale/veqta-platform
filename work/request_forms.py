@@ -12,7 +12,9 @@ from .original_picker import OriginalPickerForm, ResultOriginalField
 
 
 def date_field(label, **kwargs):
-    return forms.DateField(label=label, widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}), **kwargs)
+    return forms.DateField(
+        label=label, widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}), **kwargs
+    )
 
 
 class RequestCommandForm(BootstrapFields, forms.Form):
@@ -21,9 +23,14 @@ class RequestCommandForm(BootstrapFields, forms.Form):
 
 class RequestContactForm(OriginalPickerForm, RequestCommandForm):
     occurred_on = date_field("Фактическая дата контакта", initial=timezone.localdate)
-    text = forms.CharField(label="Пояснение", required=False, widget=forms.Textarea(attrs={"rows": 3}))
+    text = forms.CharField(
+        label="Пояснение", required=False, widget=forms.Textarea(attrs={"rows": 3})
+    )
     documents = ResultOriginalField(
-        label="Подтверждающие оригиналы", queryset=None, required=False, widget=forms.CheckboxSelectMultiple,
+        label="Подтверждающие оригиналы",
+        queryset=None,
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
         error_messages={"invalid_choice": "Выберите зарегистрированные оригиналы этой работы."},
     )
 
@@ -34,7 +41,8 @@ class RequestContactForm(OriginalPickerForm, RequestCommandForm):
     def payload(self):
         data = self.cleaned_data
         return {
-            "occurred_on": data["occurred_on"], "text": data["text"],
+            "occurred_on": data["occurred_on"],
+            "text": data["text"],
             "document_ids": [document.pk for document in data["documents"]],
         }
 
@@ -43,7 +51,15 @@ class RequestRegisterForm(RequestContactForm):
     subject = forms.CharField(label="Предмет запроса", max_length=255)
     recipient = forms.CharField(label="Адресат", max_length=255)
     due_on = date_field("Срок ответа")
-    field_order = ("command_key", "subject", "recipient", "occurred_on", "due_on", "text", "documents")
+    field_order = (
+        "command_key",
+        "subject",
+        "recipient",
+        "occurred_on",
+        "due_on",
+        "text",
+        "documents",
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -51,7 +67,10 @@ class RequestRegisterForm(RequestContactForm):
 
     def payload(self):
         data = self.cleaned_data
-        return {**super().payload(), **{name: data[name] for name in ("subject", "recipient", "due_on")}}
+        return {
+            **super().payload(),
+            **{name: data[name] for name in ("subject", "recipient", "due_on")},
+        }
 
 
 class RequestResponseForm(RequestContactForm):
@@ -119,11 +138,18 @@ class RequestReopenForm(RequestChangeForm):
 
 class RequestFilterForm(BootstrapFields, ContextFilterForm):
     status = forms.ChoiceField(
-        label="Состояние", choices=[*RequestStatus.choices, ("all", "Все состояния")], required=False,
+        label="Состояние",
+        choices=[*RequestStatus.choices, ("all", "Все состояния")],
+        required=False,
     )
-    scope = forms.ChoiceField(label="Ответственность", choices=[("all", "Департамент"), ("mine", "Моя работа")], required=False)
+    scope = forms.ChoiceField(
+        label="Ответственность",
+        choices=[("all", "Департамент"), ("mine", "Моя работа")],
+        required=False,
+    )
     due = forms.ChoiceField(
-        label="Срок", choices=[("", "Все сроки"), ("overdue", "Просроченные"), ("today", "Срок сегодня")],
+        label="Срок",
+        choices=[("", "Все сроки"), ("overdue", "Просроченные"), ("today", "Срок сегодня")],
         required=False,
     )
     identifier = forms.CharField(label="Идентификатор работы", required=False, max_length=255)

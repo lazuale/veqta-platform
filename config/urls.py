@@ -15,7 +15,9 @@ urlpatterns = [
     path("control/facts/", control_facts, name="control_facts"),
     path(
         "login/",
-        auth_views.LoginView.as_view(template_name="portal/login.html", authentication_form=LoginForm),
+        auth_views.LoginView.as_view(
+            template_name="portal/login.html", authentication_form=LoginForm
+        ),
         name="login",
     ),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
@@ -38,6 +40,7 @@ urlpatterns = [
     path("archive/", include("documents.urls")),
     path("admin/", admin.site.urls),
 ]
+
 
 def handler400(request, exception):
     if isinstance(exception, TooManyFieldsSent):

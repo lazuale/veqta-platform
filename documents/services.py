@@ -96,12 +96,19 @@ def checked_classifiers(data):
 def linked_event(work, document, actor, kind, role, *, key=None, text="", changes=None):
     writer = work_services.command_event if key is not None else work_services.event
     entry = writer(
-        work, actor, kind, key=key, text=text,
+        work,
+        actor,
+        kind,
+        key=key,
+        text=text,
         details={
-            "role": role, "role_display": DocumentRole(role).label,
+            "role": role,
+            "role_display": DocumentRole(role).label,
             "document": {
-                "filename": document.original_filename, "number": document.number,
-                "type": document.document_type.name, "subject": document.subject,
+                "filename": document.original_filename,
+                "number": document.number,
+                "type": document.document_type.name,
+                "subject": document.subject,
             },
             **({"link_change": changes} if changes else {}),
         },
@@ -117,9 +124,13 @@ def bump_link_revision(work):
 def record_link(work, document, actor, role, *, note=None, key=None):
     WorkDocument.objects.create(work=work, document=document, role=role)
     linked_event(
-        work, document, actor,
+        work,
+        document,
+        actor,
         EventKind.DOCUMENT_HISTORICAL if note is not None else EventKind.DOCUMENT_ATTACHED,
-        role, text=note or "", key=key,
+        role,
+        text=note or "",
+        key=key,
     )
     bump_link_revision(work)
 
@@ -139,7 +150,8 @@ def check_duplicates(data, sha256):
         raise ArchiveConflict("Файл с тем же содержимым уже публикуется. Повторите попытку позже.")
     if not data["confirm_duplicate"]:
         matches = list(
-            Document.objects.filter(sha256=sha256).select_related("document_type")
+            Document.objects.filter(sha256=sha256)
+            .select_related("document_type")
             .order_by("-registered_at", "-pk")[:10]
         )
         if matches:
@@ -170,8 +182,13 @@ def reserve(actor, work_id, key, data, size, sha256, *, note=None):
     reserve_path(path)
     check_duplicates(data, sha256)
     return ArchiveOperation.objects.create(
-        id=key, work=work, actor=actor, created_at=now, target_path=path,
-        size_bytes=size, sha256=sha256,
+        id=key,
+        work=work,
+        actor=actor,
+        created_at=now,
+        target_path=path,
+        size_bytes=size,
+        sha256=sha256,
     )
 
 
@@ -186,20 +203,34 @@ def commit_document(operation, data, *, note=None):
     checked_classifiers(data)
     document = Document.objects.create(
         **{
-            name: data[name] for name in (
-                "direction_id", "period_start", "period_end", "subject",
-                "document_type_id", "number", "document_date", "original_filename",
+            name: data[name]
+            for name in (
+                "direction_id",
+                "period_start",
+                "period_end",
+                "subject",
+                "document_type_id",
+                "number",
+                "document_date",
+                "original_filename",
             )
         },
-        registered_by=actor, registered_at=operation.created_at,
-        relative_path=operation.target_path, size_bytes=operation.size_bytes, sha256=operation.sha256,
+        registered_by=actor,
+        registered_at=operation.created_at,
+        relative_path=operation.target_path,
+        size_bytes=operation.size_bytes,
+        sha256=operation.sha256,
     )
     document.organizations.set(data["organizations"])
     document.sites.set(data["sites"])
-    DocumentIdentifier.objects.bulk_create([
-        DocumentIdentifier(document=document, value=value, normalized=normalized_identifier(value))
-        for value in data["identifiers"]
-    ])
+    DocumentIdentifier.objects.bulk_create(
+        [
+            DocumentIdentifier(
+                document=document, value=value, normalized=normalized_identifier(value)
+            )
+            for value in data["identifiers"]
+        ]
+    )
     record_link(work, document, actor, data["role"], note=note)
     operation.document = document
     operation.state = ArchiveState.PUBLISHED
@@ -226,13 +257,13 @@ def register(actor, work_id, key, data, upload, *, note=None):
             storage.stage_upload(staging, key.hex, upload, size, sha256)
             try:
                 operation = reserve(actor, work_id, key, data, size, sha256, note=note)
-            except (ValidationError, PermissionDenied, storage.ArchiveError):
+            except ValidationError, PermissionDenied, storage.ArchiveError:
                 storage.discard_staged(staging, key.hex, size, sha256)
                 raise
             try:
                 with storage.published_original(archive, staging, operation):
                     operation = commit_document(operation, data, note=note)
-            except (ValidationError, PermissionDenied):
+            except ValidationError, PermissionDenied:
                 # The subject transaction has rolled back. Preserve the staged bytes.
                 abort_operation(operation, archive, staging, "Предметная регистрация отклонена.")
                 raise
@@ -240,7 +271,7 @@ def register(actor, work_id, key, data, upload, *, note=None):
             # not caught here: reconcile under a fresh lock, never guess its outcome.
             try:
                 storage.clean_staging(archive, staging, operation)
-            except (OSError, storage.ArchiveError):
+            except OSError, storage.ArchiveError:
                 logger.exception("Archive cleanup pending for %s", operation.pk)
             return operation.document
 
@@ -254,8 +285,12 @@ def attach(actor, work_id, document_id, key, role, *, revision):
     work_services.check_revision(work, revision)
     if WorkEvent.objects.filter(command_key=key).exists():
         raise ArchiveConflict("Ключ операции уже использован для другого действия.")
-    document = Document.objects.select_for_update(of=("self",)).select_related("document_type").get(
-        pk=document_id,
+    document = (
+        Document.objects.select_for_update(of=("self",))
+        .select_related("document_type")
+        .get(
+            pk=document_id,
+        )
     )
     if WorkDocument.objects.filter(work=work, document=document, role=role).exists():
         return False
@@ -266,17 +301,26 @@ def attach(actor, work_id, document_id, key, role, *, revision):
 def abort_operation(operation, archive, staging, reason):
     # Never unlink a path owned by a registered Document, even on inconsistent data.
     operation = ArchiveOperation.objects.get(pk=operation.pk)
-    if operation.state != ArchiveState.PENDING or Document.objects.alias(
-        path_key=Lower("relative_path"),
-    ).filter(path_key=Lower(Value(operation.target_path))).exists():
+    if (
+        operation.state != ArchiveState.PENDING
+        or Document.objects.alias(
+            path_key=Lower("relative_path"),
+        )
+        .filter(path_key=Lower(Value(operation.target_path)))
+        .exists()
+    ):
         raise ArchiveConflict("Принадлежность незарегистрированного файла не подтверждена.")
     try:
         storage.withdraw_uncommitted_link(archive, staging, operation)
     except FileNotFoundError:
         if storage.archive_file_exists(archive, operation.target_path):
-            raise storage.ArchiveError("Оригинал есть, принадлежность операции не подтверждена.") from None
+            raise storage.ArchiveError(
+                "Оригинал есть, принадлежность операции не подтверждена."
+            ) from None
     if not ArchiveOperation.objects.filter(pk=operation.pk, state=ArchiveState.PENDING).update(
-        state=ArchiveState.ABORTED, finished_at=timezone.now(), reason=reason,
+        state=ArchiveState.ABORTED,
+        finished_at=timezone.now(),
+        reason=reason,
     ):
         raise ArchiveConflict("Состояние архивной операции изменилось.")
     return ArchiveState.ABORTED
@@ -296,7 +340,9 @@ def cleanup_published(key):
         operation = ArchiveOperation.objects.select_related("document").get(pk=key)
         document = operation.document
         if operation.state != ArchiveState.PUBLISHED or (
-            document.relative_path, document.size_bytes, document.sha256
+            document.relative_path,
+            document.size_bytes,
+            document.sha256,
         ) != (operation.target_path, operation.size_bytes, operation.sha256):
             raise ArchiveConflict("Публикация не подтверждена.")
         with storage.storage_roots() as (archive, staging):

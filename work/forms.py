@@ -23,8 +23,17 @@ class WorkForm(ContextFormFields, BootstrapFields, forms.ModelForm):
     class Meta:
         model = Work
         fields = (
-            "direction", "operation", "organizations", "sites", "period_start", "period_end",
-            "subject", "description", "assignee", "priority", "due_on",
+            "direction",
+            "operation",
+            "organizations",
+            "sites",
+            "period_start",
+            "period_end",
+            "subject",
+            "description",
+            "assignee",
+            "priority",
+            "due_on",
         )
 
     def __init__(self, *args, actor, **kwargs):
@@ -59,19 +68,28 @@ class WorkForm(ContextFormFields, BootstrapFields, forms.ModelForm):
         # Closed Work deliberately has no editable obligation fields. Its
         # current values are retained only with the checked revision.
         if "assignee" in self.fields:
-            values.update(assignee_id=data["assignee"].pk if data["assignee"] else None,
-                          priority=data["priority"], due_on=data["due_on"])
+            values.update(
+                assignee_id=data["assignee"].pk if data["assignee"] else None,
+                priority=data["priority"],
+                due_on=data["due_on"],
+            )
         else:
-            values.update(assignee_id=self.instance.assignee_id, priority=self.instance.priority,
-                          due_on=self.instance.due_on)
+            values.update(
+                assignee_id=self.instance.assignee_id,
+                priority=self.instance.priority,
+                due_on=self.instance.due_on,
+            )
         return values
 
 
 class RegistrationForm(WorkForm):
     already_completed = forms.BooleanField(label="Работа уже выполнена", required=False)
-    result = forms.CharField(label="Результат", required=False, widget=forms.Textarea(attrs={"rows": 3}))
+    result = forms.CharField(
+        label="Результат", required=False, widget=forms.Textarea(attrs={"rows": 3})
+    )
     completed_on = forms.DateField(
-        label="Дата выполнения", required=False,
+        label="Дата выполнения",
+        required=False,
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
 
@@ -116,13 +134,21 @@ class ActionForm(BootstrapFields, forms.Form):
 
 
 class CompleteForm(OriginalPickerForm, ActionForm):
-    text = forms.CharField(label="Текст результата", required=False, widget=forms.Textarea(attrs={"rows": 4}))
+    text = forms.CharField(
+        label="Текст результата", required=False, widget=forms.Textarea(attrs={"rows": 4})
+    )
     documents = ResultOriginalField(
-        label="Подтверждающие оригиналы", queryset=None, required=False, widget=forms.CheckboxSelectMultiple,
-        error_messages={"invalid_choice": "Выберите оригиналы этой работы с назначением «Результат»."},
+        label="Подтверждающие оригиналы",
+        queryset=None,
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        error_messages={
+            "invalid_choice": "Выберите оригиналы этой работы с назначением «Результат»."
+        },
     )
     completed_on = forms.DateField(
-        label="Дата выполнения", initial=timezone.localdate,
+        label="Дата выполнения",
+        initial=timezone.localdate,
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
 
@@ -157,6 +183,10 @@ class WorkFilterForm(BootstrapFields, ContextFilterForm):
     )
     scope = forms.ChoiceField(
         label="Ответственность",
-        choices=[("all", "Департамент"), ("mine", "Моя работа"), ("unassigned", "Без ответственного")],
+        choices=[
+            ("all", "Департамент"),
+            ("mine", "Моя работа"),
+            ("unassigned", "Без ответственного"),
+        ],
     )
     identifier = forms.CharField(label="Идентификатор", required=False, max_length=255)

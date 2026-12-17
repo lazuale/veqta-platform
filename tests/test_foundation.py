@@ -22,15 +22,28 @@ class FoundationTests(TestCase):
             {"code": "test_invalid", "name": "   "},
             {"code": "waybills", "name": "Duplicate"},
         ]:
-            with self.subTest(values=values), self.assertRaises(IntegrityError), transaction.atomic():
+            with (
+                self.subTest(values=values),
+                self.assertRaises(IntegrityError),
+                transaction.atomic(),
+            ):
                 Direction.objects.create(**values)
 
     def test_authenticated_home_and_logout(self):
-        user = get_user_model().objects.create_user(username="employee", password="test-password-42")
+        user = get_user_model().objects.create_user(
+            username="employee", password="test-password-42"
+        )
         self.assertRedirects(self.client.get(reverse("home")), "/login/?next=/")
-        self.assertRedirects(self.client.post(reverse("login"), {
-            "username": user.username, "password": "test-password-42",
-        }), reverse("home"))
+        self.assertRedirects(
+            self.client.post(
+                reverse("login"),
+                {
+                    "username": user.username,
+                    "password": "test-password-42",
+                },
+            ),
+            reverse("home"),
+        )
         self.assertContains(self.client.get(reverse("home")), user.username)
         self.assertContains(self.client.get(reverse("account")), reverse("password_change"))
         self.assertEqual(self.client.get(reverse("logout")).status_code, 405)
@@ -50,15 +63,17 @@ class FoundationTests(TestCase):
     def test_employee_cannot_access_admin(self):
         user = get_user_model().objects.create_user(username="employee")
         self.client.force_login(user)
-        self.assertRedirects(
-            self.client.get(reverse("admin:index")), "/admin/login/?next=/admin/"
-        )
+        self.assertRedirects(self.client.get(reverse("admin:index")), "/admin/login/?next=/admin/")
 
     def test_directory_permission_and_no_delete(self):
         user = get_user_model().objects.create_user(username="catalog_editor", is_staff=True)
         user.user_permissions.add(
-            Permission.objects.get(codename="view_direction", content_type__app_label="directories"),
-            Permission.objects.get(codename="change_direction", content_type__app_label="directories"),
+            Permission.objects.get(
+                codename="view_direction", content_type__app_label="directories"
+            ),
+            Permission.objects.get(
+                codename="change_direction", content_type__app_label="directories"
+            ),
         )
         self.client.force_login(user)
         direction = Direction.objects.get(code="waybills")
@@ -70,8 +85,9 @@ class FoundationTests(TestCase):
         self.assertEqual(direction.code, "waybills")
         self.assertFalse(direction.is_active)
         self.assertEqual(
-            self.client.get(reverse("admin:directories_direction_delete", args=[direction.pk]))
-            .status_code,
+            self.client.get(
+                reverse("admin:directories_direction_delete", args=[direction.pk])
+            ).status_code,
             403,
         )
 

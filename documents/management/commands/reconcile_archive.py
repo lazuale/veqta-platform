@@ -38,20 +38,39 @@ class Command(BaseCommand):
                     operation = ArchiveOperation.objects.get(pk=key)
                     with storage.storage_roots() as (archive, staging):
                         target, staged = storage.inspect_attempt(archive, staging, operation)
-                    if (operation.state == ArchiveState.PENDING and target and not staged) or (
-                        operation.state == ArchiveState.PUBLISHED and not target
-                    ) or (operation.state == ArchiveState.ABORTED and target):
-                        raise storage.ArchiveError("File state needs manual review; no changes made.")
-                    self.stdout.write(f"{key}: {operation.state}, target={target}, staging={staged}")
+                    if (
+                        (operation.state == ArchiveState.PENDING and target and not staged)
+                        or (operation.state == ArchiveState.PUBLISHED and not target)
+                        or (operation.state == ArchiveState.ABORTED and target)
+                    ):
+                        raise storage.ArchiveError(
+                            "File state needs manual review; no changes made."
+                        )
+                    self.stdout.write(
+                        f"{key}: {operation.state}, target={target}, staging={staged}"
+                    )
             else:
-                for operation in ArchiveOperation.objects.filter(state=ArchiveState.PENDING).order_by("created_at"):
+                for operation in ArchiveOperation.objects.filter(
+                    state=ArchiveState.PENDING
+                ).order_by("created_at"):
                     self.stdout.write(f"{operation.pk}: pending")
             if options["staging"]:
                 with storage.storage_roots() as (_, staging):
                     for name in sorted(os.listdir(staging)):
                         state = None
                         if re.fullmatch(r"[a-f0-9]{32}", name):
-                            state = ArchiveOperation.objects.filter(pk=UUID(hex=name)).values_list("state", flat=True).first()
-                        self.stdout.write(f"Staging entry for operator review: {name!r} ({state or 'unknown'})")
-        except (OSError, storage.ArchiveError, ValidationError, ArchiveOperation.DoesNotExist) as exc:
+                            state = (
+                                ArchiveOperation.objects.filter(pk=UUID(hex=name))
+                                .values_list("state", flat=True)
+                                .first()
+                            )
+                        self.stdout.write(
+                            f"Staging entry for operator review: {name!r} ({state or 'unknown'})"
+                        )
+        except (
+            OSError,
+            storage.ArchiveError,
+            ValidationError,
+            ArchiveOperation.DoesNotExist,
+        ) as exc:
             raise CommandError(f"{key or 'archive'}: {exc}") from exc

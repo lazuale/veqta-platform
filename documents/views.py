@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 
 def originals():
     return Document.objects.select_related("document_type", "direction").prefetch_related(
-        "organizations", "sites",
+        "organizations",
+        "sites",
     )
 
 
@@ -47,7 +48,9 @@ def originals():
 def index(request, work_pk=None, historical=False):
     work = get_object_or_404(Work, pk=work_pk) if work_pk is not None else None
     if work and (work.status == WorkStatus.OPEN) == historical:
-        return render(request, "documents/closed.html", {"work": work, "historical": historical}, status=409)
+        return render(
+            request, "documents/closed.html", {"work": work, "historical": historical}, status=409
+        )
     form = ArchiveFilterForm(request.GET)
     queryset = originals().order_by("-registered_at", "-pk")
     if form.is_valid():
@@ -56,31 +59,50 @@ def index(request, work_pk=None, historical=False):
         if data["document_type"]:
             queryset = queryset.filter(document_type=data["document_type"])
         if data["number"]:
-            queryset = queryset.filter(Q(number__iexact=data["number"]) | Q(**identifier_condition(
-                DocumentIdentifier, "document", [normalized_identifier(data["number"])],
-            )))
+            queryset = queryset.filter(
+                Q(number__iexact=data["number"])
+                | Q(
+                    **identifier_condition(
+                        DocumentIdentifier,
+                        "document",
+                        [normalized_identifier(data["number"])],
+                    )
+                )
+            )
     else:
         queryset = queryset.none()
     page = Paginator(queryset, 50).get_page(request.GET.get("page"))
     params = request.GET.copy()
     params.pop("page", None)
-    return render(request, "documents/index.html", {
-        "form": form, "page": page, "params": params.urlencode(), "work": work, "historical": historical,
-    })
+    return render(
+        request,
+        "documents/index.html",
+        {
+            "form": form,
+            "page": page,
+            "params": params.urlencode(),
+            "work": work,
+            "historical": historical,
+        },
+    )
 
 
 @login_required
 @require_http_methods(["GET", "POST"])
 def register(request, work_pk, historical=False):
     work = get_object_or_404(
-        Work.objects.prefetch_related("organizations", "sites"), pk=work_pk,
+        Work.objects.prefetch_related("organizations", "sites"),
+        pk=work_pk,
     )
     post = request.method == "POST"
     if not post and (work.status == WorkStatus.OPEN) == historical:
-        return render(request, "documents/closed.html", {"work": work, "historical": historical}, status=409)
+        return render(
+            request, "documents/closed.html", {"work": work, "historical": historical}, status=409
+        )
     form_type = HistoricalOriginalForm if historical else OriginalForm
     form = form_type(
-        request.POST if post else None, request.FILES if post else None,
+        request.POST if post else None,
+        request.FILES if post else None,
         work=work,
     )
     status = 200
@@ -88,8 +110,12 @@ def register(request, work_pk, historical=False):
     if post and form.is_valid():
         try:
             services.register(
-                request.user, work.pk, form.cleaned_data["command_key"], form.payload(),
-                form.cleaned_data["original"], note=form.cleaned_data.get("note"),
+                request.user,
+                work.pk,
+                form.cleaned_data["command_key"],
+                form.payload(),
+                form.cleaned_data["original"],
+                note=form.cleaned_data.get("note"),
             )
         except services.DuplicateOriginal as exc:
             duplicates = exc.documents
@@ -101,18 +127,31 @@ def register(request, work_pk, historical=False):
         except ValidationError as exc:
             form.add_error(None, exc)
             status = 400
-        except (OSError, storage.ArchiveError, InterfaceError, OperationalError):
-            logger.exception("Archive registration interrupted for %s", form.cleaned_data["command_key"])
-            form.add_error(None, "Архив не подтвердил публикацию. Проверьте карточку; при незавершённой попытке обратитесь за сверкой архива.")
+        except OSError, storage.ArchiveError, InterfaceError, OperationalError:
+            logger.exception(
+                "Archive registration interrupted for %s", form.cleaned_data["command_key"]
+            )
+            form.add_error(
+                None,
+                "Архив не подтвердил публикацию. Проверьте карточку; при незавершённой попытке обратитесь за сверкой архива.",
+            )
             status = 503
         else:
             return redirect("work:detail", pk=work.pk)
     elif post:
         status = 400
-    return render(request, "documents/register.html", {
-        "work": work, "form": form, "duplicates": duplicates, "historical": historical,
-        "show_confirmation": duplicates or bool(request.POST.get("confirm_duplicate")),
-    }, status=status)
+    return render(
+        request,
+        "documents/register.html",
+        {
+            "work": work,
+            "form": form,
+            "duplicates": duplicates,
+            "historical": historical,
+            "show_confirmation": duplicates or bool(request.POST.get("confirm_duplicate")),
+        },
+        status=status,
+    )
 
 
 @login_required
@@ -122,7 +161,9 @@ def attach(request, work_pk, pk, historical=False):
     document = get_object_or_404(originals(), pk=pk)
     post = request.method == "POST"
     if not post and (work.status == WorkStatus.OPEN) == historical:
-        return render(request, "documents/closed.html", {"work": work, "historical": historical}, status=409)
+        return render(
+            request, "documents/closed.html", {"work": work, "historical": historical}, status=409
+        )
     form_type = HistoricalAttachForm if historical else AttachForm
     form = form_type(request.POST if post else None, initial={"revision": work.revision})
     status = 200
@@ -130,17 +171,26 @@ def attach(request, work_pk, pk, historical=False):
         try:
             if historical:
                 links.add_historical(
-                    request.user, work.pk, document.pk,
-                    form.cleaned_data["command_key"], form.cleaned_data["note"],
+                    request.user,
+                    work.pk,
+                    document.pk,
+                    form.cleaned_data["command_key"],
+                    form.cleaned_data["note"],
                 )
             else:
                 created = services.attach(
-                    request.user, work.pk, document.pk,
-                    form.cleaned_data["command_key"], form.cleaned_data["role"],
+                    request.user,
+                    work.pk,
+                    document.pk,
+                    form.cleaned_data["command_key"],
+                    form.cleaned_data["role"],
                     revision=form.cleaned_data["revision"],
                 )
                 if not created:
-                    messages.info(request, "Этот оригинал уже прикреплён с выбранным назначением. Изменений нет.")
+                    messages.info(
+                        request,
+                        "Этот оригинал уже прикреплён с выбранным назначением. Изменений нет.",
+                    )
         except ValidationError as exc:
             form.add_error(None, exc)
             status = 409
@@ -148,9 +198,17 @@ def attach(request, work_pk, pk, historical=False):
             return redirect("work:detail", pk=work.pk)
     elif post:
         status = 400
-    return render(request, "documents/attach.html", {
-        "work": work, "document": document, "form": form, "historical": historical,
-    }, status=status)
+    return render(
+        request,
+        "documents/attach.html",
+        {
+            "work": work,
+            "document": document,
+            "form": form,
+            "historical": historical,
+        },
+        status=status,
+    )
 
 
 @login_required
@@ -170,7 +228,12 @@ def correct(request, pk):
             values = form.cleaned_data
             try:
                 changed = corrections.correct(
-                    request.user, pk, values["command_key"], values["revision"], form.payload(), values["reason"],
+                    request.user,
+                    pk,
+                    values["command_key"],
+                    values["revision"],
+                    form.payload(),
+                    values["reason"],
                 )
             except services.ArchiveConflict as exc:
                 form.add_error(None, exc)
@@ -181,7 +244,9 @@ def correct(request, pk):
                 if not changed:
                     messages.info(request, "Реквизиты не изменились. Изменений нет.")
                 return redirect("documents:detail", pk=pk)
-    return render(request, "documents/correct.html", {"document": document, "form": form}, status=status)
+    return render(
+        request, "documents/correct.html", {"document": document, "form": form}, status=status
+    )
 
 
 @login_required
@@ -196,31 +261,52 @@ def correct_link(request, work_pk, pk, link_pk):
     if not post and current is None:
         raise Http404
     form = LinkCorrectionForm(
-        request.POST if post else None, initial={"target": work.pk, "role": current.role if current else ""},
+        request.POST if post else None,
+        initial={"target": work.pk, "role": current.role if current else ""},
     )
     status = 400 if post else 200
     if post and form.is_valid():
         values = form.cleaned_data
         try:
             links.correct_link(
-                request.user, work.pk, pk, link_pk, values["target"], values["role"],
-                values["command_key"], values["reason"],
+                request.user,
+                work.pk,
+                pk,
+                link_pk,
+                values["target"],
+                values["role"],
+                values["command_key"],
+                values["reason"],
             )
         except ValidationError as exc:
             form.add_error(None, exc)
             status = 409
         else:
             return redirect("work:detail", pk=work.pk)
-    return render(request, "documents/correct_link.html", {
-        "work": work, "document": document, "form": form,
-    }, status=status)
+    return render(
+        request,
+        "documents/correct_link.html",
+        {
+            "work": work,
+            "document": document,
+            "form": form,
+        },
+        status=status,
+    )
 
 
 DOCUMENT_HISTORY_LABELS = {
-    "direction": "Направление", "document_type": "Вид документа", "subject": "Предмет",
-    "number": "Номер", "document_date": "Дата документа", "period_start": "Начало периода",
-    "period_end": "Конец периода", "organizations": "Организации", "sites": "Участки",
-    "identifiers": "Поисковые идентификаторы", "relative_path": "Архивное размещение",
+    "direction": "Направление",
+    "document_type": "Вид документа",
+    "subject": "Предмет",
+    "number": "Номер",
+    "document_date": "Дата документа",
+    "period_start": "Начало периода",
+    "period_end": "Конец периода",
+    "organizations": "Организации",
+    "sites": "Участки",
+    "identifiers": "Поисковые идентификаторы",
+    "relative_path": "Архивное размещение",
 }
 
 
@@ -236,9 +322,14 @@ def history_value(value):
 @require_safe
 def detail(request, pk):
     document = get_object_or_404(originals().select_related("registered_by"), pk=pk)
-    links = document.work_links.select_related("work", "work__direction", "work__operation").prefetch_related(
-        "work__organizations", "work__sites",
-    ).order_by("work_id", "role")
+    links = (
+        document.work_links.select_related("work", "work__direction", "work__operation")
+        .prefetch_related(
+            "work__organizations",
+            "work__sites",
+        )
+        .order_by("work_id", "role")
+    )
     events = document.events.select_related("actor").order_by("-recorded_at", "-pk")
     history_pages = Paginator(events, 20)
     number = request.GET.get("history")
@@ -248,7 +339,11 @@ def detail(request, pk):
     history = history_pages.get_page(number)
     for entry in history:
         entry.display_changes = [
-            (DOCUMENT_HISTORY_LABELS[name], history_value(change["old"]), history_value(change["new"]))
+            (
+                DOCUMENT_HISTORY_LABELS[name],
+                history_value(change["old"]),
+                history_value(change["new"]),
+            )
             for name, change in entry.details["changes"].items()
         ]
     work_links = Paginator(links, 30).get_page(request.GET.get("page"))
@@ -259,11 +354,19 @@ def detail(request, pk):
     params.pop("fact", None)
     link_params = request.GET.copy()
     link_params.pop("page", None)
-    return render(request, "documents/detail.html", {
-        "document": document, "can_correct": corrections.can_correct(request.user, document),
-        "links": work_links, "history": history, "history_params": params.urlencode(),
-        "link_params": link_params.urlencode(), "search_url": search_return(request),
-    })
+    return render(
+        request,
+        "documents/detail.html",
+        {
+            "document": document,
+            "can_correct": corrections.can_correct(request.user, document),
+            "links": work_links,
+            "history": history,
+            "history_params": params.urlencode(),
+            "link_params": link_params.urlencode(),
+            "search_url": search_return(request),
+        },
+    )
 
 
 @login_required
@@ -272,11 +375,13 @@ def download(request, pk):
     document = get_object_or_404(Document, pk=pk)
     try:
         stream = storage.registered_file(document)
-    except (OSError, storage.ArchiveError):
+    except OSError, storage.ArchiveError:
         logger.exception("Archive download unavailable for document %s", pk)
         return render(request, "documents/unavailable.html", {"document": document}, status=503)
     response = FileResponse(
-        stream, as_attachment=True, filename=document.original_filename,
+        stream,
+        as_attachment=True,
+        filename=document.original_filename,
         content_type="application/octet-stream",
     )
     response["X-Content-Type-Options"] = "nosniff"
@@ -286,36 +391,52 @@ def download(request, pk):
 
 def publish_originals(request, work, rows, *, context=None):
     """Report only the outcome of this HTTP request; each publication commits independently."""
-    inherited = context if context is not None else {
-        "direction_id": work.direction_id,
-        "organizations": classifier_ids(work, "organizations"),
-        "sites": classifier_ids(work, "sites"),
-        "period_start": work.period_start,
-        "period_end": work.period_end,
-        "subject": work.subject,
-    }
+    inherited = (
+        context
+        if context is not None
+        else {
+            "direction_id": work.direction_id,
+            "organizations": classifier_ids(work, "organizations"),
+            "sites": classifier_ids(work, "sites"),
+            "period_start": work.period_start,
+            "period_end": work.period_end,
+            "subject": work.subject,
+        }
+    )
     results = []
     uncertain = False
     for key, data, upload in rows:
         result = {"name": upload.name, "role": data["role"]}
         try:
             result["document"] = services.register(
-                request.user, work.pk, key, {**inherited, **data}, upload,
+                request.user,
+                work.pk,
+                key,
+                {**inherited, **data},
+                upload,
             )
         except services.DuplicateOriginal as exc:
             result["duplicates"] = exc.documents
-            result["error"] = "Выберите существующий оригинал или зарегистрируйте отдельный документ."
+            result["error"] = (
+                "Выберите существующий оригинал или зарегистрируйте отдельный документ."
+            )
         except ValidationError as exc:
             result["error"] = " ".join(exc.messages)
-        except (OSError, storage.ArchiveError, InterfaceError, OperationalError):
+        except OSError, storage.ArchiveError, InterfaceError, OperationalError:
             logger.exception("Archive registration interrupted for %s", key)
-            result["error"] = "Результат публикации не подтверждён. Проверьте карточку и обратитесь за сверкой архива."
+            result["error"] = (
+                "Результат публикации не подтверждён. Проверьте карточку и обратитесь за сверкой архива."
+            )
             uncertain = True
         results.append(result)
     if all("document" in result for result in results):
         return redirect("work:detail", pk=work.pk)
-    return render(request, "documents/upload_result.html", {"work": work, "results": results},
-                  status=503 if uncertain else 409)
+    return render(
+        request,
+        "documents/upload_result.html",
+        {"work": work, "results": results},
+        status=503 if uncertain else 409,
+    )
 
 
 @login_required
@@ -332,6 +453,13 @@ def register_originals(request, work_pk):
         if rows:
             return publish_originals(request, work, rows)
         error = "Выберите хотя бы один файл."
-    return render(request, "documents/batch_register.html", {
-        "work": work, "originals": originals, "error": error,
-    }, status=400 if post else 200)
+    return render(
+        request,
+        "documents/batch_register.html",
+        {
+            "work": work,
+            "originals": originals,
+            "error": error,
+        },
+        status=400 if post else 200,
+    )
