@@ -31,28 +31,35 @@ def pair(n,a,b,expected):
     profiles.append(dict(name=n,raw=v,summary=s));dump("profiles.json",profiles);dump("plans.json",plans)
     print(n,s,flush=True)
 # Five subject groups: catalog group preserves five distinct FK targets.
-groups=["work","document","request","reminder","catalog"]
-kinds=["FACT-01","FACT-08","FACT-13","FACT-19","FACT-23"]
+groups=["work","document","request","reminder","direction","operation_kind","document_kind","organization","site"]
+kinds=["FACT-01","FACT-08","FACT-13","FACT-19"]+["FACT-23"]*5
 for g in groups:sql(f"create table subject_{g}(id bigint primary key);insert into subject_{g} select generate_series(1,4)")
 sql("create table unified(id bigint primary key,kind text not null,recorded_at timestamptz not null,payload jsonb not null,"+",".join(f"{g}_id bigint references subject_{g}" for g in groups)+",check(num_nonnulls("+",".join(g+"_id" for g in groups)+")=1),check("+" or ".join(f"(kind='{k}' and {g}_id is not null)" for g,k in zip(groups,kinds))+"))")
 sql("create table split_base(id bigint primary key,kind text not null,recorded_at timestamptz not null,payload jsonb not null)")
 sql("create index split_time on split_base(recorded_at desc,id desc)")
+catalog=groups[4:]
+sql("create table split_catalog(id bigint primary key references split_base,"+",".join(f"{g}_id bigint references subject_{g}" for g in catalog)+",check(num_nonnulls("+",".join(g+"_id" for g in catalog)+")=1))")
 data={}
 for gi,(g,k) in enumerate(zip(groups,kinds)):
-    sql(f"create table split_{g}(id bigint primary key references split_base,subject_id bigint not null references subject_{g});create index split_{g}_subject on split_{g}(subject_id,id desc);create index unified_{g}_time on unified({g}_id,recorded_at desc,id desc)")
+    st="split_catalog" if g in catalog else "split_"+g
+    col=g+"_id" if g in catalog else "subject_id"
+    if g not in catalog:sql(f"create table {st}(id bigint primary key references split_base,subject_id bigint not null references subject_{g})")
+    sql(f"create index split_{g}_subject on {st}({col},id desc);create index unified_{g}_time on unified({g}_id,recorded_at desc,id desc)")
     for w,n in enumerate([25,100,1000,10000],1):
         vals=[(gi*1000000+w*100000+i,k,f"2026-01-{i%28+1:02d}T12:00:00+00:00",Jsonb({"v":i}),w) for i in range(1,n+1)]
         data[g,w]=[(r[0],r[2],i) for i,r in enumerate(vals,1)]
         with db.cursor() as c:
             c.executemany(f"insert into unified(id,kind,recorded_at,payload,{g}_id) values(%s,%s,%s,%s,%s)",vals)
             c.executemany("insert into split_base values(%s,%s,%s,%s)",[r[:4] for r in vals])
-            c.executemany(f"insert into split_{g} values(%s,%s)",[(r[0],r[4]) for r in vals])
-for t in ["unified","split_base"]+["split_"+g for g in groups]:sql("vacuum analyze "+t)
+            c.executemany(f"insert into {st}(id,{col}) values(%s,%s)",[(r[0],r[4]) for r in vals])
+for t in ["unified","split_base"]+["split_"+g for g in groups[:4]]+["split_catalog"]:sql("vacuum analyze "+t)
 for g in groups:
+    st="split_catalog" if g in catalog else "split_"+g
+    col=g+"_id" if g in catalog else "subject_id"
     for w,n in [(1,25),(4,10000)]:
         expected=[(i,v) for i,t,v in sorted(data[g,w],key=lambda x:(x[1],x[0]),reverse=True)[:25]]
         a=f"select id,(payload->>'v')::int from unified where {g}_id={w} order by recorded_at desc,id desc limit 25"
-        b=f"select b.id,(b.payload->>'v')::int from split_base b where exists(select 1 from split_{g} s where s.id=b.id and s.subject_id={w}) order by b.recorded_at desc,b.id desc limit 25"
+        b=f"select b.id,(b.payload->>'v')::int from split_base b where exists(select 1 from {st} s where s.id=b.id and s.{col}={w}) order by b.recorded_at desc,b.id desc limit 25"
         pair(f"E03/{g}/{n}",a,b,expected)
 # Cross-group type/attachment gap negative: split base can be committed without attachment or with wrong group.
 sql("begin");sql("insert into split_base values(99999999,'FACT-01',now(),'{}')");sql("insert into split_document values(99999999,1)")
@@ -78,7 +85,7 @@ def expand(expr):return f"jsonb_array_elements(case when jsonb_typeof({expr})='a
 for kind,raw in [("PL","001"),(None,"001"),("VIN","001"),("PL","1"),("PL","002"),("PL","SECRET"),("PL","００１"),("PL","001 ")]:
     expect=sorted((i,w,i==3) for i,w,p in fixtures if (kind,raw) in values(p))
     source_array=expand("f.payload->'ids'")
-    q=f"select distinct f.id,f.work_id,(r.fact_id is not null) from sf f cross join lateral {expand('f.payload->\\'ids\\'')} x left join sr r on r.fact_id=f.id where {pred('x')} and x->>'kind' is not distinct from %s and x->>'raw'=%s order by 1,2,3"
+    q=f"select distinct f.id,f.work_id,(r.fact_id is not null) from sf f cross join lateral {source_array} x left join sr r on r.fact_id=f.id where {pred('x')} and x->>'kind' is not distinct from %s and x->>'raw'=%s order by 1,2,3"
     check(f"E04/typed/{kind}/{raw}",rows(q,(kind,raw)),expect)
 # One-hop relation evidence; no transitive promotion and separate direct/related labels.
 q=f"select distinct l.work_id,d.id from sl l join sd d on d.id=l.doc_id cross join lateral {expand('d.ids')} x where {pred('x')} and x->>'kind'='PL' and x->>'raw'='001' order by 1,2"
