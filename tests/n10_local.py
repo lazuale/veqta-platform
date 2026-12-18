@@ -13,10 +13,10 @@ from django.test import Client
 
 django.setup()
 
-from activity import access, attempts, documents, storage, work  # noqa: E402
-from activity.models import CommandAttempt, HistoryFact  # noqa: E402
-from deployment.n09_local.preflight import check  # noqa: E402
-from deployment.n09_local.seed import CATALOG, seed  # noqa: E402
+from activity import access, attempts, documents, storage, work
+from activity.models import CommandAttempt, HistoryFact
+from deployment.n09_local.preflight import check
+from deployment.n09_local.seed import CATALOG, seed
 
 
 def denied(statement):

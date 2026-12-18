@@ -103,9 +103,8 @@ class LocalStorage:
 
     @contextmanager
     def _root(self, *, initial=False):
-        if self.dev:
-            if _dev_namespace(self.root) != self.namespace:
-                raise StorageUnknown("admitted identity changed")
+        if self.dev and _dev_namespace(self.root) != self.namespace:
+            raise StorageUnknown("admitted identity changed")
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             s = os.fstat(fd)
