@@ -49,7 +49,7 @@ jobs:
         run: |
           ruff check
           ruff format --check --diff .
-          bash -n deployment/n09_local/*.sh tests/n10_local_ci.sh
+          for script in deployment/n09_local/*.sh tests/n10_local_ci.sh; do bash -n "$script"; done
       - name: All S07 gates
         env:
           VEQTA_EVIDENCE: ${{ runner.temp }}/veqta-evidence

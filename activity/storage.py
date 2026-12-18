@@ -26,6 +26,7 @@ def measure(stream):
         size += len(chunk)
     return size, digest.hexdigest()
 
+
 DEV_ROOT = Path("/var/lib/veqta-dev-n09/storage")
 DEV_ADMISSION = Path("/etc/veqta-dev-n09/storage.identity")
 

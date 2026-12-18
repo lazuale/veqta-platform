@@ -33,7 +33,7 @@ def denied(statement):
 def reject_resource(root):
     try:
         storage.LocalStorage(root)
-    except (OSError, storage.StorageUnknown):
+    except OSError, storage.StorageUnknown:
         return
     raise AssertionError("Unexpected root admission")
 
@@ -43,10 +43,9 @@ def run():
     password = secrets.token_urlsafe(32)
     actor = seed(password)
     assert HistoryFact.objects.filter(kind="FACT-23").count() == len(CATALOG)
-    assert (
-        CommandAttempt.objects.filter(operation="OP-24", status="confirmed").count()
-        == len(CATALOG)
-    )
+    assert CommandAttempt.objects.filter(
+        operation="OP-24", status="confirmed"
+    ).count() == len(CATALOG)
     for kind, label, _ in CATALOG:
         assert access.CATALOG_MODELS[kind].objects.get().label == label
     client = Client(enforce_csrf_checks=True, HTTP_HOST="localhost")
