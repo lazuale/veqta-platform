@@ -1,6 +1,6 @@
 """Calendar dates and actual instants are different domain values."""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Literal, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -55,3 +55,38 @@ def validate_occurrence(
     except ValueError as exc:
         raise ValidationError("invalid_value", code="invalid_value") from exc
     return value
+
+
+def calendar_date(value: date | str) -> date:
+    """Strict calendar input, never a datetime or a fabricated default."""
+    if type(value) is date:
+        return value
+    try:
+        if isinstance(value, str):
+            day = date.fromisoformat(value)
+            if day.isoformat() == value:
+                return day
+    except ValueError:
+        pass
+    raise ValidationError("invalid_value", code="invalid_value")
+
+
+def canonical_occurrence(value: TaggedOccurrence | None) -> TaggedOccurrence | None:
+    """Normalize intent without evaluating future-date guard before the protected scope."""
+    if value is None:
+        return None
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"kind", "value"}
+        or not isinstance(value["value"], str)
+    ):
+        raise ValidationError("invalid_value", code="invalid_value")
+    if value["kind"] == "date":
+        return {"kind": "date", "value": calendar_date(value["value"]).isoformat()}
+    if value["kind"] == "instant":
+        try:
+            moment = validate_attention(datetime.fromisoformat(value["value"]))
+        except ValueError as exc:
+            raise ValidationError("invalid_value", code="invalid_value") from exc
+        return {"kind": "instant", "value": moment.astimezone(UTC).isoformat()}
+    raise ValidationError("invalid_value", code="invalid_value")

@@ -18,6 +18,7 @@ from .models import (
     Document,
     DocumentKind,
     HistoryFact,
+    HistoryReference,
     OperationKind,
     Organization,
     Reminder,
@@ -500,6 +501,75 @@ def validate_result(operation, scope, result):
         ).exists()
     ):
         _invalid()
+    if facts and operation in {
+        "OP-02",
+        "OP-06",
+        "OP-07",
+        "OP-14",
+        "OP-15",
+        "OP-16",
+        "OP-17",
+        "OP-18",
+        "OP-19",
+        "OP-20",
+        "OP-21",
+        "OP-22",
+        "OP-23",
+    }:
+        _validate_lifecycle_result(operation, kind, pk, facts, primary)
+
+
+def _validate_lifecycle_result(operation, kind, pk, facts, primary):
+    """S04 result proof uses immutable facts and references, never later current state."""
+    rows = list(HistoryFact.objects.filter(pk__in=facts).order_by("id"))
+    if (
+        not rows
+        or rows[0].kind != primary
+        or getattr(rows[0], f"{kind}_id") != pk
+        or [row.pk for row in rows] != facts
+    ):
+        _invalid()
+    first, *children = rows
+    if operation == "OP-02":
+        if (
+            len(children) != 1
+            or children[0].kind != "FACT-04"
+            or children[0].work_id != pk
+            or first.payload["initial_state"] != "completed"
+        ):
+            _invalid()
+        return
+    if (
+        operation == "OP-16"
+        and children
+        and first.payload["control_outcome"]["classification"] != "sufficient"
+    ):
+        _invalid()
+    seen = set()
+    for child in children:
+        if operation == "OP-07" and child.kind == "FACT-17":
+            key = ("request", child.request_id)
+            valid = Request.objects.filter(pk=child.request_id, work_id=pk).exists()
+            role = "parent_cancellation"
+        elif (
+            operation in ("OP-06", "OP-07", "OP-16", "OP-18")
+            and child.kind == "FACT-22"
+        ):
+            key = ("reminder", child.reminder_id)
+            scope = {"work_id": pk} if kind == "work" else {"request_id": pk}
+            valid = Reminder.objects.filter(pk=child.reminder_id, **scope).exists()
+            role = "causal_closure"
+        else:
+            _invalid()
+        if (
+            not valid
+            or key in seen
+            or not HistoryReference.objects.filter(
+                fact=child, target_fact=first, role=role
+            ).exists()
+        ):
+            _invalid()
+        seen.add(key)
 
 
 def confirm(locked_attempt: ReadyAttempt, typed_result: ReceiptResult) -> None:

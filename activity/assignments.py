@@ -71,3 +71,11 @@ def require_confirmed_originals(work, original_ids, documents):
             {"document_id": doc.pk, "slot": "comment_original", "snapshot": snapshot}
         )
     return slots
+
+
+def require_text_only(original_ids):
+    """Explicit S04 admission gate, not a document publication or assignment path."""
+    if original_ids is not None and (
+        not isinstance(original_ids, (list, tuple)) or original_ids
+    ):
+        raise ValidationError("original_path_hold", code="original_path_hold")

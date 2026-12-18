@@ -1,4 +1,4 @@
-"""S03 Work owner: seven-operation slice, no web ingress or obligation writes."""
+"""Work owner: registration, context, assignment and lifecycle; no web ingress."""
 
 from datetime import UTC, date, datetime
 from typing import Literal, NotRequired, TypedDict
@@ -8,10 +8,11 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from . import access, assignments, attempts, catalog, dates, history
+from . import access, assignments, attempts, catalog, dates, history, obligations
 from .models import (
     HistoryFact,
     HistoryReference,
+    Request,
     Work,
     WorkIdentifier,
     WorkOrganization,
@@ -254,7 +255,7 @@ def _identity(user):
     )
 
 
-def _meaningful(values):
+def _meaningful(values, work=None):
     if not any(
         values[k]
         for k in (
@@ -266,6 +267,16 @@ def _meaningful(values):
             "period",
         )
     ):
+        # An actually completed direct registration can have its sole description
+        # in FACT04. Preserve that accepted subject across correction/reopen.
+        if (
+            work is not None
+            and HistoryFact.objects.filter(
+                work=work, kind="FACT-01", payload__initial_state="completed"
+            ).exists()
+            and HistoryFact.objects.filter(work=work, kind="FACT-04").exists()
+        ):
+            return
         _fail("invalid_context")
 
 
@@ -352,7 +363,7 @@ def _lock(work_id):
 
 @transaction.atomic
 def expected_work(actor, work_id, operation, *, assignee_id=None, fact_id=None):
-    if operation not in ("OP-03", "OP-04", "OP-08", "OP-25"):
+    if operation not in ("OP-03", "OP-04", "OP-06", "OP-07", "OP-08", "OP-25"):
         _fail()
     scope = access.Scope(work_ids=(work_id,))
     access.require_scope(actor, scope, operation, assignee_id=assignee_id)
@@ -411,6 +422,47 @@ def _append(kind, work, actor, now, payload, *, slots=(), references=()):
     )
 
 
+def _create_work(actor, values, target, state, now):
+    """Single same-owner creation primitive for OP01/02; no commit."""
+    work = Work(state=state, assignee_id=target.pk if target else None)
+    _write_values(work, values, {})
+    fact = _append(
+        "FACT-01",
+        work,
+        actor,
+        now,
+        {
+            "initial_context": _snapshot(values),
+            "initial_assignee": _identity(target),
+            "initial_state": state,
+        },
+    )
+    return work, fact
+
+
+def _registration_values(
+    context, *, description=None, due_date=None, priority="normal"
+):
+    if (
+        not isinstance(context, dict)
+        or not {"direction", "operation"} <= set(context) <= CONTEXT
+    ):
+        _fail("invalid_context")
+    return _normalize(
+        {
+            "organizations": [],
+            "sites": [],
+            "period": None,
+            "identifiers": [],
+            "context_note": None,
+            **context,
+            "description": description,
+            "due_date": due_date,
+            "priority": priority,
+        }
+    )
+
+
 @transaction.atomic(durable=True)
 def register_work(
     actor,
@@ -440,18 +492,8 @@ def register_work(
         if description is None
         else description + "\nОснование: " + basis
     )
-    values = _normalize(
-        {
-            "organizations": [],
-            "sites": [],
-            "period": None,
-            "identifiers": [],
-            "context_note": None,
-            **context,
-            "description": combined,
-            "due_date": due_date,
-            "priority": priority,
-        }
+    values = _registration_values(
+        context, description=combined, due_date=due_date, priority=priority
     )
     scope = {"kind": "creation"}
     intent = {
@@ -474,19 +516,7 @@ def register_work(
     catalog.require_active(selected)
     _meaningful(values)
     target = _user(assignee_id, active=True)
-    work = Work(state="open", assignee_id=assignee_id)
-    _write_values(work, values, {})
-    fact = _append(
-        "FACT-01",
-        work,
-        actor,
-        now,
-        {
-            "initial_context": _snapshot(values),
-            "initial_assignee": _identity(target),
-            "initial_state": "open",
-        },
-    )
+    work, fact = _create_work(actor, values, target, "open", now)
     return _finish(ready, work, fact)
 
 
@@ -527,7 +557,7 @@ def change_work(
     catalog.require_active(selected)
     old = current["values"]
     new = {**old, **values}
-    _meaningful(new)
+    _meaningful(new, work)
     changed = {key: val for key, val in values.items() if old[key] != val}
     if not changed:
         return _finish(ready, work)
@@ -726,3 +756,160 @@ def correct_work_assertion(
         references=[{"role": "corrected_assertion", "target_fact_id": fact_id}],
     )
     return _finish(ready, work, fact)
+
+
+def _finish_lifecycle(ready, work, facts):
+    result = {
+        "kind": "changed",
+        "subject": {"kind": "work", "id": work.pk},
+        "fact_ids": facts,
+    }
+    attempts.confirm(ready, result)
+    return result
+
+
+@transaction.atomic(durable=True)
+def register_completed_work(
+    actor,
+    context: RegistrationContext,
+    performed_date: date | str,
+    result_text: str,
+    originals: tuple[int, ...] | list[int] | None = None,
+    *,
+    attempt: str,
+) -> attempts.ReceiptResult:
+    op = "OP-02"
+    access.require_scope(actor, access.Scope(), op)
+    assignments.require_text_only(originals)
+    result_text = _text(result_text)
+    performed = dates.calendar_date(performed_date)
+    values = _registration_values(context)
+    scope = {"kind": "creation"}
+    intent = {
+        "values": values,
+        "performed_date": performed.isoformat(),
+        "result_text": result_text,
+        "originals": [],
+    }
+    locked = _start(actor, op, scope, intent, attempt, timezone.now())
+    selected = catalog.lock_selections(_selected(values, {}))
+    access.require_scope(actor, access.Scope(), op)
+    ready = _reconcile(actor, op, scope, intent, locked)
+    if isinstance(ready, attempts.Confirmed):
+        access.require_scope(
+            actor, access.Scope(work_ids=(ready.result["subject"]["id"],)), "OP-26"
+        )
+        return ready.result
+    now = timezone.now()
+    catalog.require_active(selected)
+    dates.validate_fact_date(performed, now.astimezone(dates.MOSCOW).date())
+    # The actual result provides the independent subject meaning even if context has no extra fields.
+    work, registered = _create_work(
+        actor, values, _user(actor.pk, active=True), "completed", now
+    )
+    completed = _append(
+        "FACT-04",
+        work,
+        actor,
+        now,
+        {"performed_date": performed.isoformat(), "result_text": result_text},
+    )
+    return _finish_lifecycle(ready, work, [registered, completed])
+
+
+@transaction.atomic(durable=True)
+def complete_work(
+    actor,
+    work_id: int,
+    performed_date: date | str,
+    result_text: str | None,
+    original_ids: tuple[int, ...] | list[int] = (),
+    *,
+    expected: str,
+    attempt: str,
+) -> attempts.ReceiptResult:
+    op = "OP-06"
+    protected = access.Scope(work_ids=(work_id,))
+    access.require_scope(actor, protected, op)
+    assignments.require_text_only(original_ids)
+    performed = dates.calendar_date(performed_date)
+    result_text = _text(result_text)
+    scope = {"work_id": work_id}
+    anchor = attempts.decode_expected(expected, actor.pk, op, scope)
+    intent = {
+        "performed_date": performed.isoformat(),
+        "result_text": result_text,
+        "original_ids": [],
+        "expected": anchor,
+    }
+    locked = _start(actor, op, scope, intent, attempt, timezone.now())
+    work = _lock(work_id)
+    access.require_scope(actor, protected, op)
+    ready = _reconcile(actor, op, scope, intent, locked)
+    if isinstance(ready, attempts.Confirmed):
+        return ready.result
+    now = timezone.now()
+    attempts.require_expected(anchor, _anchor(work, op))
+    if work.state != "open":
+        _fail("state_conflict")
+    dates.validate_fact_date(performed, now.astimezone(dates.MOSCOW).date())
+    if Request.objects.filter(work=work, state="pending").exists():
+        _fail("pending_requests")
+    work.state = "completed"
+    work.save(update_fields=["state"])
+    fact = _append(
+        "FACT-04",
+        work,
+        actor,
+        now,
+        {"performed_date": performed.isoformat(), "result_text": result_text},
+    )
+    stops = obligations.stop_active_work_reminders(
+        work, fact, {("work", work.pk)}, _user(actor.pk), now
+    )
+    return _finish_lifecycle(ready, work, [fact, *stops])
+
+
+@transaction.atomic(durable=True)
+def cancel_work(
+    actor,
+    work_id: int,
+    reason_kind: Literal["registration_error", "no_longer_needed"],
+    reason: str,
+    *,
+    expected: str,
+    attempt: str,
+) -> attempts.ReceiptResult:
+    op = "OP-07"
+    protected = access.Scope(work_ids=(work_id,))
+    access.require_scope(actor, protected, op)
+    reason = _text(reason)
+    if reason_kind not in ("registration_error", "no_longer_needed"):
+        _fail()
+    scope = {"work_id": work_id}
+    anchor = attempts.decode_expected(expected, actor.pk, op, scope)
+    intent = {"reason_kind": reason_kind, "reason": reason, "expected": anchor}
+    locked = _start(actor, op, scope, intent, attempt, timezone.now())
+    work = _lock(work_id)
+    access.require_scope(actor, protected, op)
+    ready = _reconcile(actor, op, scope, intent, locked)
+    if isinstance(ready, attempts.Confirmed):
+        return ready.result
+    now = timezone.now()
+    attempts.require_expected(anchor, _anchor(work, op))
+    if work.state != "open":
+        _fail("state_conflict")
+    work.state = "cancelled"
+    work.save(update_fields=["state"])
+    fact = _append(
+        "FACT-05", work, actor, now, {"reason_kind": reason_kind, "reason": reason}
+    )
+    locked_scope = {("work", work.pk)}
+    actor_row = _user(actor.pk)
+    cancellations = obligations.cancel_pending_work_requests(
+        work, fact, reason_kind, reason, locked_scope, actor_row, now
+    )
+    stops = obligations.stop_active_work_reminders(
+        work, fact, locked_scope, actor_row, now
+    )
+    return _finish_lifecycle(ready, work, [fact, *cancellations, *stops])
