@@ -354,6 +354,9 @@ def _search_sql(want_text, want_ids, mode, condition):
       FROM edges e JOIN direct d ON (d.kind,d.id)=(e.sk,e.si)
       JOIN subjects s ON (s.kind,s.id)=(e.tk,e.ti)"""
     )
+    # Materialize only matching values before the subject join. This prevents a
+    # nested-loop plan from rescanning JSONPath expansion per subject; scope is
+    # still applied before direct/related hits and no stored projection is added.
     return f"""
 WITH params AS MATERIALIZED (SELECT %s::jsonb AS terms, %s::text AS txt),
 subjects AS MATERIALIZED (SELECT * FROM ({SUBJECTS}) s WHERE {condition}),
@@ -365,9 +368,10 @@ evaluated AS NOT MATERIALIZED (
         (p.terms->v.raw) ? 'any'
         OR (p.terms->v.raw) ? COALESCE(v.identifier_kind,'null')
    )) IS TRUE AS term_hit
- FROM vals v JOIN subjects s ON (s.kind,s.id)=(v.kind,v.id) CROSS JOIN params p
+ FROM vals v CROSS JOIN params p
  WHERE v.raw IS NOT NULL),
-matched AS MATERIALIZED (SELECT * FROM evaluated WHERE text_hit OR term_hit),
+matched_raw AS MATERIALIZED (SELECT * FROM evaluated WHERE text_hit OR term_hit),
+matched AS MATERIALIZED (SELECT m.* FROM matched_raw m JOIN subjects s ON (s.kind,s.id)=(m.kind,m.id)),
 direct AS MATERIALIZED (SELECT kind,id FROM matched GROUP BY kind,id
  HAVING (NOT %s OR bool_or(text_hit)) AND (NOT %s OR bool_or(term_hit)))
 {relation},
