@@ -20,6 +20,7 @@ from django.contrib.auth.models import Permission
 from activity import attempts, catalog, history, work
 from activity.models import (
     CommandAttempt,
+    Direction,
     Document,
     HistoryDocument,
     HistoryFact,
@@ -836,7 +837,7 @@ ok(
 
 # Exact state and ledger rollback for each authorized owner path, after actual confirmation.
 def image():
-    from activity.models import Direction, DocumentKind, OperationKind, Site, WorkSite
+    from activity.models import DocumentKind, OperationKind, Site, WorkSite
 
     return {
         m.__name__: list(m.objects.order_by("pk").values())
@@ -939,5 +940,184 @@ reject(
     ValidationError,
     lambda: assign(alice, alice.pk),
     "state_conflict",
+)
+
+
+# Independent literal payload oracles and physical no-op (tuple version).
+def payload(result, kind, actor, subject_field, subject):
+    fact = HistoryFact.objects.get(pk=result["fact_ids"][0])
+    assert len(result["fact_ids"]) == 1
+    assert (fact.kind, fact.actor_id, getattr(fact, subject_field)) == (
+        kind,
+        actor.pk,
+        subject,
+    )
+    return fact.payload
+
+
+c2 = {"direction": d, "operation": o, "context_note": "exact detail"}
+r1 = work.register_work(alice, c2, attempt=token(alice, "OP-01"))
+r2 = work.register_work(alice, c2, attempt=token(alice, "OP-01"))
+id2 = r1["subject"]["id"]
+ok(
+    "OP01 identical intent distinct tokens create independent facts",
+    r1["subject"] != r2["subject"]
+    and payload(r1, "FACT-01", alice, "work_id", id2)
+    == payload(r2, "FACT-01", alice, "work_id", r2["subject"]["id"]),
+)
+res = change(
+    {
+        "period": {"start": "2026-01-01", "end": "2026-01-31"},
+        "due_date": "2026-02-01",
+        "context_note": None,
+    },
+    actor=alice,
+    pk=id2,
+)
+ok(
+    "OP03 exact nullable period and due delta",
+    payload(res, "FACT-02", alice, "work_id", id2)
+    == {
+        "changes": {
+            "period": {
+                "before": None,
+                "after": {"start": "2026-01-01", "end": "2026-01-31"},
+            },
+            "due_date": {"before": None, "after": "2026-02-01"},
+            "context_note": {"before": "exact detail", "after": None},
+        },
+        "reason": None,
+    },
+)
+res = assign(alice, bob.pk, id2)
+ok(
+    "OP04 exact before-after identities",
+    payload(res, "FACT-03", alice, "work_id", id2)
+    == {
+        "previous_assignee": {"id": alice.pk, "label": alice.username},
+        "new_assignee": {"id": bob.pk, "label": bob.username},
+    },
+)
+
+
+def xmin(model, pk):
+    table = connection.ops.quote_name(model._meta.db_table)
+    with connection.cursor() as c:
+        c.execute(f"SELECT xmin::text FROM {table} WHERE id=%s", [pk])
+        return c.fetchone()[0]
+
+
+v = xmin(Work, id2)
+ok(
+    "OP04 no-op does not update tuple",
+    assign(bob, bob.pk, id2)["kind"] == "unchanged" and xmin(Work, id2) == v,
+)
+ok(
+    "OP03 no-op does not update tuple",
+    change({"due_date": "2026-02-01"}, actor=bob, pk=id2)["kind"] == "unchanged"
+    and xmin(Work, id2) == v,
+)
+res = work.add_work_note(
+    bob,
+    id2,
+    "actual historical content",
+    occurred={"kind": "date", "value": "2026-01-01"},
+    attempt=token(bob, "OP-05", id2),
+)
+ok(
+    "OP05 exact text and occurred",
+    payload(res, "FACT-07", bob, "work_id", id2)
+    == {
+        "content": "actual historical content",
+        "occurred": {"kind": "date", "value": "2026-01-01"},
+    }
+    and xmin(Work, id2) == v,
+)
+other_fact = res["fact_ids"][0]
+reject(
+    "OP25 foreign assertion rejected",
+    ValidationError,
+    lambda: expected("OP-25", fact_id=other_fact),
+    "invalid_assertion",
+)
+n = expected("OP-25", bob, id2, fact_id=other_fact)
+res = work.correct_work_assertion(
+    bob,
+    id2,
+    other_fact,
+    "actual day 2",
+    "wrong day",
+    expected=n,
+    attempt=token(bob, "OP-25", id2),
+)
+ok(
+    "OP25 exact correction payload",
+    payload(res, "FACT-24", bob, "work_id", id2)
+    == {"correction": "actual day 2", "reason": "wrong day"}
+    and xmin(Work, id2) == v,
+)
+n2 = expected("OP-25", bob, id2, fact_id=other_fact)
+res2 = work.correct_work_assertion(
+    bob,
+    id2,
+    other_fact,
+    "actual day 3",
+    "new evidence",
+    expected=n2,
+    attempt=token(bob, "OP-25", id2),
+)
+ok(
+    "OP25 subsequent correction retains both facts",
+    HistoryReference.objects.filter(
+        target_fact_id=other_fact, role="corrected_assertion"
+    ).count()
+    == 2
+    and res2["fact_ids"] != res["fact_ids"],
+)
+res = work.reopen_work(
+    alice,
+    wid,
+    "reopen synthetic",
+    expected_closure=expected("OP-08"),
+    attempt=token(alice, "OP-08", wid),
+)
+ok(
+    "OP08 exact cause payload",
+    payload(res, "FACT-06", alice, "work_id", wid) == {"reason": "reopen synthetic"},
+)
+reject(
+    "OP08 fresh open cannot reopen",
+    ValidationError,
+    lambda: work.reopen_work(
+        alice,
+        wid,
+        "again",
+        expected_closure=expected("OP-08"),
+        attempt=token(alice, "OP-08", wid),
+    ),
+    "state_conflict",
+)
+original = Direction.objects.get(pk=d)
+res = edit_catalog("direction", d, "rename", "Exact label")
+ok(
+    "OP24 exact identity and before-after",
+    payload(res, "FACT-23", owner, "direction_id", d)
+    == {
+        "changes": {
+            "identity": {"kind": "direction", "id": d},
+            "before": {
+                "code": original.code,
+                "is_active": True,
+                "label": original.label,
+            },
+            "after": {"code": original.code, "is_active": True, "label": "Exact label"},
+        }
+    },
+)
+vcat = xmin(Direction, d)
+ok(
+    "OP24 no-op does not update tuple",
+    edit_catalog("direction", d, "rename", "Exact label")["kind"] == "unchanged"
+    and xmin(Direction, d) == vcat,
 )
 print(json.dumps({"checks": checks, "count": len(checks), "races": races}, indent=2))
