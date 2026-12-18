@@ -143,17 +143,19 @@ def finalize(unit,cut=None):
     with conn() as c:
         with c.transaction():
             status,result=rows(c,"select status,result from command_attempt where token=%s for update",(token,))[0]
-            sql(c,"select attempt_id from archive_attempt where attempt_id=%s for update",(token,))
+            locked_evidence=rows(c,"select stage_key,stage_identity,relative_path,size_bytes,sha256 from archive_attempt where attempt_id=%s for update",(token,))[0]
             sql(c,"select id from direction where id=1 for share");sql(c,"select id from document_kind where id=1 for share")
             sql(c,"select id from work where id=1 for no key update")
             if not one(c,"select active from public.diag_auth_identity where id=1"):return "denied"
             if status=="confirmed":return result
             if status!="pending" or one(c,"select state from work where id=1")!="open":return "conflict"
-            did=one(c,"insert into document(direction_id,document_kind_id,original_name,size_bytes,sha256,relative_path) values(1,1,'synthetic.pdf',7,%s,%s) returning id",(sha(d),evidence[2]))
+            if locked_evidence!=evidence:return "unproved"
+            if not one(c,"select is_active from direction where id=1") or not one(c,"select is_active from document_kind where id=1"):return "conflict"
+            did=one(c,"insert into document(direction_id,document_kind_id,original_name,size_bytes,sha256,relative_path) values(1,1,'synthetic.pdf',7,%s,%s) returning id",(evidence[4],evidence[2]))
             if cut==1:raise RuntimeError("after document")
             sql(c,"insert into work_document(work_id,document_id,purpose) values(1,%s,'basis')",(did,))
             if cut==2:raise RuntimeError("after current link")
-            snapshot={"relative_path":evidence[2],"sha256":sha(d),"size_bytes":7,"original_name":"synthetic.pdf"}
+            snapshot={"relative_path":evidence[2],"sha256":evidence[4],"size_bytes":7,"original_name":"synthetic.pdf"}
             fa=hf(c,"FACT-10","work",1,{"meaning_and_occurred":{"meaning":"assignment","occurred":None}})
             sql(c,"insert into history_document(fact_id,document_id,slot,snapshot) values(%s,%s,'assignment_basis',%s)",(fa,did,Jsonb(snapshot)))
             if cut==3:raise RuntimeError("after assignment fact and slot")
@@ -227,4 +229,41 @@ for cut in range(1,5):
 close_work(None)
 check("T11/full-shape-close-confirmed",close_counts(),("completed","stopped",2,1,1))
 check("T11/frozen-completion-slot",one(db,"select count(*) from history_document where slot='completion_original' and document_id=%s",(did,)),1)
+
+# Both real identifier root shapes, actual hash index and high-entropy long input.
+long="".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(200))
+for parent,pid in [("work",1),("document",did)]:
+    table=parent+"_identifier";fk=parent+"_id"
+    sql(db,f"create index diag_{parent}_raw_hash on {table} using hash(raw_value)")
+    barrier=threading.Barrier(4)
+    def insert_exact(i):
+        with conn() as c:
+            barrier.wait(5)
+            with c.transaction():
+                sql(c,f"select id from {parent} where id=%s for no key update",(pid,))
+                if one(c,f"select exists(select 1 from {table} where {fk}=%s and kind is null and raw_value=%s)",(pid,long)):return "noop"
+                sql(c,f"insert into {table}({fk},raw_value,kind) values(%s,%s,null)",(pid,long));return "ok"
+    with cf.ThreadPoolExecutor(max_workers=4) as pool:r=list(pool.map(insert_exact,range(4)))
+    check("T10/"+parent+"-four-actors",(r.count("ok"),one(db,f"select count(*) from {table} where raw_value=%s",(long,))),(1,1))
+    sql(db,f"insert into {table}({fk},raw_value,kind) values(%s,'001',null),(%s,'1',null),(%s,'001','waybill')",(pid,pid,pid))
+    check("T10/"+parent+"-exact",rows(db,f"select raw_value,kind from {table} where raw_value in ('001','1') order by raw_value,kind nulls first"),[("001",None),("001","waybill"),("1",None)])
+# Real two-session monotonic per-root allocation under W with wall-clock reversal.
+import time
+with conn() as a,conn() as b:
+    sql(a,"begin");sql(a,"select id from work where id=2 for no key update")
+    first=one(a,"insert into history_fact(kind,work_id,actor_id,actor_label,recorded_at,payload) values('FACT-07',2,1,'Synthetic','2026-12-18T10:00:00Z','{}') returning id")
+    def second():
+        with b.transaction():
+            sql(b,"select id from work where id=2 for no key update")
+            return one(b,"insert into history_fact(kind,work_id,actor_id,actor_label,recorded_at,payload) values('FACT-07',2,1,'Synthetic','2026-12-18T09:00:00Z','{}') returning id")
+    with cf.ThreadPoolExecutor(max_workers=1) as pool:
+        future=pool.submit(second)
+        deadline=time.monotonic()+3
+        while time.monotonic()<deadline:
+            if one(db,"select cardinality(pg_blocking_pids(%s))",(b.info.backend_pid,)):break
+            time.sleep(.005)
+        else:raise AssertionError("no second session waiting")
+        sql(a,"commit");later=future.result(8)
+check("T06/id-vs-clock",(later>first,one(db,"select id from history_fact where work_id=2 and kind='FACT-07' order by recorded_at desc,id desc limit 1")==first,one(db,"select id from history_fact where work_id=2 and kind='FACT-07' order by id desc limit 1")==later),(True,True,True))
+
 print("N06-E P01-R SCHEMA COMPLETE",len(checks),"checks",flush=True)
