@@ -31,6 +31,9 @@ assert {p for p in tracked if p.startswith("activity/")} == {
     "activity/__init__.py",
     "activity/apps.py",
     "activity/access.py",
+    "activity/work.py",
+    "activity/catalog.py",
+    "activity/assignments.py",
     "activity/dates.py",
     "activity/history.py",
     "activity/attempts.py",
@@ -56,8 +59,15 @@ actual_edges = set()
 for p in tracked:
     if p.startswith("activity/") and p.count("/") == 1 and p.endswith(".py"):
         for node in ast.walk(ast.parse((ROOT / p).read_text())):
-            if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
-                actual_edges.add((p.removesuffix(".py"), "activity/" + node.module))
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                modules = (
+                    [node.module]
+                    if node.module
+                    else [alias.name for alias in node.names]
+                )
+                actual_edges.update(
+                    (p.removesuffix(".py"), "activity/" + mod) for mod in modules
+                )
 assert actual_edges <= {tuple(edge) for edge in effective["module_edges"]}, actual_edges
 profile = []
 for p in tracked:
