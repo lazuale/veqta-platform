@@ -71,15 +71,20 @@ try{
  const shot=await send("Page.captureScreenshot",{format:"png"});await writeFile(join(evidence,"card-1024x768.png"),Buffer.from(shot.data,"base64"));
  checks.push("card navigation and context");
  await navigate("/activity/command/1/0/");
- // A bound invalid form through browser retains data and reports errors.
- await js("document.querySelector('#id_direction').value='999999';document.querySelector('#id_operation').value='999999';document.querySelector('#id_context_note').value='browser invalid retained'");
- await click(".command-panel button[type=submit]");
+ // Native submit with explicit valid HTML values and a server-invalid identifier.
+ const fixture=JSON.parse(await readFile(join(evidence,"s07-browser-fixture.json"),"utf8"));
+ const submit=async()=>{
+  const validation=await js("(()=>{const f=document.querySelector('.command-panel form');return {valid:f.checkValidity(),invalid:[...f.elements].filter(e=>e.validity&&!e.validity.valid).map(e=>({name:e.name,message:e.validationMessage})),submitter:!!f.querySelector('button[type=submit]')}})()");
+  assert(validation.valid&&validation.submitter,JSON.stringify(validation));
+  await js("(()=>{const f=document.querySelector('.command-panel form');f.requestSubmit(f.querySelector('button[type=submit]'));return true})()");
+ };
+ await js("document.querySelector('#id_direction').value="+JSON.stringify(String(fixture.direction))+";document.querySelector('#id_operation').value="+JSON.stringify(String(fixture.operation))+";document.querySelector('#id_assignee').value="+JSON.stringify(String(fixture.actor))+";document.querySelector('#id_priority').value='normal';document.querySelector('#id_identifiers').value='bogus:value';document.querySelector('#id_context_note').value='browser invalid retained'");
+ await submit();
  await until(async()=>await js("!!document.querySelector('.errorlist')"),"bound invalid form");
  assert(await js("document.querySelector('#id_context_note').value==='browser invalid retained'"));
  checks.push("native invalid POST preserves bound field");
- const fixture=JSON.parse(await readFile(join(evidence,"s07-browser-fixture.json"),"utf8"));
- await js("document.querySelector('#id_direction').value="+JSON.stringify(String(fixture.direction))+";document.querySelector('#id_operation').value="+JSON.stringify(String(fixture.operation))+";document.querySelector('#id_context_note').value='Browser confirmed S07'");
- await click(".command-panel button[type=submit]");
+ await js("document.querySelector('#id_identifiers').value='';document.querySelector('#id_context_note').value='Browser confirmed S07';document.querySelector('#id_description').value='Browser confirmed S07'");
+ await submit();
  await until(async()=>await js("location.pathname.includes('/card/work/') && document.body.textContent.includes('Browser confirmed S07')"),"native valid POST PRG");
  checks.push("native confirmed browser POST and PRG");
  await writeFile(join(evidence,"s07-browser.json"),JSON.stringify({browser:info.Browser,checks,screens,network:network.filter(x=>x.htmx),count:checks.length,viewports:4},null,2));
