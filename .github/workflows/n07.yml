@@ -1,4 +1,4 @@
-name: N07 targeted verification
+name: N07 receipt constraints and write contrasts
 on:
   push:
     branches: [diagnostic/n07-verification]
@@ -29,18 +29,18 @@ jobs:
           sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p 55439 -c fsync=on -c shared_buffers=128MB" -w start
           trap 'sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
           set -o pipefail
-          /usr/bin/python3 diagnostics/n07/probe.py "$RUNNER_TEMP/n07" | tee "$RUNNER_TEMP/n07/run.log"
+          /usr/bin/python3 diagnostics/n07/receipt_probe.py "$RUNNER_TEMP/n07" | tee "$RUNNER_TEMP/n07/run.log"
       - name: Primary evidence
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/n07"
-          cp diagnostics/n07/probe.py "$RUNNER_TEMP/n07/"
+          cp diagnostics/n07/receipt_probe.py diagnostics/n07/p01r.sql "$RUNNER_TEMP/n07/"
           cp .github/workflows/n07.yml "$RUNNER_TEMP/n07/"
           cd "$RUNNER_TEMP/n07"
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: n07-evidence
+          name: n07-receipt-evidence
           path: ${{ runner.temp }}/n07
           retention-days: 30
