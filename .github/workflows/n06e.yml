@@ -1,4 +1,4 @@
-name: N06-E reliability probes
+name: N06-E deep reliability probes
 on:
   push:
     branches: [diagnostic/n06-e-reliability]
@@ -29,18 +29,18 @@ jobs:
           sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p 55439 -c fsync=on -c shared_buffers=128MB" -w start
           trap 'sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
           set -o pipefail
-          /usr/bin/python3 diagnostics/n06e/probe.py "$RUNNER_TEMP/n06e" | tee "$RUNNER_TEMP/n06e/run.log"
+          /usr/bin/python3 diagnostics/n06e/deep_probe.py "$RUNNER_TEMP/n06e" | tee "$RUNNER_TEMP/n06e/run.log"
       - name: Primary evidence
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/n06e"
-          cp diagnostics/n06e/probe.py "$RUNNER_TEMP/n06e/"
+          cp diagnostics/n06e/probe.py diagnostics/n06e/deep_probe.py "$RUNNER_TEMP/n06e/"
           cp .github/workflows/n06e.yml "$RUNNER_TEMP/n06e/"
           cd "$RUNNER_TEMP/n06e"
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: n06e-evidence
+          name: n06e-deep-evidence
           path: ${{ runner.temp }}/n06e
           retention-days: 30
