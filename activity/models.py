@@ -117,6 +117,13 @@ class Work(models.Model):
 
     class Meta:
         db_table = "work"
+        permissions = (
+            ("participate_activity", "May participate in department activity"),
+            ("manage_activity", "May manage activity and delegate assignments"),
+            ("correct_archive", "May correct archive metadata"),
+            ("manage_catalog", "May manage activity catalogs"),
+            ("read_control", "May read management control"),
+        )
         constraints = (
             models.CheckConstraint(
                 name="work_period",

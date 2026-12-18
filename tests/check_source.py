@@ -30,6 +30,11 @@ assert not any(
 assert {p for p in tracked if p.startswith("activity/")} == {
     "activity/__init__.py",
     "activity/apps.py",
+    "activity/access.py",
+    "activity/dates.py",
+    "activity/history.py",
+    "activity/attempts.py",
+    "activity/migrations/0003_alter_work_options.py",
     "activity/models.py",
     "activity/migrations/__init__.py",
     "activity/migrations/0001_initial.py",
@@ -46,6 +51,14 @@ for p, expected in manifest["accounts"].items():
 for p, expected in manifest["locked_files"].items():
     assert hashlib.sha256((ROOT / p).read_bytes()).hexdigest() == expected
 
+# Only edges approved by A08-R; no new writer modules or route/management ingress.
+actual_edges = set()
+for p in tracked:
+    if p.startswith("activity/") and p.count("/") == 1 and p.endswith(".py"):
+        for node in ast.walk(ast.parse((ROOT / p).read_text())):
+            if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
+                actual_edges.add((p.removesuffix(".py"), "activity/" + node.module))
+assert actual_edges <= {tuple(edge) for edge in effective["module_edges"]}, actual_edges
 profile = []
 for p in tracked:
     if not p.endswith(".py"):
@@ -83,4 +96,13 @@ for p in tracked:
             "imports": imports,
         }
     )
-print(json.dumps({"tracked": len(tracked), "python": profile}, indent=2))
+print(
+    json.dumps(
+        {
+            "tracked": len(tracked),
+            "python": profile,
+            "activity_edges": sorted(actual_edges),
+        },
+        indent=2,
+    )
+)
