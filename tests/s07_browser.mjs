@@ -73,13 +73,13 @@ try{
  await navigate("/activity/command/1/0/");
  // A bound invalid form through browser retains data and reports errors.
  await js("document.querySelector('#id_direction').value='999999';document.querySelector('#id_operation').value='999999';document.querySelector('#id_context_note').value='browser invalid retained'");
- await click("button[type=submit]");
+ await click(".command-panel button[type=submit]");
  await until(async()=>await js("!!document.querySelector('.errorlist')"),"bound invalid form");
  assert(await js("document.querySelector('#id_context_note').value==='browser invalid retained'"));
  checks.push("native invalid POST preserves bound field");
  const fixture=JSON.parse(await readFile(join(evidence,"s07-browser-fixture.json"),"utf8"));
  await js("document.querySelector('#id_direction').value="+JSON.stringify(String(fixture.direction))+";document.querySelector('#id_operation').value="+JSON.stringify(String(fixture.operation))+";document.querySelector('#id_context_note').value='Browser confirmed S07'");
- await click("button[type=submit]");
+ await click(".command-panel button[type=submit]");
  await until(async()=>await js("location.pathname.includes('/card/work/') && document.body.textContent.includes('Browser confirmed S07')"),"native valid POST PRG");
  checks.push("native confirmed browser POST and PRG");
  await writeFile(join(evidence,"s07-browser.json"),JSON.stringify({browser:info.Browser,checks,screens,network:network.filter(x=>x.htmx),count:checks.length,viewports:4},null,2));
