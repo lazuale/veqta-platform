@@ -34,7 +34,9 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.postgres",
     "accounts.apps.AccountsConfig",
+    "activity.apps.ActivityConfig",
 ]
 AUTH_USER_MODEL = "accounts.User"
 MIDDLEWARE = [

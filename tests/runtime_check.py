@@ -1,5 +1,9 @@
 """Actual non-superuser runtime checks against a disposable migrated database."""
 
+import gzip
+import json
+from pathlib import Path
+
 import django
 from django.conf import settings
 from django.db import DatabaseError, connection, transaction
@@ -59,7 +63,12 @@ with connection.cursor() as cursor:
         "django_migrations",
         "django_session",
     ]
-    assert tables == expected, tables
+    physical = json.loads(
+        gzip.decompress(
+            Path("docs/VEQTA-N08-V01-V05-Final-Blueprint.json.gz").read_bytes()
+        )
+    )["effective_N08"]["physical"]
+    assert tables == sorted(expected + list(physical)), tables
 
 for statement in (
     "CREATE TABLE public.forbidden_probe(id int)",

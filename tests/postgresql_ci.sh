@@ -28,7 +28,7 @@ postgres --version >> "$E/versions.txt"
 python -m pip check
 ruff check
 ruff format --check .
-python -m compileall -q accounts config tests
+python -m compileall -q accounts activity config tests
 python tests/check_source.py > "$E/profile.json"
 test "$(python -c 'import platform; print(platform.python_version())')" = "$(cat .python-version)"
 test "$(postgres --version | awk '{print $NF}' | cut -d. -f1)" = 19
@@ -58,9 +58,11 @@ GRANT SELECT, INSERT ON django_admin_log TO veqta_clean_runtime;
 GRANT USAGE ON SEQUENCE accounts_user_id_seq, accounts_user_groups_id_seq, accounts_user_user_permissions_id_seq,
     auth_group_id_seq, auth_group_permissions_id_seq, django_admin_log_id_seq TO veqta_clean_runtime;
 SQL
+admin_psql veqta_clean_ci -f tests/s01_acl.sql | tee "$E/s01-grants.log"
 export DB_USER=veqta_clean_runtime DB_PASSWORD="$RUNTIME_PASSWORD"
 python manage.py check
 python -m tests.runtime_check | tee "$E/runtime.log"
+python -m tests.s01_physical | tee "$E/physical.json"
 for override in VEQTA_ENV:prod DB_NAME:veqta_prod DB_HOST:example.invalid DB_USER:veqta_clean_migrator; do
   key="${override%%:*}"; value="${override#*:}"
   if env "$key=$value" python manage.py check > "$E/reject-$key.log" 2>&1; then
@@ -70,4 +72,4 @@ for override in VEQTA_ENV:prod DB_NAME:veqta_prod DB_HOST:example.invalid DB_USE
 done
 admin_psql veqta_clean_ci -c "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position" > "$E/catalog.txt"
 admin_psql veqta_clean_ci -c "SELECT grantee,table_name,privilege_type FROM information_schema.role_table_grants WHERE grantee='veqta_clean_runtime' ORDER BY table_name,privilege_type" > "$E/acl.txt"
-echo "S00 local gates PASS"
+echo "S01 local gates PASS"

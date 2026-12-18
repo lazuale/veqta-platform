@@ -24,10 +24,17 @@ tracked = (
 )
 tracked = [path for path in tracked if path]
 assert not any(
-    path.split("/")[0]
-    in {"activity", "common", "directories", "work", "documents", "portal"}
+    path.split("/")[0] in {"common", "directories", "work", "documents", "portal"}
     for path in tracked
 )
+assert {p for p in tracked if p.startswith("activity/")} == {
+    "activity/__init__.py",
+    "activity/apps.py",
+    "activity/models.py",
+    "activity/migrations/__init__.py",
+    "activity/migrations/0001_initial.py",
+    "activity/migrations/0002_reminder_ownership.py",
+}
 assert {p for p in tracked if p.startswith("accounts/")} == set(manifest["accounts"])
 for p, expected in manifest["accounts"].items():
     raw = (ROOT / p).read_bytes()
