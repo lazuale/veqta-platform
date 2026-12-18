@@ -1,10 +1,13 @@
 """Fresh explicit Django permissions and contextual scope, never staff/superuser bypass."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.core.exceptions import PermissionDenied
+from django.core import signing
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import connection, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 
@@ -252,3 +255,36 @@ def require_scope(
     if not allowed:
         raise PermissionDenied("forbidden")
     return AuthorizedScope(actor.pk, operation, scope, manages)
+
+
+@contextmanager
+def read_snapshot(actor, operation):
+    """Authorize inside a fresh read-only snapshot, not an outer writer transaction."""
+    if operation not in {"OP-26", "OP-27", "OP-28"} or connection.in_atomic_block:
+        raise RuntimeError("standalone read required")
+    with transaction.atomic(durable=True):
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        yield require_scope(actor, Scope(), operation)
+
+
+def page_position(actor, operation, scope, limit, cursor):
+    """Bind cursor to exact authorized query, page length and actor; no cross-GET snapshot."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValidationError("invalid_filter", code="invalid_filter")
+    binding = [actor.pk, operation, scope, limit]
+    if cursor is None:
+        return binding, None
+    try:
+        if not isinstance(cursor, str) or len(cursor) > 4096:
+            raise signing.BadSignature()
+        value = signing.loads(cursor, salt="veqta.read.v1")
+        if value[0] != binding:
+            raise signing.BadSignature()
+        return binding, value[1]
+    except (signing.BadSignature, IndexError, TypeError, ValueError) as exc:
+        raise ValidationError("invalid_cursor", code="invalid_cursor") from exc
+
+
+def next_position(binding, position):
+    return signing.dumps([binding, position], salt="veqta.read.v1", compress=True)

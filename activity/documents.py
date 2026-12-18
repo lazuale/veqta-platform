@@ -1,6 +1,7 @@
 """Document owner: short reservation/binding/finalization transactions, S03 storage."""
 
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from typing import BinaryIO
@@ -665,3 +666,30 @@ def reconcile_registration(
         resource=resource,
         resume=True,
     )
+
+
+@contextmanager
+def read_original(actor, document_id, *, resource):
+    """OP26 bytes: authorize confirmed identity, then release DB snapshot before I/O."""
+    with access.read_snapshot(actor, "OP-26"):
+        access.require_scope(actor, access.Scope(document_id=document_id), "OP-26")
+        doc = Document.objects.get(pk=document_id)
+        row = CommandAttempt.objects.filter(
+            relative_path=doc.relative_path,
+            status="confirmed",
+            result__subject__id=doc.pk,
+            result__subject__kind="document",
+            size_bytes=doc.size_bytes,
+            sha256=doc.sha256,
+        ).first()
+        if (
+            row is None
+            or not HistoryFact.objects.filter(document=doc, kind="FACT-08").exists()
+        ):
+            raise storage.StorageUnknown("unconfirmed original")
+    if type(resource) is not storage.LocalStorage:
+        raise storage.StorageUnknown("resource not admitted")
+    with resource.open_confirmed(
+        doc.relative_path, doc.size_bytes, doc.sha256, row.stage_identity
+    ) as stream:
+        yield stream

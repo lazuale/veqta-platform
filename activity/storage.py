@@ -166,3 +166,40 @@ class LocalStorage:
                 }
         except OSError as exc:
             raise StorageUnknown("publication uncertain") from exc
+
+    @contextmanager
+    def open_confirmed(self, path, size, sha, identity):
+        """Read the very descriptor whose provenance and bytes are checked."""
+        if (
+            not isinstance(path, str)
+            or not re.fullmatch(PATH_PATTERN, path)
+            or len(path) > 240
+        ):
+            raise StorageUnknown("invalid bound locator")
+        try:
+            parts = path.split("/")
+            with self._parent(parts[:-1]) as parent:
+                fd = os.open(
+                    parts[-1],
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=parent,
+                )
+                with os.fdopen(fd, "rb") as stream:
+                    s = os.fstat(stream.fileno())
+                    actual = {
+                        "version": 1,
+                        "namespace": self.namespace,
+                        "object": [s.st_dev, s.st_ino],
+                    }
+                    if (
+                        actual != identity
+                        or not stat.S_ISREG(s.st_mode)
+                        or s.st_uid != os.geteuid()
+                        or stat.S_IMODE(s.st_mode) != 0o400
+                        or measure(stream) != (size, sha)
+                    ):
+                        raise StorageUnknown("confirmed byte proof failed")
+                    stream.seek(0)
+                    yield stream
+        except OSError as exc:
+            raise StorageUnknown("confirmed original unavailable") from exc
