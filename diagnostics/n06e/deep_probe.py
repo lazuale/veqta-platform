@@ -141,6 +141,7 @@ with connect() as c:
     child.communicate(b"x",timeout=8)
     check("T12/stale-process-link",(child.returncode,d.exists(),proof(t,s,d)),(0,True,True))
     check("T12/stale-process-no-db",finalize(t,s,d),"denied")
+    c.close()  # terminated connection: never attempt implicit commit on exit
 check("T12/stale-process-count",scalar(db,"select count(*) from doc"),1)
 # Direct file visibility before DB confirmation is an intentional negative control.
 reset();t=tok();s,d,dg=reserve(t,"deep-visible",b"visible")
