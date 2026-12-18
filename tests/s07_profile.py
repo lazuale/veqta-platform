@@ -198,7 +198,7 @@ try:
         "/activity/login/",
         {"username": "s07-owner", "password": "synthetic-s07-password"},
     )
-    for start, end in ((0, 100), (100, 10000)):
+    for start, end in ((0, 25), (25, 100), (100, 1000), (1000, 10000)):
         seed(start, end)
         with psycopg.connect(
             host=os.environ["DB_HOST"],
@@ -239,10 +239,11 @@ try:
         )
     for name in {s["name"] for s in samples}:
         pair = [s for s in samples if s["name"] == name]
-        assert pair[1]["max_peak_bytes"] - pair[0]["max_peak_bytes"] <= 2 * 1024**2
-        assert {x["application_sql"] for x in pair[0]["samples"]} == {
-            x["application_sql"] for x in pair[1]["samples"]
-        }, name
+        for level in pair[1:]:
+            assert level["max_peak_bytes"] - pair[0]["max_peak_bytes"] <= 2 * 1024**2
+            assert {x["application_sql"] for x in pair[0]["samples"]} == {
+                x["application_sql"] for x in level["samples"]
+            }, name
     print(
         json.dumps(
             {

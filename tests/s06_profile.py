@@ -278,7 +278,7 @@ owner = psycopg.connect(
     password=os.environ["VEQTA_INDEX_OWNER_PASSWORD"],
     autocommit=True,
 )
-for start, end in ((0, 100), (100, 10000)):
+for start, end in ((0, 25), (25, 100), (100, 1000), (1000, 10000)):
     seed(start, end)
     for table in ("work", "history_fact", "work_identifier"):
         owner.execute("ANALYZE " + table)

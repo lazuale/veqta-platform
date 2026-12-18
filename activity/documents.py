@@ -337,15 +337,19 @@ def _path(token, context, name, now):
     return f"d-{context['direction']}/{placement}/k-{context['document_kind']}/{token.hex}{extension}"
 
 
-def _eligible(actor, op, protected, anchor, *, lock=False):
+def _require_registration_purpose(work, purpose):
+    if work.state != "open" and purpose != "material":
+        _fail("state_conflict")
+
+
+def _eligible(actor, op, protected, anchor, purpose, *, lock=False):
     query = Work.objects
     if lock:
         query = query.select_for_update(no_key=True)
     work = query.get(pk=protected.work_ids[0])
     access.require_scope(actor, protected, op)
     attempts.require_expected(anchor, assignments.lifecycle(work))
-    if work.state != "open":
-        _fail("state_conflict")
+    _require_registration_purpose(work, purpose)
     return work
 
 
@@ -385,7 +389,7 @@ def _reserve(
             actor, access.Scope(document_id=ready.result["subject"]["id"]), "OP-26"
         )
         return ready
-    _eligible(actor, op, protected, anchor)
+    _eligible(actor, op, protected, anchor, intent["purpose"])
     catalog.require_active(catalog.lock_selections(_selected(intent["context"], {})))
     return _reservation(CommandAttempt.objects.get(pk=token))
 
@@ -401,7 +405,7 @@ def _bind(actor, op, protected, scope, intent, token, anchor, sealed):
             actor, access.Scope(document_id=ready.result["subject"]["id"]), "OP-26"
         )
         return ready
-    _eligible(actor, op, protected, anchor)
+    _eligible(actor, op, protected, anchor, intent["purpose"])
     if row.stage_key is None:
         row.stage_key, row.stage_identity = sealed
         row.save(update_fields=["stage_key", "stage_identity"])
@@ -425,8 +429,7 @@ def _finalize(actor, op, protected, scope, intent, token, anchor, proof):
         )
         return ready.result
     attempts.require_expected(anchor, assignments.lifecycle(work))
-    if work.state != "open":
-        _fail("state_conflict")
+    _require_registration_purpose(work, intent["purpose"])
     catalog.require_active(selected)
     if proof != _reservation(row) or row.stage_key is None:
         raise storage.StorageUnknown("proof mismatch")
@@ -576,7 +579,7 @@ def _register(
         bound = _bind(actor, op, protected, scope, intent, token, anchor, sealed)
         if isinstance(bound, attempts.Confirmed):
             return bound.result
-    _eligible(actor, op, protected, anchor)
+    _eligible(actor, op, protected, anchor, intent["purpose"])
     proof = resource.publish(
         token,
         bound["stage_key"],

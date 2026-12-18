@@ -87,6 +87,51 @@ try{
  await submit();
  await until(async()=>await js("location.pathname.includes('/card/work/') && document.body.textContent.includes('Browser confirmed S07')"),"native valid POST PRG");
  checks.push("native confirmed browser POST and PRG");
+ // Reverse native traversal; verify previous focus and visible outline.
+ await navigate("/activity/registry/work/?limit=1");
+ await js("document.activeElement.blur();window.scrollTo(0,0)");
+ await tabKey();
+ assert.equal(await js("document.activeElement.getAttribute('href')"),"#main");
+ await tabKey();
+ await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9,modifiers:8});
+ await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9,modifiers:8});
+ assert.equal(await js("document.activeElement.getAttribute('href')"),"#main");
+ assert(await js("getComputedStyle(document.activeElement).outlineStyle !== 'none'"));
+ checks.push("native reverse Tab returns to visible skip link");
+ // Real file picker DOM protocol, native multipart submission through both operations.
+ const fixturePath=join(profile,"s08c-original.txt");
+ await writeFile(fixturePath,"S08C browser historical upload");
+ await send("DOM.enable");
+ let previous=null;
+ for(const op of [9,13]){
+   await navigate("/activity/command/"+op+"/"+fixture.closed_work+"/");
+   await js("document.querySelector('#id_direction').value="+JSON.stringify(String(fixture.direction))+";document.querySelector('#id_document_kind').value="+JSON.stringify(String(fixture.document_kind))+";document.querySelector('#id_purpose').value='material'");
+   if(previous!==null)await js("document.querySelector('#id_previous_document_id').value="+JSON.stringify(String(previous)));
+   const dom=await send("DOM.getDocument");
+   const field=await send("DOM.querySelector",{nodeId:dom.root.nodeId,selector:"#id_upload"});
+   assert(field.nodeId);
+   await send("DOM.setFileInputFiles",{nodeId:field.nodeId,files:[fixturePath]});
+   assert.equal(await js("document.querySelector('#id_upload').files[0].name"),"s08c-original.txt");
+   await submit();
+   await until(async()=>await js("location.pathname.includes('/card/document/') && document.body.textContent.includes('s08c-original.txt')"),"native multipart OP"+op);
+   const id=await js("Number(location.pathname.split('/').filter(Boolean).at(-1))");
+   assert(id>0&&id!==previous);
+   previous=id;
+   checks.push("real browser multipart OP"+op+" historical material confirmed PRG");
+ }
+ await navigate("/activity/card/work/"+fixture.closed_work+"/history/");
+ assert(await js("document.body.textContent.includes('FACT-04') && document.body.textContent.includes('FACT-10') && document.body.textContent.includes('actual_receipt_or_use')"));
+ checks.push("history reads prior completion and new receipt in browser");
+ // 200% desktop zoom-equivalent CSS viewport, not a claim about browser zoom setting.
+ const reflow=[];
+ for(const [width,height] of [[960,540],[683,384],[720,450],[512,384]]){
+   await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:2,mobile:false});
+   await navigate("/activity/command/9/"+fixture.closed_work+"/");
+   const layout=await js("(()=>({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,formWidth:document.querySelector('.command-panel form').getBoundingClientRect().width,inputs:[...document.querySelectorAll('input:not([type=hidden]),textarea,select')].every(e=>!!e.labels?.length)}))()");
+   reflow.push(layout);
+   const shot=await send("Page.captureScreenshot",{format:"png",fromSurface:true});await writeFile(join(evidence,"s08c-reflow-"+width+"x"+height+".png"),Buffer.from(shot.data,"base64"));
+ }
+ await writeFile(join(evidence,"s08c-browser-reflow.json"),JSON.stringify({method:"200% CSS viewport equivalent (not browser zoom)",layouts:reflow},null,2));
  await writeFile(join(evidence,"s07-browser.json"),JSON.stringify({browser:info.Browser,checks,screens,network:network.filter(x=>x.htmx),count:checks.length,viewports:4},null,2));
 }finally{
  if(ws)ws.close();

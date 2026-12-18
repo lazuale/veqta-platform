@@ -143,8 +143,11 @@ def _assignment(work, document, purpose, meaning, occurred, actor, now, locked_s
 def establish_initial_assignment(
     work, document, purpose, locked_scope, actor, recorded_at
 ):
+    # A newly received original after closure is a historical occurrence, not
+    # a new active assignment or a replacement of the completion result.
+    meaning = "assignment" if work.state == "open" else "actual_receipt_or_use"
     return _assignment(
-        work, document, purpose, "assignment", None, actor, recorded_at, locked_scope
+        work, document, purpose, meaning, None, actor, recorded_at, locked_scope
     )
 
 

@@ -632,9 +632,23 @@ ok(
     "POST search CSRF protected",
     c.post(search_url, {"mode": "direct", "text": "S07"}).status_code == 403,
 )
+browser_closed = register("S08C browser historical Work")
+command(
+    6,
+    browser_closed,
+    {"performed_date": today, "result_text": "S08C prior result"},
+    scope={"original_ids": ""},
+    fact="FACT-04",
+)
 Path(os.environ["VEQTA_EVIDENCE"], "s07-browser-fixture.json").write_text(
     json.dumps(
-        {"direction": direction.pk, "operation": operation.pk, "actor": actor.pk}
+        {
+            "direction": direction.pk,
+            "operation": operation.pk,
+            "actor": actor.pk,
+            "document_kind": doc_kind.pk,
+            "closed_work": browser_closed,
+        }
     )
 )
 print(

@@ -67,6 +67,7 @@ python -m tests.s02_primitives | tee "$E/s02-primitives.json"
 python -m tests.s03_operations | tee "$E/s03-operations.json"
 python -m tests.s04_operations | tee "$E/s04-operations.json"
 python -m tests.s05_operations | tee "$E/s05-operations.json"
+python -m tests.s08c_closure | tee "$E/s08c-closure.json"
 python -m tests.s05_profile | tee "$E/s05-profile.json"
 python -m tests.s06_operations | tee "$E/s06-operations.json"
 VEQTA_INDEX_OWNER_PASSWORD="$MIGRATOR_PASSWORD" python -m tests.s06_profile | tee "$E/s06-profile.json"
@@ -78,6 +79,8 @@ for candidate in google-chrome google-chrome-stable chromium chromium-browser; d
   if command -v "$candidate" >/dev/null && "$candidate" --version >/dev/null 2>&1; then BROWSER_BIN="$(command -v "$candidate")"; break; fi
 done
 if [[ -n "$BROWSER_BIN" ]]; then
+  mkdir -m 700 "$D/browser-storage"
+  export VEQTA_LOCAL_STORAGE_ROOT="$D/browser-storage"
   python -m tests.s07_server --evidence "$E/s07-browser-http.jsonl" > "$E/s07-browser-url.txt" 2> "$E/s07-browser-server.log" &
   server_pid=$!
   for _ in {1..100}; do test -s "$E/s07-browser-url.txt" && break; sleep .1; done
