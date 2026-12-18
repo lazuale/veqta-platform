@@ -16,13 +16,16 @@ jobs:
         with:
           persist-credentials: false
           path: harness
+          fetch-depth: 0
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: bb194d6d49e71d4cccca56f96c69e39b3d69d364
           persist-credentials: false
           path: target
       - name: Exact source and diagnostic scope
+        shell: bash
         run: |
+          set -euo pipefail
           test "$(git -C target rev-parse HEAD)" = bb194d6d49e71d4cccca56f96c69e39b3d69d364
           test "$(git -C target rev-parse HEAD^{tree})" = 77aee0f832523667ad09231a7864268e508e41f9
           test "$(git -C harness rev-parse HEAD)" = "$GITHUB_SHA"
@@ -32,6 +35,7 @@ jobs:
           git -C target rev-parse HEAD > "$RUNNER_TEMP/veqta-browser-evidence/target-sha.txt"
           git -C target rev-parse HEAD^{tree} > "$RUNNER_TEMP/veqta-browser-evidence/target-tree.txt"
           git -C harness diff --name-only bb194d6d49e71d4cccca56f96c69e39b3d69d364 HEAD | tee "$RUNNER_TEMP/veqta-browser-evidence/diagnostic-files.txt"
+          test "$(wc -l < "$RUNNER_TEMP/veqta-browser-evidence/diagnostic-files.txt")" -eq 4
           if grep -Ev '^([.]github/workflows/n10-s01-browser[.]yml|diagnostics/n10-s01/[^/]+)$' "$RUNNER_TEMP/veqta-browser-evidence/diagnostic-files.txt"; then exit 1; fi
       - name: Locked Python
         run: |
