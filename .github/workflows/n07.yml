@@ -1,0 +1,46 @@
+name: N07 targeted verification
+on:
+  push:
+    branches: [diagnostic/n07-verification]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 19 and driver
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
+          . /etc/os-release
+          printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/n07.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-19 postgresql-client-19 python3-psycopg
+      - name: Synthetic verification probes
+        run: |
+          mkdir -p "$RUNNER_TEMP/n07"
+          PGDATA="$(mktemp -d /tmp/veqta-n07-pg.XXXXXX)"
+          sudo chown postgres:postgres "$PGDATA"
+          sudo -u postgres /usr/lib/postgresql/19/bin/initdb -D "$PGDATA" --auth=trust --locale=C.UTF-8
+          sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -p 55439 -c fsync=on -c shared_buffers=128MB" -w start
+          trap 'sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
+          set -o pipefail
+          /usr/bin/python3 diagnostics/n07/probe.py "$RUNNER_TEMP/n07" | tee "$RUNNER_TEMP/n07/run.log"
+      - name: Primary evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/n07"
+          cp diagnostics/n07/probe.py "$RUNNER_TEMP/n07/"
+          cp .github/workflows/n07.yml "$RUNNER_TEMP/n07/"
+          cd "$RUNNER_TEMP/n07"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: n07-evidence
+          path: ${{ runner.temp }}/n07
+          retention-days: 30
