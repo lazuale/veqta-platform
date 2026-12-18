@@ -1,0 +1,22 @@
+[Unit]
+Description=VEQTA N09 synthetic local Gunicorn
+Requires=veqta-n09-db.service
+After=veqta-n09-db.service
+
+[Service]
+User=veqta-n09
+Group=veqta-n09
+WorkingDirectory=/opt/veqta-dev-n09
+EnvironmentFile=/etc/veqta-dev-n09/runtime.env
+ExecStartPre=/opt/veqta-dev-n09/.venv/bin/python -m deployment.n09_local.preflight
+ExecStart=/opt/veqta-dev-n09/.venv/bin/gunicorn --bind 127.0.0.1:8769 --workers 2 --timeout 120 --access-logfile - --error-logfile - config.wsgi:application
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/veqta-dev-n09/storage
+
+[Install]
+WantedBy=multi-user.target

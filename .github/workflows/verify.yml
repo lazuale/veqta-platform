@@ -1,7 +1,7 @@
 name: Verify VEQTA Desktop Application Integration
 on:
   push:
-    branches: [veqta-zero-base]
+    branches: [veqta-zero-base, engineering/n10-s03-local]
   pull_request:
     branches: [veqta-zero-base]
   workflow_dispatch:
@@ -44,6 +44,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends postgresql-19 postgresql-client-19
           echo /usr/lib/postgresql/19/bin >> "$GITHUB_PATH"
+      - name: Local adaptation syntax and format
+        if: github.ref == 'refs/heads/engineering/n10-s03-local'
+        run: |
+          ruff check
+          ruff format --check --diff .
+          bash -n deployment/n09_local/*.sh tests/n10_local_ci.sh
       - name: All S07 gates
         env:
           VEQTA_EVIDENCE: ${{ runner.temp }}/veqta-evidence
@@ -51,6 +57,14 @@ jobs:
           mkdir -p "$VEQTA_EVIDENCE"
           set -o pipefail
           bash tests/postgresql_ci.sh 2>&1 | tee "$VEQTA_EVIDENCE/ci.log"
+      - name: N09 local deployment package
+        if: github.ref == 'refs/heads/engineering/n10-s03-local'
+        env:
+          VEQTA_EVIDENCE: ${{ runner.temp }}/veqta-evidence
+        run: |
+          sudo apt-get install --yes --no-install-recommends nginx
+          set -o pipefail
+          bash tests/n10_local_ci.sh 2>&1 | tee "$VEQTA_EVIDENCE/n10-local.log"
       - name: Evidence checksums
         if: always()
         run: |

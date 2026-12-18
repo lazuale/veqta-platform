@@ -1,4 +1,4 @@
-"""S00: isolated PostgreSQL foundation; no DEV or PROD configuration."""
+"""Isolated CI or explicitly admitted synthetic local DEV; never existing DEV/PROD."""
 
 import os
 from pathlib import Path
@@ -15,8 +15,12 @@ def required(name):
     return value
 
 
-if required("VEQTA_ENV") != "clean-ci":
-    raise ImproperlyConfigured("S00 permits only the isolated clean-ci environment.")
+VEQTA_ENV = required("VEQTA_ENV")
+if VEQTA_ENV not in {"clean-ci", "dev-n09-local"}:
+    raise ImproperlyConfigured(
+        "Only isolated CI and synthetic N09 local DEV are admitted."
+    )
+LOCAL_DEV = VEQTA_ENV == "dev-n09-local"
 
 SECRET_KEY = required("DJANGO_SECRET_KEY")
 if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("django-insecure-"):
@@ -26,6 +30,8 @@ if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("django-insecure-"):
 
 DEBUG = False
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
+if LOCAL_DEV:
+    ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -82,28 +88,39 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 LOGIN_URL = "activity:login"
 LOGIN_REDIRECT_URL = "activity:home"
 LOGOUT_REDIRECT_URL = "activity:login"
-SESSION_COOKIE_NAME = "veqta_clean_ci_session"
-CSRF_COOKIE_NAME = "veqta_clean_ci_csrf"
+SESSION_COOKIE_NAME = (
+    "veqta_n09_local_session" if LOCAL_DEV else "veqta_clean_ci_session"
+)
+CSRF_COOKIE_NAME = "veqta_n09_local_csrf" if LOCAL_DEV else "veqta_clean_ci_csrf"
+# HTTP only inside an SSH tunnel to loopback. A network-facing TLS profile is not admitted.
+if LOCAL_DEV:
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    CSRF_COOKIE_SAMESITE = "Lax"
 X_FRAME_OPTIONS = "DENY"
 
 
 def database_settings(*, migration=False):
-    role = "veqta_clean_migrator" if migration else "veqta_clean_runtime"
+    prefix = "veqta_n09" if LOCAL_DEV else "veqta_clean"
+    role = prefix + ("_migrator" if migration else "_runtime")
+    name = "veqta_dev_n09" if LOCAL_DEV else "veqta_clean_ci"
+    port = required("DB_PORT")
     if (
-        required("DB_NAME") != "veqta_clean_ci"
+        required("DB_NAME") != name
         or required("DB_USER") != role
         or required("DB_HOST") != "127.0.0.1"
+        or (LOCAL_DEV and port != "55439")
     ):
         raise ImproperlyConfigured(
-            "S00 requires the local disposable database and matching role."
+            "Isolated database, matching role, and admitted endpoint required."
         )
     return {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": "veqta_clean_ci",
+        "NAME": name,
         "USER": role,
         "PASSWORD": required("DB_PASSWORD"),
         "HOST": "127.0.0.1",
-        "PORT": required("DB_PORT"),
+        "PORT": port,
         "OPTIONS": {"sslmode": "disable"},
         "CONN_MAX_AGE": 0,
     }

@@ -1,0 +1,23 @@
+[Unit]
+Description=VEQTA N09 standalone loopback Nginx
+Requires=veqta-n09-app.service
+After=veqta-n09-app.service
+
+[Service]
+Type=simple
+User=veqta-n09
+Group=veqta-n09
+RuntimeDirectory=veqta-dev-n09-proxy
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/nginx -e stderr -t -c /etc/veqta-dev-n09/nginx.conf
+ExecStart=/usr/sbin/nginx -e stderr -c /etc/veqta-dev-n09/nginx.conf -g "daemon off;"
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/veqta-dev-n09-proxy
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=VEQTA N09 isolated synthetic PostgreSQL
+After=network.target
+
+[Service]
+User=veqta-n09-db
+Group=veqta-n09-db
+Type=simple
+RuntimeDirectory=veqta-dev-n09-db
+RuntimeDirectoryMode=0700
+ExecStart=/usr/lib/postgresql/19/bin/postgres -D /var/lib/veqta-dev-n09/pgdata -c listen_addresses=127.0.0.1 -c port=55439 -c unix_socket_directories=/run/veqta-dev-n09-db -c hba_file=/etc/veqta-dev-n09/cluster_hba.conf -c fsync=on -c synchronous_commit=on
+Restart=on-failure
+TimeoutStopSec=120
+KillSignal=SIGINT
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/veqta-dev-n09/pgdata /run/veqta-dev-n09-db
+
+[Install]
+WantedBy=multi-user.target

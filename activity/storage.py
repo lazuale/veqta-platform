@@ -1,6 +1,7 @@
-"""S03 local synthetic resource only; no SMB admission or fallback."""
+"""S03 synthetic local resource only; no SMB admission or fallback."""
 
 import hashlib
+import json
 import os
 import re
 import stat
@@ -25,20 +26,86 @@ def measure(stream):
         size += len(chunk)
     return size, digest.hexdigest()
 
+DEV_ROOT = Path("/var/lib/veqta-dev-n09/storage")
+DEV_ADMISSION = Path("/etc/veqta-dev-n09/storage.identity")
+
+
+def _trusted_parents(path):
+    for parent in path.parents:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise StorageUnknown("untrusted administrative parent")
+
+
+def _local_mount(root):
+    # Linux mountinfo is authoritative for the current process' mount namespace.
+    def decode(value):
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), value)
+
+    mounts = []
+    with open("/proc/self/mountinfo", encoding="utf-8") as stream:
+        for line in stream:
+            left, right = line.rstrip().split(" - ", 1)
+            point = Path(decode(left.split()[4]))
+            if root.is_relative_to(point):
+                mounts.append((len(point.parts), right.split()[0]))
+    if not mounts:
+        raise StorageUnknown("mount not identified")
+    depth = max(length for length, _ in mounts)
+    if {kind for length, kind in mounts if length == depth} != {"ext4"}:
+        raise StorageUnknown("only admitted local ext4 is allowed")
+
+
+def _dev_namespace(root):
+    if root != DEV_ROOT:
+        raise StorageUnknown("unexpected N09 storage path")
+    _trusted_parents(root)
+    _trusted_parents(DEV_ADMISSION)
+    _local_mount(root)
+    fd = os.open(DEV_ADMISSION, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o444
+            or not 0 < info.st_size <= 256
+        ):
+            raise StorageUnknown("untrusted admission record")
+        try:
+            identity = json.load(stream)
+        except (ValueError, UnicodeError) as exc:
+            raise StorageUnknown("invalid admission record") from exc
+    if (
+        not isinstance(identity, list)
+        or len(identity) != 2
+        or any(type(value) is not int or value <= 0 for value in identity)
+    ):
+        raise StorageUnknown("invalid admission identity")
+    return identity
+
 
 class LocalStorage:
     def __init__(self, root):
-        if os.environ.get("VEQTA_ENV") != "clean-ci":
+        environment = os.environ.get("VEQTA_ENV")
+        if environment not in {"clean-ci", "dev-n09-local"}:
             raise StorageUnknown("local synthetic storage is not admitted")
         self.root = Path(root)
         if not self.root.is_absolute() or self.root.resolve(strict=True) != self.root:
             raise StorageUnknown("untrusted root")
-        with self._root(initial=True) as fd:
+        self.dev = environment == "dev-n09-local"
+        if self.dev:
+            self.namespace = _dev_namespace(self.root)
+        with self._root(initial=not self.dev) as fd:
             s = os.fstat(fd)
-            self.namespace = [s.st_dev, s.st_ino]
+            if not self.dev:
+                self.namespace = [s.st_dev, s.st_ino]
 
     @contextmanager
     def _root(self, *, initial=False):
+        if self.dev:
+            if _dev_namespace(self.root) != self.namespace:
+                raise StorageUnknown("admitted identity changed")
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             s = os.fstat(fd)
