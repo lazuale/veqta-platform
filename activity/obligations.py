@@ -832,3 +832,7 @@ def stop_reminder(
         reminder, reason, None, {("work", work.pk)}, _actor(actor), now
     )
     return _finish(ready, reminder, [fact])
+
+
+def issue_form_attempt(actor, operation, scope):
+    return attempts.issue_attempt(actor.pk, operation, scope)

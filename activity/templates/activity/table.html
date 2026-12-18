@@ -1,0 +1,25 @@
+<section id="results" class="panel results" aria-label="Результаты" aria-live="polite">
+{% if out.count != None %}<div class="summary"><span>Количество</span><strong>{{ out.count }}</strong><span>Зерно: {{ out.grain }}</span></div>{% endif %}
+{% if out.as_of %}<p class="meta">Состояние на {{ out.as_of|date:"d.m.Y H:i:s" }} МСК</p>{% endif %}
+{% if out.selected %}<div class="selected"><h2>Выбранные значения</h2>{% for r in out.selected %}<p>{{ r.id }} · {{ r.label }} {% if not r.is_active %}(неактивен){% endif %} · <a href="{% url 'activity:command' 24 r.id %}?prepare=1&amp;catalog_kind={{ kind }}">Изменить</a></p>{% endfor %}</div>{% endif %}
+{% if rows %}<div class="table-wrap"><table class="table table-sm table-hover align-middle"><thead><tr><th scope="col">ID</th><th scope="col">Содержание</th><th scope="col">Статус / факт</th><th scope="col">Действия</th></tr></thead><tbody>
+{% for r in rows %}<tr><td class="mono">{{ r.id }}</td><td class="wrap">
+{% if collection == "history" %}<strong>{{ r.kind }}</strong> · {{ r.recorded_at|date:"d.m.Y H:i:s" }} · {{ r.actor_label }}<details><summary>Содержание факта</summary><pre>{{ r.payload }}</pre></details>
+{% elif collection == "fact_documents" %}Документ {{ r.document_id }} · {{ r.slot }}<details><summary>Исторический снимок</summary><pre>{{ r.snapshot }}</pre></details>
+{% elif collection == "fact_references" %}Факт {{ r.target_fact_id }} · {{ r.role }}
+{% elif collection == "originals" %}Документ {{ r.document_id }} · работа {{ r.work_id }} · {{ r.purpose }}
+{% elif collection == "identifiers" %}{{ r.kind|default_if_none:"Без типа" }} · {{ r.raw_value }}
+{% elif collection == "organizations" %}Организация {{ r.organization_id }}
+{% elif collection == "sites" %}Участок {{ r.site_id }}
+{% elif collection == "search" %}<ul class="matches">{% for match in r.explanations %}<li>{{ match.label }} · {{ match.path }} · {{ match.source_kind }} №{{ match.source_id }}{% if match.fact_id %} · факт {{ match.fact_id }}{% endif %}</li>{% endfor %}</ul>{% if r.explanations_more %}<span>Есть дополнительные совпадения</span>{% endif %}
+{% else %}{{ r.description|default_if_none:"" }} {{ r.context_note|default_if_none:"" }} {{ r.original_name }} {{ r.subject }} {{ r.recipient }} {{ r.action_note|default_if_none:"" }} {{ r.label }}{% if r.due_date %}<div class="meta">Срок: {{ r.due_date|date:"d.m.Y" }}</div>{% endif %}{% if r.attention_at %}<div class="meta">{{ r.attention_at|date:"d.m.Y H:i" }}</div>{% endif %}{% endif %}
+</td><td>{% if r.is_erroneous %}<span class="state danger">Ошибочное утверждение</span>{% endif %}{{ r.state }} {% if r.attention %}<span class="state">{{ r.attention }}</span>{% endif %}{% if r.kind and collection == "history" %}{{ r.kind }}{% endif %}</td><td>
+{% if collection == "history" %}<a href="{% url 'activity:collection' kind subject_id 'fact_documents' %}?fact_id={{ r.id }}">Документы факта</a> · <a href="{% url 'activity:collection' kind subject_id 'fact_references' %}?fact_id={{ r.id }}">Ссылки</a>{% if kind == "work" %}<div><a href="{% url 'activity:command' 25 subject_id %}?prepare=1&amp;fact_id={{ r.id }}">Исправить утверждение</a>{% if r.kind == "FACT-10" %} · <a href="{% url 'activity:command' 12 r.id %}">Исправить назначение</a>{% endif %}</div>{% endif %}
+{% elif collection == "selector" %}<a href="{% url 'activity:command' 24 r.id %}?prepare=1&amp;catalog_kind={{ kind }}">Изменить</a>
+{% elif collection == "originals" or collection == "fact_documents" %}<a href="{% url 'activity:card' 'document' r.document_id %}">Документ</a>
+{% elif collection == "requests" %}<a href="{% url 'activity:card' 'request' r.id %}">Открыть</a>
+{% elif collection == "reminders" %}<a href="{% url 'activity:card' 'reminder' r.id %}">Открыть</a>
+{% elif collection == "search" and kind != "work" and kind != "document" and kind != "request" and kind != "reminder" %}<a href="{% url 'activity:selector' kind %}?selected={{ r.id }}">Открыть</a>
+{% elif not collection or collection == "search" or collection == "control" %}<a href="{% url 'activity:card' kind r.id %}">Открыть</a>{% endif %}
+</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="empty">Нет записей для отображения.</p>{% endif %}
+{% if next_post %}<form method="post" action="{{ request.path }}" class="pagination-box">{% csrf_token %}{% for key,value in next_post %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button class="btn btn-outline-primary" type="submit">Следующая страница</button></form>{% endif %}{% if next_url %}<div class="pagination-box"><a class="btn btn-outline-primary" href="{{ next_url }}" hx-get="{{ next_url }}" hx-target="#results" hx-swap="outerHTML" hx-push-url="true">Следующая страница</a></div>{% endif %}</section>

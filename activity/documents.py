@@ -693,3 +693,43 @@ def read_original(actor, document_id, *, resource):
         doc.relative_path, doc.size_bytes, doc.sha256, row.stage_identity
     ) as stream:
         yield stream
+
+
+# HTTP adapter receives only the owner's typed upload and admitted synthetic resource.
+ArchiveUnavailable = storage.StorageUnknown
+
+
+def issue_form_attempt(actor, operation, scope):
+    return attempts.issue_attempt(actor.pk, operation, scope)
+
+
+def local_resource():
+    import os
+
+    root = os.environ.get("VEQTA_LOCAL_STORAGE_ROOT")
+    if not root:
+        raise ArchiveUnavailable("archive unavailable")
+    try:
+        return storage.LocalStorage(root)
+    except OSError as exc:
+        raise ArchiveUnavailable("archive unavailable") from exc
+
+
+def upload_from_stream(stream):
+    stream.seek(0)
+    size, sha = storage.measure(stream)
+    stream.seek(0)
+    return Upload(stream.name, size, sha, stream)
+
+
+def original_descriptor(actor, document_id, *, resource):
+    import os
+
+    with read_original(actor, document_id, resource=resource) as stream:
+        name = Document.objects.values_list("original_name", flat=True).get(
+            pk=document_id
+        )
+        filename = name.replace("\\", "/").rsplit("/", 1)[-1]
+        if not filename or any(ord(char) < 32 for char in filename):
+            filename = f"original-{document_id}"
+        return os.fdopen(os.dup(stream.fileno()), "rb"), filename

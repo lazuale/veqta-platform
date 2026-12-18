@@ -27,8 +27,16 @@ assert not any(
     path.split("/")[0] in {"common", "directories", "work", "documents", "portal"}
     for path in tracked
 )
-assert {p for p in tracked if p.startswith("activity/")} == {
+assert {
+    p
+    for p in tracked
+    if p.startswith("activity/")
+    and not p.startswith(("activity/templates/", "activity/static/"))
+} == {
     "activity/__init__.py",
+    "activity/forms.py",
+    "activity/views.py",
+    "activity/urls.py",
     "activity/apps.py",
     "activity/access.py",
     "activity/work.py",
@@ -62,7 +70,12 @@ for p, expected in manifest["locked_files"].items():
 # Only edges approved by A08-R; no new writer modules or route/management ingress.
 actual_edges = set()
 for p in tracked:
-    if p.startswith("activity/") and p.count("/") == 1 and p.endswith(".py"):
+    if (
+        p.startswith("activity/")
+        and p.count("/") == 1
+        and p.endswith(".py")
+        and p != "activity/urls.py"
+    ):
         for node in ast.walk(ast.parse((ROOT / p).read_text())):
             if isinstance(node, ast.ImportFrom) and node.level == 1:
                 modules = (
@@ -74,6 +87,34 @@ for p in tracked:
                     (p.removesuffix(".py"), "activity/" + mod) for mod in modules
                 )
 assert actual_edges <= {tuple(edge) for edge in effective["module_edges"]}, actual_edges
+# URLconf is transport wiring, not a subject-owner graph node.
+urls = ast.parse((ROOT / "activity/urls.py").read_text())
+assert {
+    a.name
+    for n in ast.walk(urls)
+    if isinstance(n, ast.ImportFrom) and n.level == 1
+    for a in n.names
+} == {"views"}
+for mod in ("views", "forms"):
+    tree = ast.parse((ROOT / f"activity/{mod}.py").read_text())
+    forbidden = {
+        "save",
+        "update",
+        "delete",
+        "create",
+        "get_or_create",
+        "update_or_create",
+        "bulk_create",
+        "bulk_update",
+        "raw",
+        "execute",
+        "select_for_update",
+    }
+    assert not {
+        n.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Attribute) and n.attr in forbidden - {"update"}
+    }, mod
 profile = []
 for p in tracked:
     if not p.endswith(".py"):

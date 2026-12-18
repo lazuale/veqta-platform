@@ -70,6 +70,29 @@ python -m tests.s05_operations | tee "$E/s05-operations.json"
 python -m tests.s05_profile | tee "$E/s05-profile.json"
 python -m tests.s06_operations | tee "$E/s06-operations.json"
 VEQTA_INDEX_OWNER_PASSWORD="$MIGRATOR_PASSWORD" python -m tests.s06_profile | tee "$E/s06-profile.json"
+export VEQTA_EVIDENCE="$E"
+python -m tests.s07_http | tee "$E/s07-http.json"
+VEQTA_INDEX_OWNER_PASSWORD="$MIGRATOR_PASSWORD" python -m tests.s07_profile | tee "$E/s07-profile.json"
+BROWSER_BIN=""
+for candidate in google-chrome google-chrome-stable chromium chromium-browser; do
+  if command -v "$candidate" >/dev/null && "$candidate" --version >/dev/null 2>&1; then BROWSER_BIN="$(command -v "$candidate")"; break; fi
+done
+if [[ -n "$BROWSER_BIN" ]]; then
+  python -m tests.s07_server --evidence "$E/s07-browser-http.jsonl" > "$E/s07-browser-url.txt" 2> "$E/s07-browser-server.log" &
+  server_pid=$!
+  for _ in {1..100}; do test -s "$E/s07-browser-url.txt" && break; sleep .1; done
+  set +e
+  node tests/s07_browser.mjs "$(head -1 "$E/s07-browser-url.txt")" "$E" "$BROWSER_BIN"
+  browser_rc=$?
+  kill "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  set -e
+  test "$browser_rc" -eq 0
+elif [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  echo "Browser required for S07 CI" >&2; exit 1
+else
+  printf 'Browser binary not available locally; independent CI browser gate required.\n' > "$E/s07-browser-local-unavailable.txt"
+fi
 for override in VEQTA_ENV:prod DB_NAME:veqta_prod DB_HOST:example.invalid DB_USER:veqta_clean_migrator; do
   key="${override%%:*}"; value="${override#*:}"
   if env "$key=$value" python manage.py check > "$E/reject-$key.log" 2>&1; then
@@ -79,4 +102,4 @@ for override in VEQTA_ENV:prod DB_NAME:veqta_prod DB_HOST:example.invalid DB_USE
 done
 admin_psql veqta_clean_ci -c "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position" > "$E/catalog.txt"
 admin_psql veqta_clean_ci -c "SELECT grantee,table_name,privilege_type FROM information_schema.role_table_grants WHERE grantee='veqta_clean_runtime' ORDER BY table_name,privilege_type" > "$E/acl.txt"
-echo "S06 local gates PASS"
+echo "S07 gates PASS"

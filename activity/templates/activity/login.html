@@ -1,0 +1,1 @@
+{% extends "activity/base.html" %}{% block anonymous %}<section class="login-card"><div class="brand dark"><span class="brand-mark">V</span>VEQTA</div><h1>Вход в рабочий центр</h1><form method="post">{% csrf_token %}{{ form.as_p }}<input type="hidden" name="next" value="{{ next }}"><button class="btn btn-primary" type="submit">Войти</button></form></section>{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "activity/base.html" %}{% block body %}
+<div class="page-heading"><h1>{{ title }}</h1><a href="{% url 'activity:registry' kind %}" class="btn btn-outline-secondary">К реестру</a></div>
+<section class="panel"><div class="card-title"><h2>{{ row.description|default_if_none:"" }}{{ row.original_name }}{{ row.subject }}{{ row.action_note|default_if_none:"" }}</h2>{% if row.state %}<span class="state">{{ row.state }}</span>{% endif %}</div><dl class="facts">{% for key,value in row.items %}{% if key != "id" %}<dt>{{ key }}</dt><dd>{{ value|default_if_none:"—" }}</dd>{% endif %}{% endfor %}</dl>
+{% if kind == "document" %}<p><a class="btn btn-primary" href="{% url 'activity:original' pk %}">Скачать оригинал</a></p>{% endif %}</section>
+<section class="panel"><h2>Действия</h2><div class="actions">{% for label,url in actions %}<a class="btn btn-outline-primary" href="{{ url }}">{{ label }}</a>{% endfor %}</div></section>
+<section class="panel"><h2>Контекст и история</h2><div class="actions">{% for name in collections %}<a class="btn btn-outline-secondary" href="{% url 'activity:collection' kind pk name %}">{{ name }}</a>{% endfor %}{% if out.effective_result_fact_id %}<a href="{% url 'activity:collection' kind pk 'fact_documents' %}?fact_id={{ out.effective_result_fact_id }}">Оригиналы результата №{{ out.effective_result_fact_id }}</a>{% endif %}</div></section>
+{% if out.initial %}<section class="panel"><h2>Регистрация · {{ out.initial.kind }}</h2><pre>{{ out.initial.payload }}</pre></section>{% endif %}
+{% if out.latest_transition %}<section class="panel"><h2>Последний переход · {{ out.latest_transition.kind }}</h2><pre>{{ out.latest_transition.payload }}</pre></section>{% endif %}
+{% endblock %}

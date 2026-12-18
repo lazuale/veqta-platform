@@ -412,3 +412,15 @@ def correct_assignment(
         if (row.work_id, row.purpose) not in keys:
             row.delete()
     return _finish(ready, by_id[source.fact.work_id], [*created, fact])
+
+
+def assignment_form_scope(actor, source_fact_id, work_ids):
+    _, scope, protected = _correction_scope(
+        actor, source_fact_id, original_ids(work_ids)
+    )
+    access.require_scope(actor, protected, "OP-12")
+    return scope
+
+
+def issue_form_attempt(actor, operation, scope):
+    return attempts.issue_attempt(actor.pk, operation, scope)

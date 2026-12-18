@@ -1,0 +1,1 @@
+{% extends "activity/base.html" %}{% block body %}<div class="page-heading"><h1>{{ title }}</h1></div><section class="panel"><h2>Область действия</h2><form action="{{ action }}" method="get"><input type="hidden" name="prepare" value="1">{{ form.as_p }}<button class="btn btn-primary" type="submit">Продолжить</button></form></section>{% endblock %}

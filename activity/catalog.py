@@ -199,3 +199,7 @@ def change_catalog_value(
     }
     attempts.confirm(ready, result)
     return result
+
+
+def issue_form_attempt(actor, operation, scope):
+    return attempts.issue_attempt(actor.pk, operation, scope)

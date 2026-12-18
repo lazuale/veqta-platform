@@ -933,3 +933,8 @@ def cancel_work(
         work, fact, locked_scope, actor_row, now
     )
     return _finish_lifecycle(ready, work, [fact, *cancellations, *stops])
+
+
+def issue_form_attempt(actor, operation, scope):
+    """Web preparation only: sign the authorized scope; no database reservation."""
+    return attempts.issue_attempt(actor.pk, operation, scope)

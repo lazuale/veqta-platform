@@ -1,0 +1,40 @@
+:root{--ink:#172538;--muted:#607084;--line:#dce4ec;--panel:#fff;--bg:#f4f6f9;--brand:#173b63;--accent:#175ea8}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+.shell{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}
+.sidebar{background:#152c46;color:#d4e0ed;padding:20px 14px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{font-size:23px;font-weight:750;letter-spacing:1.5px;display:flex;gap:12px;align-items:center;color:#fff;text-decoration:none;padding:0 10px 24px}
+.brand-mark{display:grid;place-items:center;width:34px;height:34px;border:1px solid #7699bc;border-radius:8px;font-size:20px;color:#fff;background:#285c91}
+.nav-label{color:#9cb4cd;font-size:10px;font-weight:700;letter-spacing:.8px;margin:17px 10px 5px}
+.sidebar nav a{display:block;color:#e3edf8;text-decoration:none;padding:8px 10px;border-radius:5px}
+.sidebar nav a:hover,.sidebar nav a:focus-visible{background:#2b4d70;color:#fff}
+.account{margin-top:auto;border-top:1px solid #455b73;padding:16px 10px 0;overflow-wrap:anywhere}
+.account form{margin-top:8px}
+.workspace{min-width:0}.topbar{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;background:#fff;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.content{padding:24px;min-width:0;max-width:1800px;margin:auto}
+.page-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+h1{font-size:25px;line-height:1.2;font-weight:700;margin:0}h2{font-size:16px;font-weight:700;margin:0 0 12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;margin-bottom:16px;min-width:0}
+.compact{padding:12px 18px}.meta{color:var(--muted);font-size:12px;margin:0 0 8px}
+.actions,.tabs{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tabs{padding:0 0 12px;border-bottom:1px solid var(--line);margin-bottom:14px}.tabs a{padding:5px 8px}
+.btn{font-size:13px;white-space:normal}.btn-primary{background:var(--accent);border-color:var(--accent)}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 12px}
+form p{margin:0 0 12px}form label{display:block;font-weight:600;margin-bottom:5px}form .helptext{display:block;font-size:12px;color:var(--muted)}
+.form-control,.form-select{font-size:14px;min-width:0}textarea{resize:vertical;max-width:100%}
+.command-panel{max-width:950px}.command-panel form{max-width:760px}
+.errorlist{color:#a12727;padding-left:22px;font-size:13px}
+.table-wrap{overflow:auto}.table{margin:0;table-layout:fixed;width:100%;font-size:13px}
+.table th{background:#edf2f7;color:#364b62;font-size:12px;padding:10px 8px}
+.table td{padding:10px 8px;vertical-align:top;overflow-wrap:anywhere}
+.table th:first-child{width:9%}.table th:nth-child(2){width:51%}.table th:nth-child(3){width:20%}.table th:nth-child(4){width:20%}
+.mono{font-variant-numeric:tabular-nums;color:#4e647d}
+.state{display:inline-block;background:#e8eff7;color:#244a72;padding:3px 7px;border-radius:4px;font-size:12px}.danger{background:#fee8e8;color:#8f2020}
+.empty{padding:22px 0;color:var(--muted);text-align:center}.pagination-box{padding-top:14px;display:flex;justify-content:flex-end}
+.summary{display:flex;gap:14px;align-items:center;padding:0 0 12px;color:var(--muted)}.summary strong{font-size:24px;color:var(--ink)}
+.facts{display:grid;grid-template-columns:minmax(125px,200px) minmax(0,1fr);gap:8px 16px;margin:0}.facts dt{font-weight:600;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.card-title{display:flex;justify-content:space-between;align-items:start;gap:12px}.card-title h2{overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);font:inherit;margin:6px 0}
+.matches{padding-left:16px;margin:0}.matches li{margin:0 0 4px}
+.skip{position:absolute;left:8px;top:-80px;background:#fff;padding:12px;z-index:10}.skip:focus{top:8px}
+:focus-visible{outline:3px solid #f59e0b;outline-offset:3px}
+.login-layout{min-height:100vh;display:grid;place-items:center;padding:32px}.login-card{width:420px;max-width:100%;padding:32px;background:#fff;border:1px solid var(--line);border-radius:10px}.brand.dark{color:var(--ink);padding-left:0}.login-card h1{margin-bottom:24px}.login-card input:not([type=hidden]){display:block;width:100%;padding:7px;border:1px solid var(--line);border-radius:4px}

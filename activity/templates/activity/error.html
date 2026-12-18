@@ -1,0 +1,1 @@
+{% extends "activity/base.html" %}{% block body %}<div class="page-heading"><h1>Операция не выполнена</h1></div><section class="panel"><p role="alert">{{ message }}</p><p class="meta">{{ error_code }}</p><a href="{% url 'activity:home' %}">К работам</a></section>{% endblock %}

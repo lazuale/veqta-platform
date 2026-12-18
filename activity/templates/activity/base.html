@@ -1,0 +1,21 @@
+{% load static %}<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title|default:"Вход" }} — VEQTA</title>
+<link rel="stylesheet" href="{% static 'activity/vendor/bootstrap/5.3.9/bootstrap.min.css' %}">
+<link rel="stylesheet" href="{% static 'activity/desktop.css' %}">
+<script src="{% static 'activity/vendor/htmx/4.0.2/htmx.min.js' %}" defer></script></head>
+<body><a class="skip" href="#main">К содержанию</a>
+{% if user.is_authenticated %}
+<div class="shell">
+<aside class="sidebar"><a class="brand" href="{% url 'activity:home' %}"><span class="brand-mark">V</span>VEQTA</a>
+<nav aria-label="Основная навигация">
+<div class="nav-label">РАБОЧИЙ ЦЕНТР</div>
+<a href="{% url 'activity:registry' 'work' %}">Работы</a><a href="{% url 'activity:registry' 'request' %}">Запросы</a><a href="{% url 'activity:registry' 'reminder' %}">Напоминания</a><a href="{% url 'activity:registry' 'document' %}">Документы</a>
+<div class="nav-label">ПОИСК И КОНТРОЛЬ</div>
+<a href="{% url 'activity:search' 'work' %}">Поиск</a><a href="{% url 'activity:control' 'work' %}">Управленческий контроль</a>
+<div class="nav-label">СПРАВОЧНИКИ</div>
+<a href="{% url 'activity:selector' 'direction' %}">Направления</a><a href="{% url 'activity:selector' 'operation_kind' %}">Виды работ</a><a href="{% url 'activity:selector' 'document_kind' %}">Виды документов</a><a href="{% url 'activity:selector' 'organization' %}">Организации</a><a href="{% url 'activity:selector' 'site' %}">Участки</a>
+</nav><div class="account"><div>{{ user.get_username }}</div><form action="{% url 'activity:logout' %}" method="post">{% csrf_token %}<button class="btn btn-sm btn-outline-light" type="submit">Выйти</button></form></div></aside>
+<div class="workspace"><header class="topbar"><span>Рабочий центр департамента</span><span class="text-secondary">Изолированный контур</span></header>
+<main id="main" tabindex="-1" class="content">{% block body %}{% endblock %}</main></div></div>
+{% else %}<main id="main" class="login-layout" tabindex="-1">{% block anonymous %}{% endblock %}</main>{% endif %}
+</body></html>
