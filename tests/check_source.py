@@ -1,0 +1,79 @@
+"""Source integrity and descriptive, non-threshold engineering profile."""
+
+import ast
+import gzip
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+manifest = json.loads((ROOT / "docs/S00-source.json").read_text())
+blueprint = gzip.decompress(
+    (ROOT / "docs/VEQTA-N08-V01-V05-Final-Blueprint.json.gz").read_bytes()
+)
+assert hashlib.sha256(blueprint).hexdigest() == manifest["blueprint_sha256"]
+effective = json.loads(blueprint)["effective_N08"]
+assert len(effective["residuals"]) == 86
+assert len(effective["operations"]) == 30
+assert len(effective["physical"]) == 20
+assert len(effective["module_edges"]) == 54
+
+tracked = (
+    subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+)
+tracked = [path for path in tracked if path]
+assert not any(
+    path.split("/")[0]
+    in {"activity", "common", "directories", "work", "documents", "portal"}
+    for path in tracked
+)
+assert {p for p in tracked if p.startswith("accounts/")} == set(manifest["accounts"])
+for p, expected in manifest["accounts"].items():
+    raw = (ROOT / p).read_bytes()
+    assert (
+        hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+        == expected
+    )
+
+for p, expected in manifest["locked_files"].items():
+    assert hashlib.sha256((ROOT / p).read_bytes()).hexdigest() == expected
+
+profile = []
+for p in tracked:
+    if not p.endswith(".py"):
+        continue
+    source = (ROOT / p).read_text()
+    parsed = ast.parse(source, filename=p)
+    functions = [
+        {
+            "name": node.name,
+            "lines": node.end_lineno - node.lineno + 1,
+            "branch_nodes": sum(
+                isinstance(
+                    child, (ast.If, ast.For, ast.While, ast.Try, ast.Match, ast.BoolOp)
+                )
+                for child in ast.walk(node)
+            ),
+        }
+        for node in ast.walk(parsed)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    imports = [
+        n.module if isinstance(n, ast.ImportFrom) else ",".join(a.name for a in n.names)
+        for n in ast.walk(parsed)
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+    ]
+    profile.append(
+        {
+            "path": p,
+            "loc": len(source.splitlines()),
+            "nonblank_non_comment": sum(
+                bool(line.strip()) and not line.lstrip().startswith("#")
+                for line in source.splitlines()
+            ),
+            "functions": functions,
+            "imports": imports,
+        }
+    )
+print(json.dumps({"tracked": len(tracked), "python": profile}, indent=2))

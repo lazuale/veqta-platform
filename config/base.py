@@ -1,4 +1,4 @@
-"""C03: isolated local CI only. No DEV or PROD configuration."""
+"""S00: isolated PostgreSQL foundation; no DEV or PROD configuration."""
 
 import os
 from pathlib import Path
@@ -16,11 +16,13 @@ def required(name):
 
 
 if required("VEQTA_ENV") != "clean-ci":
-    raise ImproperlyConfigured("C03 permits only the isolated clean-ci environment.")
+    raise ImproperlyConfigured("S00 permits only the isolated clean-ci environment.")
 
 SECRET_KEY = required("DJANGO_SECRET_KEY")
 if len(SECRET_KEY) < 50 or SECRET_KEY.startswith("django-insecure-"):
-    raise ImproperlyConfigured("A random DJANGO_SECRET_KEY of at least 50 characters is required.")
+    raise ImproperlyConfigured(
+        "A random DJANGO_SECRET_KEY of at least 50 characters is required."
+    )
 
 DEBUG = False
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
@@ -33,10 +35,6 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "accounts.apps.AccountsConfig",
-    "directories.apps.DirectoriesConfig",
-    "portal.apps.PortalConfig",
-    "work.apps.WorkConfig",
-    "documents",
 ]
 AUTH_USER_MODEL = "accounts.User"
 MIDDLEWARE = [
@@ -65,7 +63,9 @@ TEMPLATES = [
 ]
 WSGI_APPLICATION = "config.wsgi.application"
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
+    },
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
@@ -77,18 +77,12 @@ USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "home"
-LOGOUT_REDIRECT_URL = "login"
+LOGIN_URL = "admin:login"
+LOGIN_REDIRECT_URL = "admin:index"
+LOGOUT_REDIRECT_URL = "admin:login"
 SESSION_COOKIE_NAME = "veqta_clean_ci_session"
 CSRF_COOKIE_NAME = "veqta_clean_ci_csrf"
 X_FRAME_OPTIONS = "DENY"
-ARCHIVE_ROOT = os.environ.get("VEQTA_ARCHIVE_ROOT")
-ARCHIVE_STAGING_ROOT = os.environ.get("VEQTA_ARCHIVE_STAGING_ROOT")
-ARCHIVE_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
-ARCHIVE_BATCH_MAX_FILES = 20
-ARCHIVE_BATCH_MAX_BYTES = 250 * 1024 * 1024
-DATA_UPLOAD_MAX_NUMBER_FILES = ARCHIVE_BATCH_MAX_FILES
 
 
 def database_settings(*, migration=False):
@@ -98,7 +92,9 @@ def database_settings(*, migration=False):
         or required("DB_USER") != role
         or required("DB_HOST") != "127.0.0.1"
     ):
-        raise ImproperlyConfigured("C03 requires the local disposable database and matching role.")
+        raise ImproperlyConfigured(
+            "S00 requires the local disposable database and matching role."
+        )
     return {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": "veqta_clean_ci",

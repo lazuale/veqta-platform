@@ -1,8 +1,0 @@
-{% include "portal/components/form_errors.html" %}
-{% for field in form %}
-  {% if field.name == "documents" %}
-    {% include "work/original_options.html" with empty_message="В этой работе пока нет оригиналов с назначением «Результат». Укажите текст результата или исправьте назначение в карточке работы." %}
-  {% else %}
-    {% include "portal/components/field.html" %}
-  {% endif %}
-{% endfor %}

@@ -1,6 +1,0 @@
-{% extends "portal/shell.html" %}
-{% block title %}Оригинал недоступен — VEQTA{% endblock %}
-{% block content %}
-<h1>Оригинал недоступен</h1>
-<p>Не удалось подтвердить содержимое файла. <a href="{% url 'documents:detail' document.pk %}">Реквизиты документа №{{ document.pk }}</a></p>
-{% endblock %}

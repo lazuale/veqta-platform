@@ -1,0 +1,25 @@
+{
+  "accounts": {
+    "accounts/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "accounts/admin.py": "d5c3f2e90f37d92820aa509e767ea4deef9db3b1",
+    "accounts/apps.py": "153b3728220ad9b6dea6d5649332508a5f67df3e",
+    "accounts/migrations/0001_initial.py": "24d4a129a89269f995b48d4d4caf4a3b0a5cd9b3",
+    "accounts/migrations/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "accounts/models.py": "3d305253bf8157dcb4249315ffef41fa60655ab5"
+  },
+  "base": "29c01a8a49fa995fdec5ca1cb85ed1ed42f1edf2",
+  "base_tree": "a3c18d198db49090c60fb758dd01c533b8c9f4f6",
+  "blueprint_library": "libfile_72a78f5cc7a08191a0559d820280c8e3",
+  "blueprint_sha256": "ea3b69fb3d6e80cf46ee8a192e3cfb0e254ae3b0625e696c2e2d79129b565f25",
+  "design_freeze": "ACTIVE per owner acceptance; source labels historical; effective_N08 authoritative",
+  "domain_tables_s00": 0,
+  "locked_files": {
+    ".python-version": "bb90877c5ee8c4703cfd03421e92ef2a17a10b67ecc822524baeea4c8da3dc9f",
+    "requirements-dev.lock": "dc21d4a56f66393cc3c71bccb3bdf0650b9fc03c817f727ca4a587f9661a8243",
+    "requirements.lock": "6a8dae09c7dfda85b20ae02b6e47c4345eb7830f3b89703c8bcc2b91e0dc4650",
+    "requirements.txt": "4b838478fac50f282284a607d1adcc8878203956ecf1d79b055c0e87410a1840"
+  },
+  "operations": 30,
+  "physical_tables": 20,
+  "residuals": 86
+}
