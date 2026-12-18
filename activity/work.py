@@ -362,16 +362,24 @@ def _lock(work_id):
 
 
 @transaction.atomic
-def expected_work(actor, work_id, operation, *, assignee_id=None, fact_id=None):
+def expected_work(
+    actor, work_id, operation, *, assignee_id=None, fact_id=None, original_ids=()
+):
     if operation not in ("OP-03", "OP-04", "OP-06", "OP-07", "OP-08", "OP-25"):
         _fail()
     scope = access.Scope(work_ids=(work_id,))
     access.require_scope(actor, scope, operation, assignee_id=assignee_id)
     work = _lock(work_id)
+    ids = _ids(original_ids)
+    if ids and operation != "OP-06":
+        _fail()
+    documents = assignments.lock_originals(ids)
     access.require_scope(actor, scope, operation, assignee_id=assignee_id)
-    return attempts.sign_expected(
-        actor.pk, operation, {"work_id": work_id}, _anchor(work, operation, fact_id)
-    )
+    anchor = _anchor(work, operation, fact_id)
+    if ids:
+        assignments.require_confirmed_originals(work, ids, documents)
+        anchor["original_assertions"] = assignments.selection_anchor(work, ids)
+    return attempts.sign_expected(actor.pk, operation, {"work_id": work_id}, anchor)
 
 
 def _start(actor, op, scope, intent, attempt, now):
@@ -780,7 +788,10 @@ def register_completed_work(
 ) -> attempts.ReceiptResult:
     op = "OP-02"
     access.require_scope(actor, access.Scope(), op)
-    assignments.require_text_only(originals)
+    if originals:
+        _fail("open_registration_required")
+    if originals is not None:
+        _ids(originals)
     result_text = _text(result_text)
     performed = dates.calendar_date(performed_date)
     values = _registration_values(context)
@@ -831,28 +842,36 @@ def complete_work(
     op = "OP-06"
     protected = access.Scope(work_ids=(work_id,))
     access.require_scope(actor, protected, op)
-    assignments.require_text_only(original_ids)
+    ids = _ids(original_ids)
     performed = dates.calendar_date(performed_date)
-    result_text = _text(result_text)
+    result_text = _text(result_text, nullable=bool(ids))
     scope = {"work_id": work_id}
     anchor = attempts.decode_expected(expected, actor.pk, op, scope)
     intent = {
         "performed_date": performed.isoformat(),
         "result_text": result_text,
-        "original_ids": [],
+        "original_ids": ids,
         "expected": anchor,
     }
     locked = _start(actor, op, scope, intent, attempt, timezone.now())
     work = _lock(work_id)
+    documents = assignments.lock_originals(ids)
     access.require_scope(actor, protected, op)
     ready = _reconcile(actor, op, scope, intent, locked)
     if isinstance(ready, attempts.Confirmed):
         return ready.result
     now = timezone.now()
-    attempts.require_expected(anchor, _anchor(work, op))
+    current = _anchor(work, op)
+    if ids:
+        assignments.require_confirmed_originals(work, ids, documents)
+        current["original_assertions"] = assignments.selection_anchor(work, ids)
+    attempts.require_expected(anchor, current)
     if work.state != "open":
         _fail("state_conflict")
     dates.validate_fact_date(performed, now.astimezone(dates.MOSCOW).date())
+    slots = assignments.require_confirmed_originals(
+        work, ids, documents, "completion_original"
+    )
     if Request.objects.filter(work=work, state="pending").exists():
         _fail("pending_requests")
     work.state = "completed"
@@ -863,6 +882,7 @@ def complete_work(
         actor,
         now,
         {"performed_date": performed.isoformat(), "result_text": result_text},
+        slots=slots,
     )
     stops = obligations.stop_active_work_reminders(
         work, fact, {("work", work.pk)}, _user(actor.pk), now

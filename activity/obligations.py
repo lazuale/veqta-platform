@@ -148,17 +148,23 @@ def _child_scope(model, pk):
 
 
 @transaction.atomic
-def expected_request(actor, request_id: int, operation: str) -> str:
+def expected_request(actor, request_id: int, operation: str, *, original_ids=()) -> str:
     if operation not in ("OP-16", "OP-17", "OP-18", "OP-19"):
         _fail()
     scope, receipt_scope = _child_scope(Request, request_id)
     access.require_scope(actor, scope, operation)
     work = _lock(receipt_scope["work_id"])
+    ids = assignments.original_ids(original_ids)
+    if ids and operation != "OP-16":
+        _fail()
+    documents = assignments.lock_originals(ids)
     access.require_scope(actor, scope, operation)
     request = Request.objects.get(pk=request_id, work=work)
-    return attempts.sign_expected(
-        actor.pk, operation, receipt_scope, _request_anchor(work, request, operation)
-    )
+    anchor = _request_anchor(work, request, operation)
+    if ids:
+        assignments.require_confirmed_originals(work, ids, documents)
+        anchor["original_assertions"] = assignments.selection_anchor(work, ids)
+    return attempts.sign_expected(actor.pk, operation, receipt_scope, anchor)
 
 
 @transaction.atomic
@@ -187,6 +193,7 @@ def _begin(actor, op, protected, scope, intent, attempt):
         recorded_at=timezone.now(),
     )
     work = _lock(scope["work_id"])
+    assignments.lock_originals(intent.get("original_ids", []))
     access.require_scope(actor, protected, op)
     ready = attempts.begin_or_reconcile(
         locked_attempt=locked,
@@ -225,7 +232,7 @@ def _finish(ready, subject, facts):
     return result
 
 
-def _append(kind, subject, actor, now, payload, references=()):
+def _append(kind, subject, actor, now, payload, references=(), slots=()):
     return history.append(
         kind,
         subject,
@@ -233,7 +240,9 @@ def _append(kind, subject, actor, now, payload, references=()):
         now,
         payload,
         references=references,
-        locked_scope={("work", subject.work_id)},
+        slots=slots,
+        locked_scope={("work", subject.work_id)}
+        | {("document", slot["document_id"]) for slot in slots},
     )
 
 
@@ -364,7 +373,7 @@ def register_request(
     op = "OP-14"
     protected = access.Scope(work_ids=(work_id,))
     access.require_scope(actor, protected, op)
-    assignments.require_text_only(original_ids)
+    ids = assignments.original_ids(original_ids)
     subject, recipient = _text(subject), _text(recipient)
     sent, due = dates.calendar_date(sent_date), dates.calendar_date(due_date)
     scope = {"work_id": work_id}
@@ -373,12 +382,15 @@ def register_request(
         "recipient": recipient,
         "sent_date": sent.isoformat(),
         "due_date": due.isoformat(),
-        "original_ids": [],
+        "original_ids": ids,
     }
     work, ready = _begin(actor, op, protected, scope, intent, attempt)
     if isinstance(ready, attempts.Confirmed):
         return ready.result
     now = timezone.now()
+    slots = assignments.require_confirmed_originals(
+        work, ids, assignments.lock_originals(ids), "contact_original"
+    )
     _open(work)
     _work_anchor(work)
     sent_value = _actual(sent, now)
@@ -395,6 +407,7 @@ def register_request(
             "sent_date": sent_value,
             "initial_due_date": due.isoformat(),
         },
+        slots=slots,
     )
     return _finish(ready, request, [fact])
 
@@ -410,7 +423,7 @@ def record_contact(
     attempt: str,
 ) -> attempts.ReceiptResult:
     authorized = _authorize_child(actor, "OP-15", Request, request_id)
-    assignments.require_text_only(original_ids)
+    ids = assignments.original_ids(original_ids)
     day = dates.calendar_date(contact_date)
     content = _text(content)
     work, request, ready, _ = _begin_child(
@@ -419,12 +432,15 @@ def record_contact(
         Request,
         request_id,
         authorized,
-        {"contact_date": day.isoformat(), "content": content, "original_ids": []},
+        {"contact_date": day.isoformat(), "content": content, "original_ids": ids},
         attempt,
     )
     if isinstance(ready, attempts.Confirmed):
         return ready.result
     now = timezone.now()
+    slots = assignments.require_confirmed_originals(
+        work, ids, assignments.lock_originals(ids), "contact_original"
+    )
     _open(work)
     _pending(request)
     _request_control(request)
@@ -434,6 +450,7 @@ def record_contact(
         _actor(actor),
         now,
         {"contact_date": _actual(day, now), "content": content},
+        slots=slots,
     )
     return _finish(ready, request, [fact])
 
@@ -451,9 +468,9 @@ def record_response(
     attempt: str,
 ) -> attempts.ReceiptResult:
     authorized = _authorize_child(actor, "OP-16", Request, request_id)
-    assignments.require_text_only(original_ids)
+    ids = assignments.original_ids(original_ids)
     day = dates.calendar_date(response_date)
-    response_text = _text(response_text)
+    response_text = _text(response_text, nullable=bool(ids))
     if assessment not in ("partial", "sufficient", "late"):
         _fail()
     work, request, ready, anchor = _begin_child(
@@ -465,7 +482,7 @@ def record_response(
         {
             "response_date": day.isoformat(),
             "response_text": response_text,
-            "original_ids": [],
+            "original_ids": ids,
             "assessment": assessment,
         },
         attempt,
@@ -474,7 +491,13 @@ def record_response(
     if isinstance(ready, attempts.Confirmed):
         return ready.result
     now = timezone.now()
-    attempts.require_expected(anchor, _request_anchor(work, request, "OP-16"))
+    slots = assignments.require_confirmed_originals(
+        work, ids, assignments.lock_originals(ids), "contact_original"
+    )
+    current = _request_anchor(work, request, "OP-16")
+    if ids:
+        current["original_assertions"] = assignments.selection_anchor(work, ids)
+    attempts.require_expected(anchor, current)
     before = request.state
     if before == "pending":
         _open(work)
@@ -501,6 +524,7 @@ def record_response(
                 "after": request.state,
             },
         },
+        slots=slots,
     )
     stops = (
         _stop_linked_reminders(request, fact, actor_row, now)

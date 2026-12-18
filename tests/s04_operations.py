@@ -1,4 +1,4 @@
-"""Independent S04 oracles under the real runtime role, no S05 writers."""
+"""Independent S04 oracles under the real runtime role, with S05 invalid-original guards."""
 
 import json
 import threading
@@ -324,12 +324,12 @@ reject(
     lambda: work.register_completed_work(alice, ctx, DAY, "changed", attempt=t),
 )
 reject(
-    "OP02 originals HOLD",
+    "OP02 originals require explicit open registration",
     ValidationError,
     lambda: work.register_completed_work(
         alice, ctx, DAY, "text", [1], attempt=token(alice, "OP-02")
     ),
-    "original_path_hold",
+    "open_registration_required",
 )
 reject(
     "OP02 future actual date",
@@ -383,12 +383,12 @@ ok("OP14 replay", request(w, bob, t=t) == rr and image() == before)
 ok("OP14 independent identical request", wid(request(w, bob)) != r)
 reject("OP14 closed parent", ValidationError, lambda: request(w0), "state_conflict")
 reject(
-    "OP14 originals HOLD",
+    "OP14 unconfirmed originals rejected",
     ValidationError,
     lambda: ob.register_request(
         alice, w, "s", "r", DAY, DUE, [1], attempt=token(alice, "OP-14", w)
     ),
-    "original_path_hold",
+    "invalid_original",
 )
 reject(
     "OP14 mandatory due",
@@ -414,7 +414,7 @@ reject(
 )
 reject("OP06 non-owner denied", PermissionDenied, lambda: complete(w, bob))
 reject(
-    "OP06 originals HOLD",
+    "OP06 unconfirmed originals rejected",
     ValidationError,
     lambda: work.complete_work(
         alice,
@@ -425,7 +425,7 @@ reject(
         expected=we(w, "OP-06"),
         attempt=token(alice, "OP-06", w),
     ),
-    "original_path_hold",
+    "invalid_original",
 )
 reject(
     "OP06 blank no-file result",
@@ -451,10 +451,10 @@ ok(
     != c["fact_ids"],
 )
 reject(
-    "OP15 originals HOLD",
+    "OP15 unconfirmed originals rejected",
     ValidationError,
     lambda: ob.record_contact(bob, r, DAY, "call", [1], attempt=rt(r, "OP-15", bob)),
-    "original_path_hold",
+    "invalid_original",
 )
 
 e = re(r, "OP-17")
@@ -622,7 +622,7 @@ ok(
     and state(Request, r) == "fulfilled",
 )
 reject(
-    "OP16 original-dependent path HOLD",
+    "OP16 unconfirmed original rejected",
     ValidationError,
     lambda: ob.record_response(
         bob,
@@ -634,7 +634,7 @@ reject(
         expected=re(r, "OP-16", bob),
         attempt=rt(r, "OP-16", bob),
     ),
-    "original_path_hold",
+    "invalid_original",
 )
 reject(
     "OP19 late fact not sufficient",

@@ -17,6 +17,7 @@ from .models import (
     Direction,
     Document,
     DocumentKind,
+    HistoryDocument,
     HistoryFact,
     HistoryReference,
     OperationKind,
@@ -82,6 +83,8 @@ RESULT_KIND = {
     **dict.fromkeys(("OP-20", "OP-21", "OP-22", "OP-23"), "reminder"),
 }
 EXPECTED_OPERATIONS = {
+    "OP-09",
+    "OP-13",
     "OP-03",
     "OP-04",
     "OP-06",
@@ -400,6 +403,7 @@ def begin_or_reconcile(
     if row.status == "confirmed":
         try:
             validate_result(operation, scope, row.result)
+            _validate_file_receipt(row, row.result)
         except ValidationError as exc:
             raise ReceiptIntegrityError("invalid stored receipt") from exc
         return Confirmed(row.result)
@@ -519,6 +523,46 @@ def validate_result(operation, scope, result):
         _validate_lifecycle_result(operation, kind, pk, facts, primary)
 
 
+def _validate_file_receipt(row, result):
+    if row.operation not in FILE_OPERATIONS:
+        return
+    if row.stage_key is None or row.stage_identity is None:
+        _invalid()
+    pk = result["subject"]["id"]
+    if not Document.objects.filter(
+        pk=pk,
+        relative_path=row.relative_path,
+        size_bytes=row.size_bytes,
+        sha256=row.sha256,
+    ).exists():
+        _invalid()
+    facts = list(HistoryFact.objects.filter(pk__in=result["fact_ids"]))
+    registrations = [f for f in facts if f.kind == "FACT-08"]
+    assignments = [f for f in facts if f.kind == "FACT-10"]
+    editions = [f for f in facts if f.kind == "FACT-12"]
+    if (
+        len(registrations) != 1
+        or len(assignments) != 1
+        or len(editions) > 1
+        or (row.operation == "OP-09" and editions)
+    ):
+        _invalid()
+    reg, assignment = registrations[0], assignments[0]
+    if (
+        reg.document_id != pk
+        or assignment.work_id != row.work_id
+        or any(f.actor_id != row.actor_id for f in facts)
+        or any(f.document_id != pk for f in editions)
+        or not HistoryReference.objects.filter(
+            fact=reg, role="initial_assignment", target_fact=assignment
+        ).exists()
+        or not HistoryDocument.objects.filter(
+            fact=assignment, document_id=pk, slot__startswith="assignment_"
+        ).exists()
+    ):
+        _invalid()
+
+
 def _validate_lifecycle_result(operation, kind, pk, facts, primary):
     """S04 result proof uses immutable facts and references, never later current state."""
     rows = list(HistoryFact.objects.filter(pk__in=facts).order_by("id"))
@@ -581,9 +625,10 @@ def confirm(locked_attempt: ReadyAttempt, typed_result: ReceiptResult) -> None:
     if row.status != "pending":
         raise AttemptConflict()
     validate_scope(row.operation, row.scope)
-    validate_result(row.operation, row.scope, typed_result)
     if row.operation in FILE_OPERATIONS and row.stage_key is None:
         raise AttemptConflict()
+    validate_result(row.operation, row.scope, typed_result)
+    _validate_file_receipt(row, typed_result)
     if (
         CommandAttempt.objects.filter(pk=row.pk, status="pending").update(
             status="confirmed", result=typed_result

@@ -35,6 +35,8 @@ assert {p for p in tracked if p.startswith("activity/")} == {
     "activity/obligations.py",
     "activity/catalog.py",
     "activity/assignments.py",
+    "activity/documents.py",
+    "activity/storage.py",
     "activity/dates.py",
     "activity/history.py",
     "activity/attempts.py",

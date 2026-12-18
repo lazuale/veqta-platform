@@ -66,6 +66,8 @@ python -m tests.s01_physical | tee "$E/physical.json"
 python -m tests.s02_primitives | tee "$E/s02-primitives.json"
 python -m tests.s03_operations | tee "$E/s03-operations.json"
 python -m tests.s04_operations | tee "$E/s04-operations.json"
+python -m tests.s05_operations | tee "$E/s05-operations.json"
+python -m tests.s05_profile | tee "$E/s05-profile.json"
 for override in VEQTA_ENV:prod DB_NAME:veqta_prod DB_HOST:example.invalid DB_USER:veqta_clean_migrator; do
   key="${override%%:*}"; value="${override#*:}"
   if env "$key=$value" python manage.py check > "$E/reject-$key.log" 2>&1; then
@@ -75,4 +77,4 @@ for override in VEQTA_ENV:prod DB_NAME:veqta_prod DB_HOST:example.invalid DB_USE
 done
 admin_psql veqta_clean_ci -c "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position" > "$E/catalog.txt"
 admin_psql veqta_clean_ci -c "SELECT grantee,table_name,privilege_type FROM information_schema.role_table_grants WHERE grantee='veqta_clean_runtime' ORDER BY table_name,privilege_type" > "$E/acl.txt"
-echo "S04 local gates PASS"
+echo "S05 local gates PASS"
